@@ -9,6 +9,7 @@ import {
   suggestNextCustomerCode,
 } from "@/lib/customer-code";
 import { normalizeCustomerPlaceInput } from "@/lib/customer-place";
+import { rememberCustomerPlace } from "@/lib/customer-place-catalog";
 import { prisma } from "@/lib/prisma";
 import { recordActivityAudit } from "@/lib/activity-audit";
 import { scheduleRevalidateAfterCustomerCreate } from "@/lib/revalidate-customer-create";
@@ -96,6 +97,12 @@ export async function createClientAction(
     },
   });
   const createMs = Date.now() - createStart;
+
+  try {
+    await rememberCustomerPlace(created.country ?? country);
+  } catch {
+    /* שמירת הלקוח לא תלויה בקטלוג המקומות */
+  }
 
   scheduleRevalidateAfterCustomerCreate(created.id);
 

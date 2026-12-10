@@ -541,6 +541,7 @@ export function OrderCreatePanel({
   const [editPaidUsd, setEditPaidUsd] = useState(0);
 
   const [isSaving, setIsSaving] = useState(false);
+  const saveLockRef = useRef(false);
   const [err, setErr] = useState<string | null>(null);
   const [docDraftKey, setDocDraftKey] = useState(() => `draft-${crypto.randomUUID()}`);
   const docDraftKeyRef = useRef(docDraftKey);
@@ -1281,7 +1282,7 @@ export function OrderCreatePanel({
   const performSave = useCallback(
     async (keepOpen: boolean) => {
       const s = performSaveStateRef.current;
-      if (s.isSaving) return;
+      if (saveLockRef.current || s.isSaving) return;
       if (s.isEdit && s.editGate?.hasPendingEditRequest) {
         setErr("קיימת בקשת עדכון ממתינה — לא ניתן לשלוח בקשה נוספת עד לטיפול מנהל.");
         return;
@@ -1337,6 +1338,7 @@ export function OrderCreatePanel({
         return;
       }
 
+      saveLockRef.current = true;
       try {
         setIsSaving(true);
         setErr(null);
@@ -1498,11 +1500,41 @@ export function OrderCreatePanel({
         setErr(msg);
         onToast("שגיאה בשמירה");
       } finally {
+        saveLockRef.current = false;
         setIsSaving(false);
       }
     },
     [pickCustomer, onToast, onSaved, onClose, resetFormForNew],
   );
+
+  const captureDirtyRef = useRef(false);
+  captureDirtyRef.current =
+    !isEdit &&
+    (Boolean(selectedCustomer) ||
+      codeStr.trim() !== "" ||
+      nameArStr.trim() !== "" ||
+      nameEnStr.trim() !== "" ||
+      phoneStr.trim() !== "" ||
+      notes.trim() !== "" ||
+      dealUsdTotal > 0 ||
+      paymentRows.length > 0 ||
+      paymentBreakdown.length > 0 ||
+      paymentMethod !== PM.CASH ||
+      orderStatus !== OS.OPEN ||
+      commissionPercentTouchedRef.current ||
+      finalRateTouchedRef.current);
+
+  const requestNewCapture = useCallback(() => {
+    const state = performSaveStateRef.current;
+    if (state.isEdit || state.isSaving) return;
+    if (
+      captureDirtyRef.current &&
+      !window.confirm("יש שינויים שלא נשמרו. לשמור את ההזמנה ולפתוח קליטה חדשה?")
+    ) {
+      return;
+    }
+    void performSave(true);
+  }, [performSave]);
 
   const onSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -1532,12 +1564,12 @@ export function OrderCreatePanel({
       if ((e.ctrlKey || e.metaKey) && (e.key === "n" || e.key === "N")) {
         if (isEdit) return;
         e.preventDefault();
-        void performSave(true);
+        requestNewCapture();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [performSave, isSaving, isEdit]);
+  }, [performSave, requestNewCapture, isSaving, isEdit]);
 
   const customerMiniLine = useMemo(() => {
     if (!selectedCustomer || !extras) return "";
@@ -1670,16 +1702,6 @@ export function OrderCreatePanel({
         >
           {!isEdit ? (
             <div className="order-top-toolbar__actions">
-              <button
-                type="button"
-                className="adm-oc-pro-new"
-                disabled={isSaving || !canCreateOrders || formLocked}
-                title="שמירה ופתיחת קליטה חדשה (Ctrl+N)"
-                onClick={() => void performSave(true)}
-              >
-                <Plus size={15} strokeWidth={2.4} aria-hidden />
-                <span>חדש</span>
-              </button>
               {canCreateOrders ? (
                 <button
                   type="button"
@@ -2539,15 +2561,29 @@ export function OrderCreatePanel({
         </div>
 
         <div className="adm-modal-actions adm-modal-actions--capture adm-oc-legacy-actions adm-oc-pro-actions">
-          <button
-            type="submit"
-            className={`adm-oc-pro-save${isSaving ? " is-loading" : ""}`}
-            disabled={isSaving || (isEdit ? !canEditOrders : !canCreateOrders) || formLocked}
-            title="שמירה (Ctrl+Enter)"
-          >
-            <Save size={15} strokeWidth={2.2} aria-hidden />
-            <span>{isSaving ? "שולח…" : isEdit ? (saveNeedsSensitiveApproval ? "שליחה לאישור" : "עדכון") : "שמור"}</span>
-          </button>
+          <div className="adm-oc-pro-actions__primary">
+            <button
+              type="submit"
+              className={`adm-oc-pro-save${isSaving ? " is-loading" : ""}`}
+              disabled={isSaving || (isEdit ? !canEditOrders : !canCreateOrders) || formLocked}
+              title="שמירה (Ctrl+Enter)"
+            >
+              <Save size={15} strokeWidth={2.2} aria-hidden />
+              <span>{isSaving ? "שולח…" : isEdit ? (saveNeedsSensitiveApproval ? "שליחה לאישור" : "עדכון") : "שמור"}</span>
+            </button>
+            {!isEdit ? (
+              <button
+                type="button"
+                className="adm-oc-pro-new"
+                disabled={isSaving || !canCreateOrders || formLocked}
+                title="שמירה ופתיחת קליטה חדשה (Ctrl+N)"
+                onClick={requestNewCapture}
+              >
+                <Plus size={15} strokeWidth={2.4} aria-hidden />
+                <span>חדש</span>
+              </button>
+            ) : null}
+          </div>
           <span className="adm-oc-pro-shortcut-hint" aria-hidden>
             <kbd>Ctrl</kbd>
             <span>+</span>

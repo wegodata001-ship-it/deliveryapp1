@@ -92,6 +92,10 @@ export function buildLedgerPdfDownloadFilename(params: {
   return `customer-ledger-${code}-${date}.pdf`;
 }
 
+export function buildCustomerStatementPdfFilename(customerCode?: string | null): string {
+  return `customer-statement-${sanitizeFileCode(customerCode ?? "customer")}-${todayYmd()}.pdf`;
+}
+
 export function ledgerPdfContentDisposition(filename: string): string {
   const ascii = filename.replace(/[^\x20-\x7E]+/g, "_").replace(/"/g, "");
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
@@ -363,6 +367,26 @@ export async function exportCustomerLedgerManualPdf(params: {
     res,
     buildLedgerPdfDownloadFilename({ customerCode: params.meta.customerCode, variant: "manual" }),
   );
+}
+
+export async function exportCustomerStatementPdf(params: {
+  customerId: string;
+  fromYmd?: string | null;
+  toYmd?: string | null;
+  sourceCountry?: string | null;
+  customerCode?: string | null;
+}): Promise<void> {
+  const res = await fetch("/api/customer-ledger/customer-pdf", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      customerId: params.customerId,
+      fromYmd: params.fromYmd ?? null,
+      toYmd: params.toYmd ?? null,
+      sourceCountry: params.sourceCountry ?? null,
+    }),
+  });
+  await downloadLedgerPdfResponse(res, buildCustomerStatementPdfFilename(params.customerCode));
 }
 
 export async function exportCustomerLedgerPdf(

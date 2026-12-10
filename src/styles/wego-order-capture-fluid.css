@@ -518,6 +518,24 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
   min-width: 0;
 }
 
+.adm-win-panel--order-capture .adm-oc-pro-actions__primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.adm-win-panel--order-capture .adm-order-create--legacy .adm-oc-legacy-actions.adm-oc-pro-actions .adm-oc-pro-save,
+.adm-win-panel--order-capture .adm-order-create--legacy .adm-oc-legacy-actions.adm-oc-pro-actions .adm-oc-pro-new,
+.adm-win-panel--order-capture .adm-order-create--legacy .adm-oc-legacy-actions.adm-oc-pro-actions .adm-oc-pro-cancel {
+  height: var(--oc-btn-save) !important;
+  min-height: var(--oc-btn-save) !important;
+  max-height: var(--oc-btn-save);
+  padding: 0 14px !important;
+  box-sizing: border-box;
+  border-radius: var(--oc-radius-sm);
+}
+
 .adm-win-panel--order-capture .adm-oc-pro-save {
   height: var(--oc-btn-save);
   min-height: var(--oc-btn-save);
@@ -528,8 +546,8 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
 }
 
 .adm-win-panel--order-capture .adm-oc-pro-cancel {
-  height: var(--oc-btn-cancel);
-  min-height: var(--oc-btn-cancel);
+  height: var(--oc-btn-save);
+  min-height: var(--oc-btn-save);
   padding: 0 clamp(10px, 1cqw, 14px);
   font-size: clamp(11px, 0.5cqw + 10px, 12px);
   border-radius: var(--oc-radius-sm);

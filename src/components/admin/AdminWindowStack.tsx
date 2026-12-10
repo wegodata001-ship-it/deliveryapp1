@@ -3,9 +3,31 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef } from "react";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
-import { OrderCreatePanel } from "@/components/admin/OrderCreatePanel";
-import { PaymentModalUpdated } from "@/components/admin/PaymentModalUpdated";
 import { CreateCustomerWindowBody } from "@/components/admin/AdminWindowBodies";
+
+const OrderCreatePanel = dynamic(
+  () => import("@/components/admin/OrderCreatePanel").then((m) => ({ default: m.OrderCreatePanel })),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="adm-win-scroll-body" aria-busy="true">
+        <p className="adm-win-meta">טוען קליטת הזמנה…</p>
+      </div>
+    ),
+  },
+);
+
+const PaymentModalUpdated = dynamic(
+  () => import("@/components/admin/PaymentModalUpdated").then((m) => ({ default: m.PaymentModalUpdated })),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="adm-win-scroll-body" aria-busy="true">
+        <p className="adm-win-meta">טוען קליטת תשלום…</p>
+      </div>
+    ),
+  },
+);
 
 const CustomerCardWindowBody = dynamic(
   () => import("@/components/admin/AdminWindowBodies").then((m) => ({ default: m.CustomerCardWindowBody })),

@@ -2,7 +2,7 @@ import type { CustomerSearchRow } from "@/app/admin/capture/actions";
 import { CUSTOMER_SEARCH_UUID_RE } from "@/lib/customer-search-shared";
 
 export const CUSTOMER_SEARCH_DEBOUNCE_MS = 200;
-export const CUSTOMER_CODE_SEARCH_DEBOUNCE_MS = 150;
+export const CUSTOMER_CODE_SEARCH_DEBOUNCE_MS = 250;
 export const CUSTOMER_NAME_SEARCH_DEBOUNCE_MS = 220;
 export const CUSTOMER_SEARCH_CACHE_TTL_MS = 30_000;
 
@@ -209,11 +209,8 @@ export async function searchCustomerSuggestionsClient(
   if (!customerSearchMinQueryLength(q, opts?.field === "code")) return [];
   const limit = opts?.limit ?? 10;
   if (opts?.field === "code") {
-    const [exact, partial] = await Promise.all([
-      searchCustomerCodeExactClient(q, { signal: opts?.signal, workCountry: opts?.workCountry }),
-      searchCustomersFastClient(q, { signal: opts?.signal, workCountry: opts?.workCountry }),
-    ]);
-    return prioritizeCustomerSearchRows([...exact, ...partial], q, limit);
+    const rows = await searchCustomersFastClient(q, { signal: opts?.signal, workCountry: opts?.workCountry });
+    return prioritizeCustomerSearchRows(rows, q, limit);
   }
   const rows = await searchCustomersFastClient(q, { signal: opts?.signal, workCountry: opts?.workCountry });
   return prioritizeCustomerSearchRows(rows, q, limit);

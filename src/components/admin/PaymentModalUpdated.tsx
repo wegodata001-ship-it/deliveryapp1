@@ -669,6 +669,7 @@ export function PaymentModalUpdated({
 
   const [includedIds, setIncludedIds] = useState<string[] | null>(null);
   const [saveBusy, setSaveBusy] = useState(false);
+  const saveLockRef = useRef(false);
   const [saveJustSaved, setSaveJustSaved] = useState(false);
   const saveJustSavedTimerRef = useRef<number | null>(null);
   const [saveErr, setSaveErr] = useState<string | null>(null);
@@ -2971,7 +2972,7 @@ export function PaymentModalUpdated({
   > {
     setSaveErr(null);
     setHighlightInvalidCheckFields(false);
-    if (saveBusy) return { ok: false };
+    if (saveBusy || saveLockRef.current) return { ok: false };
     if (!customer) {
       setSaveErr("יש לבחור לקוח מהרשימה");
       return { ok: false };
@@ -3062,11 +3063,14 @@ export function PaymentModalUpdated({
       setSaveErr("לא נמצאו הזמנות עם יתרת חוב פתוחה — ייתכן שהמסמך כבר שולם במלואו");
       return { ok: false };
     }
+    saveLockRef.current = true;
     setSaveBusy(true);
     const hm = (paymentTimeHm || "").trim() || formatLocalHm(new Date());
     const weekForSave = intakeWeekCode;
     const saveStart = performance.now();
-    const res = await savePaymentUpdatedAction({
+    let res: Awaited<ReturnType<typeof savePaymentUpdatedAction>>;
+    try {
+      res = await savePaymentUpdatedAction({
       customerId: customer.id,
       receivedToday: false,
       paymentDateYmd,
@@ -3090,19 +3094,28 @@ export function PaymentModalUpdated({
       surplusDisposition: surplusDisposition ?? null,
       autoAdjustIntents: options?.autoAdjustIntents ?? null,
     });
+    } catch (error) {
+      saveLockRef.current = false;
+      setSaveBusy(false);
+      setSaveErr(error instanceof Error ? error.message : "שמירת התשלום נכשלה");
+      return { ok: false };
+    }
     const savePaymentMs = Math.round(performance.now() - saveStart);
     if (!res.ok) {
+      saveLockRef.current = false;
       setSaveBusy(false);
       setSaveErr(res.error);
       return { ok: false };
     }
     const primaryPaymentCode = res.saved.primaryPaymentCode?.trim() ?? "";
     if (!primaryPaymentCode) {
+      saveLockRef.current = false;
       setSaveBusy(false);
       setSaveErr("שמירה הצליחה אך חסר קוד תשלום");
       return { ok: false };
     }
 
+    saveLockRef.current = false;
     setSaveBusy(false);
     if (saveJustSavedTimerRef.current != null) {
       window.clearTimeout(saveJustSavedTimerRef.current);

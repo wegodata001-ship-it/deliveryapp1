@@ -33,6 +33,7 @@ export async function GET(req: Request) {
       limit: exactOnly ? 1 : 20,
       exactOnly,
       workCountry: country,
+      liveBalance: false,
     });
     console.log({ customersFound: rows.length });
     searchPerfTimeEnd("searchFast.db");

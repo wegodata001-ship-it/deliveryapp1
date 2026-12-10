@@ -225,10 +225,20 @@ async function enrichSearchRowsWithSsotBalance(
  * exact=1 — customerCode + oldCustomerCode (external) + UUID.
  * Fallback: contains → cross-country exact → normalized digits.
  */
+async function finishSearchRows(
+  rows: CustomerSearchRow[],
+  workCountry: string | null | undefined,
+  liveBalance: boolean,
+): Promise<CustomerSearchRow[]> {
+  if (!liveBalance) return rows.map((row) => ({ ...row, balanceUsd: undefined }));
+  return enrichSearchRowsWithSsotBalance(rows, workCountry);
+}
+
 async function searchCustomersExact(
   q: string,
   workCountry?: string | null,
   limit = 1,
+  liveBalance = true,
 ): Promise<CustomerSearchRow[]> {
   const country = resolveSearchWorkCountry(workCountry);
   console.log({ q, country, exact: true });
@@ -238,14 +248,14 @@ async function searchCustomersExact(
     const mapped = toSearchRow(row);
     console.log({ customersFound: 1 });
     logFoundCustomer(mapped);
-    return enrichSearchRowsWithSsotBalance([mapped], workCountry);
+    return finishSearchRows([mapped], workCountry, liveBalance);
   }
 
   const partial = await findPartialCustomers(q, Math.max(limit, 5), workCountry);
   if (partial.length > 0) {
     console.log({ customersFound: partial.length, fallback: "contains" });
     logFoundCustomer(partial[0]!);
-    return enrichSearchRowsWithSsotBalance(partial.slice(0, limit), workCountry);
+    return finishSearchRows(partial.slice(0, limit), workCountry, liveBalance);
   }
 
   row = await findExactCustomerRow(q, workCountry, false);
@@ -258,13 +268,13 @@ async function searchCustomersExact(
       foundCountry: mapped.countryCode,
     });
     logFoundCustomer(mapped);
-    return enrichSearchRowsWithSsotBalance([mapped], workCountry);
+    return finishSearchRows([mapped], workCountry, liveBalance);
   }
 
   const digitHits = await searchByNormalizedCodeDigits(q, limit, workCountry);
   console.log({ customersFound: digitHits.length, fallback: digitHits.length ? "digits" : "none" });
   if (digitHits[0]) logFoundCustomer(digitHits[0]);
-  return enrichSearchRowsWithSsotBalance(digitHits.slice(0, limit), workCountry);
+  return finishSearchRows(digitHits.slice(0, limit), workCountry, liveBalance);
 }
 
 export type CustomerPrismaSearchOptions = {
@@ -272,6 +282,11 @@ export type CustomerPrismaSearchOptions = {
   exactOnly?: boolean;
   /** TR / CN / AE — חובה לסינון סביבה */
   workCountry?: string | null;
+  /**
+   * חישוב חוב חי לכל שורת הצעה. כיבוי ברשימת החיפוש: היתרה נטענת רק אחרי בחירת הלקוח.
+   * ברירת המחדל נשארת דולקת כדי לא להחזיר את העמודה השמורה כאילו היא חוב חי.
+   */
+  liveBalance?: boolean;
 };
 
 /**
@@ -290,28 +305,14 @@ export async function searchCustomersPrisma(
   if (!customerSearchQueryAllowed(q, exactOnly)) return [];
 
   if (exactOnly) {
-    return searchCustomersExact(q, workCountry, limit);
+    return searchCustomersExact(q, workCountry, limit, opts?.liveBalance !== false);
   }
 
-  console.log({ q, country, exact: false });
-
-  const codeHit = await findExactCustomerRow(q, workCountry, true);
-  if (codeHit) {
-    const mapped = toSearchRow(codeHit);
-    console.log({ customersFound: 1 });
-    logFoundCustomer(mapped);
-    return enrichSearchRowsWithSsotBalance([mapped], workCountry);
-  }
-
-  const partialHits = await findPartialCustomers(q, limit, workCountry);
-  if (partialHits.length > 0) {
-    console.log({ customersFound: partialHits.length });
-    logFoundCustomer(partialHits[0]!);
-    return enrichSearchRowsWithSsotBalance(partialHits, workCountry);
-  }
-
-  const digitHits = await searchByNormalizedCodeDigits(q, limit, workCountry);
-  console.log({ customersFound: digitHits.length });
-  if (digitHits[0]) logFoundCustomer(digitHits[0]);
-  return enrichSearchRowsWithSsotBalance(digitHits, workCountry);
+  const [codeHit, partialHits] = await Promise.all([
+    findExactCustomerRow(q, workCountry, true),
+    findPartialCustomers(q, limit, workCountry),
+  ]);
+  const hits = codeHit ? [toSearchRow(codeHit)] : partialHits;
+  const resolved = hits.length > 0 ? hits : await searchByNormalizedCodeDigits(q, limit, workCountry);
+  return finishSearchRows(resolved, workCountry, opts?.liveBalance !== false);
 }

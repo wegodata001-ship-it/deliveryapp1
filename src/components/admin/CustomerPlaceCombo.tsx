@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Search } from "lucide-react";
+import { rememberCustomerPlaceAction, listCustomerPlacesAction } from "@/app/admin/customers/place-actions";
 import {
   CUSTOMER_PLACE_PLACEHOLDER,
   filterCustomerPlaceSuggestions,
@@ -21,6 +22,7 @@ type Props = {
 export function CustomerPlaceCombo({ id, value, onChange, disabled, inputRef: externalInputRef, onEnterAdvance }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(value);
+  const [places, setPlaces] = useState<string[]>([]);
   const [listStyle, setListStyle] = useState<CSSProperties>({});
   const wrapRef = useRef<HTMLDivElement>(null);
   const localInputRef = useRef<HTMLInputElement>(null);
@@ -29,6 +31,16 @@ export function CustomerPlaceCombo({ id, value, onChange, disabled, inputRef: ex
   useEffect(() => {
     setQuery(value);
   }, [value]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listCustomerPlacesAction().then((res) => {
+      if (!cancelled && res.ok) setPlaces(res.places);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!open || !wrapRef.current) return;
@@ -65,20 +77,29 @@ export function CustomerPlaceCombo({ id, value, onChange, disabled, inputRef: ex
       const norm = normalizeCustomerPlaceInput(query) ?? "";
       onChange(norm);
       setQuery(norm);
+      persistPlace(norm);
     }
     document.addEventListener("mousedown", onDocPointer);
     return () => document.removeEventListener("mousedown", onDocPointer);
   }, [open, query, id, onChange]);
 
-  const hits = useMemo(() => filterCustomerPlaceSuggestions(query), [query]);
+  const hits = useMemo(() => filterCustomerPlaceSuggestions(query, places), [query, places]);
   const trimmed = query.trim();
   const showCreate =
     trimmed.length > 0 && !hits.some((h) => h.toLowerCase() === trimmed.toLowerCase());
+
+  function persistPlace(norm: string) {
+    if (!norm || places.some((place) => place.toLowerCase() === norm.toLowerCase())) return;
+    void rememberCustomerPlaceAction(norm).then((res) => {
+      if (res.ok) setPlaces(res.places);
+    });
+  }
 
   function commit(next: string, close = true, advance = false) {
     const norm = normalizeCustomerPlaceInput(next) ?? "";
     onChange(norm);
     setQuery(norm);
+    persistPlace(norm);
     if (close) setOpen(false);
     if (advance) window.setTimeout(() => onEnterAdvance?.(), 0);
   }

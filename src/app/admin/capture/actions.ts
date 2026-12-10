@@ -123,6 +123,7 @@ import {
   suggestNextCustomerCode,
 } from "@/lib/customer-code";
 import { normalizeCustomerPlaceInput } from "@/lib/customer-place";
+import { rememberCustomerPlace } from "@/lib/customer-place-catalog";
 import { canUserEditCompletedOrder } from "@/lib/order-edit-lock";
 import { ensureOrderCompletionColumnOnce } from "@/lib/order-completion";
 import { searchCustomersPrisma } from "@/lib/customer-search-prisma";
@@ -1138,6 +1139,7 @@ export async function updateCustomerCardDetailsAction(form: {
     if (dup) return { ok: false, error: "מספר לקוח כבר קיים" };
   }
 
+  const country = form.country !== undefined ? normalizeCustomerPlaceInput(form.country) : undefined;
   await prisma.customer.update({
     where: { id },
     data: {
@@ -1147,13 +1149,18 @@ export async function updateCustomerCardDetailsAction(form: {
       ...(form.nameHe !== undefined ? { nameHe: form.nameHe?.trim() || null } : {}),
       phone: form.phone?.trim() || null,
       ...(form.phone2 !== undefined ? { phone2: form.phone2?.trim() || null } : {}),
-      ...(form.country !== undefined
-        ? { country: normalizeCustomerPlaceInput(form.country) }
-        : {}),
+      ...(country !== undefined ? { country } : {}),
       customerCode,
       address: form.address?.trim() || null,
     },
   });
+  if (country) {
+    try {
+      await rememberCustomerPlace(country);
+    } catch {
+      /* עדכון הלקוח לא תלוי בקטלוג המקומות */
+    }
+  }
 
   const { revalidateAfterCustomerCreate } = await import("@/lib/revalidate-customer-create");
   revalidateAfterCustomerCreate(id);

@@ -51,6 +51,7 @@ import {
   exportCustomerLedgerExcel,
   exportCustomerLedgerManualPdf,
   exportCustomerLedgerPdf,
+  exportCustomerStatementPdf,
   formatLedgerRunningBalance,
   ledgerHasExportRows,
   type CustomerLedgerExportMeta,
@@ -208,7 +209,7 @@ export function CustomerCardWindowBody({
   const [editMode, setEditMode] = useState(false);
   const [ledgerOrderLock, setLedgerOrderLock] = useState<OrderEditLockGatePayload | null>(null);
   const [ledgerGateToast, setLedgerGateToast] = useState<string | null>(null);
-  const [exportBusy, setExportBusy] = useState<"pdf" | "excel" | "manual-pdf" | null>(null);
+  const [exportBusy, setExportBusy] = useState<"pdf" | "excel" | "manual-pdf" | "customer-pdf" | null>(null);
   const [manualPdfMode, setManualPdfMode] = useState(false);
   const [selectedLedgerRowIds, setSelectedLedgerRowIds] = useState<string[]>([]);
   const lastManualPdfClickId = useRef<string | null>(null);
@@ -691,6 +692,27 @@ export function CustomerCardWindowBody({
     }
   }
 
+  async function runCustomerStatementPdf() {
+    if (exportBusy || ledgerLoading || !customerId) return;
+    setExportBusy("customer-pdf");
+    setLedgerGateToast("מוריד PDF...");
+    try {
+      await exportCustomerStatementPdf({
+        customerId,
+        fromYmd,
+        toYmd,
+        sourceCountry: effectiveLedgerCountry,
+        customerCode: exportMeta?.customerCode,
+      });
+      setLedgerGateToast("הקובץ הורד");
+    } catch {
+      setLedgerGateToast(LEDGER_PDF_FAILED_MESSAGE);
+    } finally {
+      setExportBusy(null);
+      window.setTimeout(() => setLedgerGateToast(null), 3200);
+    }
+  }
+
   async function runManualPdfExport() {
     if (exportBusy || ledgerLoading || !exportMeta) return;
     const resolvedCustomerId = typeof customerId === "string" ? customerId.trim() : "";
@@ -776,6 +798,22 @@ export function CustomerCardWindowBody({
             </>
           ) : (
             "PDF מלא"
+          )}
+        </button>
+        <button
+          type="button"
+          className="adm-export-btn adm-export-btn--pdf adm-cust-ledger-export-btn"
+          disabled={!!exportBusy || ledgerLoading || !customerId || manualPdfMode}
+          title="דוח הזמנות ותשלומים לשליחה ללקוח"
+          onClick={() => void runCustomerStatementPdf()}
+        >
+          {exportBusy === "customer-pdf" ? (
+            <>
+              <span className="payment-modal-save-spinner" aria-hidden />
+              מוריד PDF...
+            </>
+          ) : (
+            "PDF ללקוח"
           )}
         </button>
         <button

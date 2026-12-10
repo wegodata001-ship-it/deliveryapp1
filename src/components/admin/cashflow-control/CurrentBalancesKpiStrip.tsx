@@ -224,6 +224,7 @@ export function CurrentBalancesKpiStrip({
   refreshKey,
   weekFxPurchases,
   weekFxLoading,
+  omitLabels,
 }: {
   workCountry: WorkCountryCode;
   asOfWeek: string;
@@ -231,6 +232,7 @@ export function CurrentBalancesKpiStrip({
   /** רכישות מט״ח לשבוע הנבחר — מ-drill (ללא request נוסף) */
   weekFxPurchases?: import("@/app/admin/cash-flow/flow-types").FxPurchaseRecord[];
   weekFxLoading?: boolean;
+  omitLabels?: string[];
 }) {
   const [balances, setBalances] = useState<CurrentFinancialBalances | null>(null);
   const [loading, setLoading] = useState(true);
@@ -292,7 +294,7 @@ export function CurrentBalancesKpiStrip({
       </div>
 
       <div className="cfc-current-balances__grid cfc-current-balances__grid--row2">
-        {ROW2.map((card, idx) => (
+        {ROW2.filter((card) => !omitLabels?.includes(card.label)).map((card, idx) => (
           <KpiCard
             key={`r2-${card.kind}-${idx}`}
             cardKey={`r2-${card.kind}-${idx}`}
