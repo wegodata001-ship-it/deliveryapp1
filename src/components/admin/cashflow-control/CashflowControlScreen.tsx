@@ -62,7 +62,7 @@ export function CashflowControlScreen({
 }) {
   const [fromWeek, setFromWeek] = useState(initialWeek);
   const [toWeek, setToWeek] = useState(initialWeek);
-  const [view, setView] = useState<"regular" | "classic">("regular");
+  const [legacyOpen, setLegacyOpen] = useState(false);
   const [range, setRange] = useState<SimpleCashFlowRange | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloadToken, setReloadToken] = useState(0);
@@ -72,6 +72,9 @@ export function CashflowControlScreen({
   const [ps, setPs] = useState<FormState>(EMPTY_FORM);
   const [il, setIl] = useState<FormState>(EMPTY_FORM);
   const [editor, setEditor] = useState<{ week: string; side: Side } | null>(null);
+  const [fxBuy, setFxBuy] = useState<{ week: string; side: Side } | null>(null);
+  const [fxIls, setFxIls] = useState("");
+  const [fxRate, setFxRate] = useState("");
   const [editorForm, setEditorForm] = useState<FormState>(EMPTY_FORM);
   const [drillStack, setDrillStack] = useState<DrillStackItem[]>([]);
   const { openWindow } = useAdminWindows();
@@ -206,8 +209,8 @@ export function CashflowControlScreen({
     if (to < from) setFromWeek(code);
   }
 
-  async function saveSide(side: Side, target = data, form = side === "PS" ? ps : il) {
-    if (!target) return;
+  async function saveSide(side: Side, target = data, form = side === "PS" ? ps : il): Promise<boolean> {
+    if (!target) return false;
     const writes: Array<(revision: string) => Promise<{ ok: boolean; error?: string; revision?: string }>> = [];
     let revision = target.revision;
     const fxIls = positive(form.fxIls);
@@ -215,19 +218,19 @@ export function CashflowControlScreen({
     if ((form.fxIls.trim() || form.fxRate.trim()) && (fxIls == null || fxRate == null)) {
       setMessage("רכישת מט\"ח דורשת סכום שקלים ושער גדולים מאפס");
       setMessageError(true);
-      return;
+      return false;
     }
     if (fxIls != null && fxRate != null) {
       if (!caps.canManageFlow) {
         setMessage("אין הרשאה לשמור רכישת מט\"ח");
         setMessageError(true);
-        return;
+        return false;
       }
       const available = side === "IL" ? target.books.IL_ILS.closing : target.books.PS_ILS.closing;
       if (fxIls > available + 0.001) {
         setMessage("רכישת המט\"ח גדולה מיתרת השקלים של אותו ספר");
         setMessageError(true);
-        return;
+        return false;
       }
       writes.push((expectedRevision) =>
         saveSimpleFxAction({ week: target.week, track: side, ilsAmount: fxIls, rate: fxRate, expectedRevision }),
@@ -237,13 +240,13 @@ export function CashflowControlScreen({
     if (form.turkeyUsd.trim() && turkey == null) {
       setMessage("סכום ההעברה לטורקיה צריך להיות גדול מאפס");
       setMessageError(true);
-      return;
+      return false;
     }
     if (turkey != null) {
       if (!caps.canManageFlow) {
         setMessage("אין הרשאה לשמור העברה לטורקיה");
         setMessageError(true);
-        return;
+        return false;
       }
       writes.push((expectedRevision) =>
         saveSimpleTurkeyAction({
@@ -261,12 +264,12 @@ export function CashflowControlScreen({
       if ((form.cashOutUsd.trim() && cashUsd == null) || (form.cashOutIls.trim() && cashIls == null)) {
         setMessage("סכום שיצא מהקופה צריך להיות גדול מאפס");
         setMessageError(true);
-        return;
+        return false;
       }
       if ((cashUsd != null || cashIls != null) && !caps.canExpenseCreate) {
         setMessage("אין הרשאה לשמור יציאה מקופה");
         setMessageError(true);
-        return;
+        return false;
       }
       if (cashUsd != null) writes.push((expectedRevision) => saveExpense(target, "USD", cashUsd, "CASH", "SCF|PS_CASH_OUT", expectedRevision));
       if (cashIls != null) writes.push((expectedRevision) => saveExpense(target, "ILS", cashIls, "CASH", "SCF|PS_CASH_OUT", expectedRevision));
@@ -275,13 +278,13 @@ export function CashflowControlScreen({
     if (form.commissionAmount.trim() && commission == null) {
       setMessage("סכום העמלה צריך להיות גדול מאפס");
       setMessageError(true);
-      return;
+      return false;
     }
     if (commission != null) {
       if (!caps.canExpenseCreate) {
         setMessage("אין הרשאה לשמור עמלה");
         setMessageError(true);
-        return;
+        return false;
       }
       const signed = form.commissionDirection === "IN" ? -commission : commission;
       writes.push((expectedRevision) =>
@@ -303,7 +306,7 @@ export function CashflowControlScreen({
     if (writes.length === 0 && !bankWarning) {
       setMessage("אין תנועה לשמירה");
       setMessageError(true);
-      return;
+      return false;
     }
 
     setSaving(side);
@@ -330,11 +333,12 @@ export function CashflowControlScreen({
       setMessage([failed?.error, bankWarning].filter(Boolean).join(" "));
       setMessageError(true);
       if (results.some((result) => result.ok)) setReloadToken((n) => n + 1);
-      return;
+      return false;
     }
     setMessage("התנועות נשמרו");
     setMessageError(false);
     setReloadToken((n) => n + 1);
+    return true;
   }
 
   async function download(kind: "excel" | "pdf") {
@@ -402,13 +406,6 @@ export function CashflowControlScreen({
               </button>
             </>
           ) : null}
-          <button
-            type="button"
-            className="scf-btn scf-btn--table"
-            onClick={() => setView((current) => (current === "classic" ? "regular" : "classic"))}
-          >
-            {view === "classic" ? "חזרה לתצוגה רגילה" : "הצג טבלה ישנה"}
-          </button>
         </div>
         <div className="scf-actions">
           <button type="button" className="scf-btn" disabled={!caps.canExport} onClick={() => download("excel")}>
@@ -442,22 +439,6 @@ export function CashflowControlScreen({
           }}
         />
       ) : null}
-      {view === "classic" && range && !loading ? (
-        <CashflowClassicTable
-          weeks={range.weeks}
-          onDrill={openClassic}
-          onEdit={(week, side, key) => {
-            if (!caps.canManageFlow) {
-              openClassic(week, key);
-              return;
-            }
-            setEditor({ week, side });
-            setEditorForm(EMPTY_FORM);
-            setMessage("");
-          }}
-        />
-      ) : null}
-      {view === "regular" ? (
       <>
       {!singleWeek && data ? <p className="scf-focus">הכרטיסים מציגים את שבוע הסגירה {data.week}</p> : null}
       <section className="scf-receipts" aria-label="תקבולים אוטומטיים">
@@ -551,8 +532,45 @@ export function CashflowControlScreen({
         </p>
       ) : null}
       </>
-      ) : null}
       {loading ? <p className="scf-note">טוען את השבוע…</p> : null}
+      <section className="scf-legacy">
+        <button
+          type="button"
+          className="scf-legacy__toggle"
+          aria-expanded={legacyOpen}
+          onClick={() => setLegacyOpen((open) => !open)}
+        >
+          <span>עבודה לפי טבלה ישנה</span>
+          <span aria-hidden="true">{legacyOpen ? "˄" : "˅"}</span>
+        </button>
+        <div className={legacyOpen ? "scf-legacy__panel is-open" : "scf-legacy__panel"}>
+          <div className="scf-legacy__clip">
+            {range && !loading ? (
+              <CashflowClassicTable
+                weeks={range.weeks}
+                onDrill={openClassic}
+                onEdit={(week, side, key) => {
+                  if (!caps.canManageFlow) {
+                    openClassic(week, key);
+                    return;
+                  }
+                  setEditor({ week, side });
+                  setEditorForm(EMPTY_FORM);
+                  setMessage("");
+                }}
+                onFx={(week, side) => {
+                  setFxBuy({ week, side });
+                  setFxIls("");
+                  setFxRate("");
+                  setMessage("");
+                }}
+              />
+            ) : (
+              <p className="scf-note">טוען את הטבלה…</p>
+            )}
+          </div>
+        </div>
+      </section>
       {drillStack.length > 0 && range ? (
         <CashflowDrillModal
           stack={drillStack}
@@ -568,6 +586,25 @@ export function CashflowControlScreen({
           }}
           onOpenOrder={(orderId) => openWindow({ type: "orderCapture", props: { mode: "edit", orderId } })}
           onOpenPayment={(paymentId) => openWindow({ type: "paymentsUpdated", props: { paymentId } })}
+        />
+      ) : null}
+      {fxBuy && range ? (
+        <FxPurchaseDialog
+          row={range.weeks.find((item) => item.week === fxBuy.week) ?? null}
+          side={fxBuy.side}
+          ils={fxIls}
+          rate={fxRate}
+          setIls={setFxIls}
+          setRate={setFxRate}
+          saving={saving != null}
+          onClose={() => setFxBuy(null)}
+          onSave={() => {
+            const row = range.weeks.find((item) => item.week === fxBuy.week);
+            if (!row) return;
+            void saveSide(fxBuy.side, row, { ...EMPTY_FORM, fxIls, fxRate }).then((ok) => {
+              if (ok) setFxBuy(null);
+            });
+          }}
         />
       ) : null}
       {editor && range ? (
@@ -651,6 +688,78 @@ function PeriodStrip({
         </button>
       </p>
     </section>
+  );
+}
+
+function FxPurchaseDialog({
+  row,
+  side,
+  ils,
+  rate,
+  setIls,
+  setRate,
+  saving,
+  onClose,
+  onSave,
+}: {
+  row: SimpleCashFlowSnapshot | null;
+  side: Side;
+  ils: string;
+  rate: string;
+  setIls: (value: string) => void;
+  setRate: (value: string) => void;
+  saving: boolean;
+  onClose: () => void;
+  onSave: () => void;
+}) {
+  if (!row) return null;
+  const available = side === "IL" ? row.books.IL_ILS.closing : row.books.PS_ILS.closing;
+  const bought = side === "IL" ? row.activity.fxIl : row.activity.fxPs;
+  const usd = usdFromIls(positive(ils) ?? NaN, positive(rate) ?? NaN);
+  const hasHistory = bought.ils > 0 || bought.usd > 0;
+  return (
+    <div
+      className="scf-dialog"
+      role="dialog"
+      aria-label={`רכישת מט״ח ${side} ${row.week}`}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onClose();
+      }}
+    >
+      <form
+        className="scf-fx"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSave();
+        }}
+      >
+        <h2>רכישת מט״ח {side}</h2>
+        <p>שבוע {row.week}</p>
+        <p>יתרת שקלים זמינה: {money(available, "ILS")}</p>
+        <label>
+          סכום שקלים לרכישה
+          <input autoFocus inputMode="decimal" value={ils} onChange={(event) => setIls(event.target.value)} disabled={saving} />
+        </label>
+        <label>
+          שער המרה
+          <input inputMode="decimal" value={rate} onChange={(event) => setRate(event.target.value)} disabled={saving} />
+        </label>
+        <p>דולרים מחושבים: {usd == null ? "—" : money(usd, "USD")}</p>
+        <p className="scf-fx__history">
+          {hasHistory
+            ? `רכישות שמורות השבוע: ${money(bought.ils, "ILS")} · ${money(bought.usd, "USD")}`
+            : "אין רכישה שמורה בשבוע זה."}
+        </p>
+        <div className="scf-fx__actions">
+          <button type="submit" className="scf-btn scf-btn--save" disabled={saving}>
+            שמור
+          </button>
+          <button type="button" className="scf-btn" onClick={onClose} disabled={saving}>
+            סגור
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }
 
@@ -883,7 +992,7 @@ function yearOptions(selected: string): number[] {
 
 function classicDrill(row: SimpleCashFlowSnapshot, key: string): DrillStackItem | null {
   const weeks = [row.week];
-  if (key === "week") return { mode: "week", week: row.week };
+  if (key === "week" || key === "date") return { mode: "week", week: row.week };
   if (key === "orders") return { mode: "detail", kind: "orders", weeks, expected: row.ordersUsd };
   if (key === "usd") return { mode: "detail", kind: "receivedUsd", weeks, expected: row.receipts.receivedUsd };
   if (key === "ils") return { mode: "detail", kind: "receivedIls", weeks, expectedIls: row.receipts.receivedCashIls };
