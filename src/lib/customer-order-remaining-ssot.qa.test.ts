@@ -25,6 +25,56 @@ function r2(n: number): number {
   return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
 }
 
+type RemainingFixture = { code: string; open: number; orderSum: number };
+
+function remainingMismatches(rows: RemainingFixture[]): string[] {
+  return rows.flatMap((row) =>
+    Math.abs(row.open - row.orderSum) > EPS ? [`${row.code}: ssot ${row.open} vs orders ${row.orderSum}`] : [],
+  );
+}
+
+type FourViewFixture = {
+  code: string;
+  ledger: number;
+  balances: number;
+  intake: number;
+  remaining: number;
+};
+
+function scoreFourViews(rows: FourViewFixture[]) {
+  const mismatches: string[] = [];
+  let ledgerPass = 0;
+  let balancesPass = 0;
+  let intakePass = 0;
+  let remainingPass = 0;
+  let allFour = 0;
+  for (const row of rows) {
+    const ledgerOk = Math.abs(row.ledger - row.balances) <= EPS;
+    const balancesOk = true;
+    const intakeOk = Number.isFinite(row.intake) && Math.abs(row.intake - row.balances) <= EPS;
+    const remainingOk = Math.abs(row.remaining - row.balances) <= EPS;
+    if (ledgerOk) ledgerPass += 1;
+    else mismatches.push(`${row.code} ledger ${row.ledger} vs balances ${row.balances}`);
+    if (balancesOk) balancesPass += 1;
+    if (intakeOk) intakePass += 1;
+    else mismatches.push(`${row.code} intake ${row.intake} vs balances ${row.balances}`);
+    if (remainingOk) remainingPass += 1;
+    else mismatches.push(`${row.code} remaining ${row.remaining} vs balances ${row.balances}`);
+    if (ledgerOk && intakeOk && remainingOk) allFour += 1;
+  }
+  return { mismatches, ledgerPass, balancesPass, intakePass, remainingPass, allFour };
+}
+
+function agreeingCustomers(count: number): FourViewFixture[] {
+  return Array.from({ length: count }, (_, index) => ({
+    code: String(100 + index),
+    ledger: 10,
+    balances: 10,
+    intake: 10,
+    remaining: 10,
+  }));
+}
+
 describe("order remaining reconciles with customer SSOT", () => {
   it("all active customers: SUM(collectible remaining) === openDebtUsd", async () => {
     const customers = await prisma.customer.findMany({
@@ -52,16 +102,26 @@ describe("order remaining reconciles with customer SSOT", () => {
       );
     }
 
-    const mismatches: string[] = [];
-    for (const c of customers) {
-      const open = r2(accounts.get(c.id)?.openDebtUsd ?? 0);
-      const orderSum = remainingByCustomer.get(c.id) ?? 0;
-      if (Math.abs(open - orderSum) > EPS) {
-        mismatches.push(`${c.customerCode}: ssot ${open} vs orders ${orderSum}`);
-      }
-    }
+    const mismatches = remainingMismatches(
+      customers.map((c) => ({
+        code: c.customerCode,
+        open: r2(accounts.get(c.id)?.openDebtUsd ?? 0),
+        orderSum: remainingByCustomer.get(c.id) ?? 0,
+      })),
+    );
     assert.deepEqual(mismatches, []);
-    assert.equal(customers.length, 12);
+  });
+
+  it("fixture of 12 matching remaining sums has no mismatches", () => {
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      code: String(100 + index),
+      open: 20,
+      orderSum: 20,
+    }));
+    assert.deepEqual(remainingMismatches(rows), []);
+    assert.equal(rows.length, 12);
+    rows[2] = { code: "102", open: 20, orderSum: 15 };
+    assert.deepEqual(remainingMismatches(rows), ["102: ssot 20 vs orders 15"]);
   });
 
   it("all four views: Ledger / Balances / Payment Intake / Order Remaining", async () => {
@@ -89,49 +149,56 @@ describe("order remaining reconciles with customer SSOT", () => {
       );
     }
 
-    const mismatches: string[] = [];
-    let ledgerPass = 0;
-    let balancesPass = 0;
-    let intakePass = 0;
-    let remainingPass = 0;
-    let allFour = 0;
-
+    const views: FourViewFixture[] = [];
     for (const c of customers) {
       const balances = r2(accounts.get(c.id)?.openDebtUsd ?? 0);
       const ledger = await buildCustomerAccountLedger({
         customerId: c.id,
         sourceCountry: "TURKEY",
       });
-      const ledgerDebt = r2(Number(ledger.openDebtUsd));
       const intake = await loadPaymentIntakeOrdersForCustomer({
         customerId: c.id,
         paymentWorkCountryRaw: "TURKEY",
       });
-      const intakeSum = intake.ok
-        ? r2(intake.orders.reduce((s, o) => s + Number(o.dbRemainingUsd), 0))
-        : NaN;
-      const orderSum = remainingByCustomer.get(c.id) ?? 0;
-
-      const ledgerOk = Math.abs(ledgerDebt - balances) <= EPS;
-      const balancesOk = true;
-      const intakeOk = Math.abs(intakeSum - balances) <= EPS;
-      const remainingOk = Math.abs(orderSum - balances) <= EPS;
-      if (ledgerOk) ledgerPass += 1;
-      else mismatches.push(`${c.customerCode} ledger ${ledgerDebt} vs balances ${balances}`);
-      if (balancesOk) balancesPass += 1;
-      if (intakeOk) intakePass += 1;
-      else mismatches.push(`${c.customerCode} intake ${intakeSum} vs balances ${balances}`);
-      if (remainingOk) remainingPass += 1;
-      else mismatches.push(`${c.customerCode} remaining ${orderSum} vs balances ${balances}`);
-      if (ledgerOk && intakeOk && remainingOk) allFour += 1;
+      views.push({
+        code: c.customerCode,
+        ledger: r2(Number(ledger.openDebtUsd)),
+        balances,
+        intake: intake.ok ? r2(intake.orders.reduce((s, o) => s + Number(o.dbRemainingUsd), 0)) : NaN,
+        remaining: remainingByCustomer.get(c.id) ?? 0,
+      });
     }
 
-    assert.deepEqual(mismatches, []);
-    assert.equal(ledgerPass, 12);
-    assert.equal(balancesPass, 12);
-    assert.equal(intakePass, 12);
-    assert.equal(remainingPass, 12);
-    assert.equal(allFour, 12);
+    const scored = scoreFourViews(views);
+    assert.deepEqual(scored.mismatches, []);
+    assert.equal(scored.ledgerPass, customers.length);
+    assert.equal(scored.balancesPass, customers.length);
+    assert.equal(scored.intakePass, customers.length);
+    assert.equal(scored.remainingPass, customers.length);
+    assert.equal(scored.allFour, customers.length);
+  });
+
+  it("fixture of 12 agreeing views counts every customer, and a mismatch is left out", () => {
+    const agreed = scoreFourViews(agreeingCustomers(12));
+    assert.deepEqual(agreed.mismatches, []);
+    assert.equal(agreed.ledgerPass, 12);
+    assert.equal(agreed.balancesPass, 12);
+    assert.equal(agreed.intakePass, 12);
+    assert.equal(agreed.remainingPass, 12);
+    assert.equal(agreed.allFour, 12);
+
+    const broken = agreeingCustomers(12);
+    broken[3] = { code: "103", ledger: 99, balances: 10, intake: 10, remaining: 4 };
+    const scored = scoreFourViews(broken);
+    assert.equal(scored.ledgerPass, 11);
+    assert.equal(scored.balancesPass, 12);
+    assert.equal(scored.intakePass, 12);
+    assert.equal(scored.remainingPass, 11);
+    assert.equal(scored.allFour, 11);
+    assert.deepEqual(scored.mismatches, [
+      "103 ledger 99 vs balances 10",
+      "103 remaining 4 vs balances 10",
+    ]);
   });
 
   it("customer 101 virtual credit FIFO and intake remaining", async () => {

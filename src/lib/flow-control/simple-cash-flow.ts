@@ -70,7 +70,7 @@ export type WeekProjection = {
   turkeyUnsourced: number;
 };
 
-const TRANSFER_NOTE = /^SCF\|TRANSFER\|PS_TO_IL\|(USD|ILS)$/;
+export const TRANSFER_NOTE = /^SCF\|TRANSFER\|PS_TO_IL\|(USD|ILS)$/;
 
 export function roundMoney(n: number): number {
   if (!Number.isFinite(n)) return 0;
@@ -318,7 +318,7 @@ export type PeriodSummary = {
   closing: BookBalances;
 };
 
-const COMMISSION_NOTE = /^SCF\|COMMISSION$/;
+export const COMMISSION_NOTE = /^SCF\|COMMISSION$/;
 
 /** רכישה מותרת רק עד יתרת השקלים של אותו ספר. אין העברה בין PS ל-IL. */
 export function fxPurchaseWithinBalance(availableIls: number, ilsAmount: number): boolean {

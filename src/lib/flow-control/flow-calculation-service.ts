@@ -61,7 +61,7 @@ export function shouldContributePaymentToFlowIntake(
   return true;
 }
 
-function captureKeysWithMethodAllocations(payments: FlowPaymentVatFields[]): Set<string> {
+export function captureKeysWithMethodAllocations(payments: FlowPaymentVatFields[]): Set<string> {
   const keys = new Set<string>();
   for (const p of payments) {
     if ((p.methodAllocations?.length ?? 0) > 0) {

@@ -18,11 +18,13 @@ import { addDaysYmd, getAhWeekRange } from "@/lib/weeks/ah-week";
 import { listAhWeekCodesUpTo, parseAhWeekNumber } from "@/lib/weeks/ah-week-nav";
 import { parseLocalDate } from "@/lib/work-week";
 
-type WeekRange = { code: string; gte: number; lt: number };
+export type WeekRange = { code: string; gte: number; lt: number };
 
-type PaymentRow = FlowWeekPaymentRow & { weekCode: string | null; intakeDate: Date | null };
+export type FlowDrillPaymentRow = FlowWeekPaymentRow & { weekCode: string | null; intakeDate: Date | null };
 
-function rangesFor(codes: string[]): WeekRange[] {
+type PaymentRow = FlowDrillPaymentRow;
+
+export function rangesFor(codes: string[]): WeekRange[] {
   const ranges: WeekRange[] = [];
   for (const code of codes) {
     const range = getAhWeekRange(code);
@@ -37,7 +39,7 @@ function rangesFor(codes: string[]): WeekRange[] {
   return ranges;
 }
 
-function assignPaymentWeek(row: PaymentRow, ranges: WeekRange[], codes: Set<string>): string | null {
+export function assignPaymentWeek(row: PaymentRow, ranges: WeekRange[], codes: Set<string>): string | null {
   if (row.intakeDate) {
     const time = row.intakeDate.getTime();
     const hit = ranges.find((range) => time >= range.gte && time < range.lt);
@@ -47,7 +49,7 @@ function assignPaymentWeek(row: PaymentRow, ranges: WeekRange[], codes: Set<stri
   return codes.has(code) ? code : null;
 }
 
-function intakeForPayments(rows: PaymentRow[]): CashDailyIntakeTotals {
+export function intakeTotalsForFlowPayments(rows: PaymentRow[]): CashDailyIntakeTotals {
   const byDay = aggregateFlowIntakesByDay(rows, paymentDayKeyJerusalem);
   const intake = emptyDailyIntake();
   for (const totals of byDay.values()) {
@@ -197,7 +199,7 @@ export async function loadSimpleWeekFacts(
     );
     return {
       week: code,
-      intake: intakeForPayments(paymentsByWeek.get(code) ?? []),
+      intake: intakeTotalsForFlowPayments(paymentsByWeek.get(code) ?? []),
       expenses: expensesByWeek.get(code) ?? [],
       fx: fxForJson(flow?.fxPurchases ?? null),
       turkey: weekMovements.map(turkeyFact),

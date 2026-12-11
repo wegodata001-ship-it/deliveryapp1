@@ -1,25 +1,14 @@
 "use client";
 
+import { Fragment, useState } from "react";
 import type { SimpleCashFlowSnapshot } from "@/app/admin/cash-flow/simple-cash-flow-action";
 
-export type ClassicGroup = "summary" | "auto" | "ps" | "il" | "balances";
-
-const GROUPS: { id: ClassicGroup; label: string }[] = [
-  { id: "summary", label: "סיכום" },
-  { id: "auto", label: "אוטומטי" },
-  { id: "ps", label: "PS" },
-  { id: "il", label: "IL" },
-  { id: "balances", label: "יתרות" },
-];
-
-type Column = {
+type Cell = {
   key: string;
   label: string;
   title: string;
-  align?: "num";
   value: (row: SimpleCashFlowSnapshot) => string;
   edit?: "PS" | "IL";
-  hideWhenEmpty?: boolean;
 };
 
 function money(n: number, currency: "USD" | "ILS"): string {
@@ -46,146 +35,156 @@ function rateLabel(rate: number | null, row: SimpleCashFlowSnapshot): string {
   return rate.toFixed(2);
 }
 
-function columnsFor(group: ClassicGroup, showTurkeyObligation: boolean): Column[] {
-  const week: Column = {
-    key: "week",
-    label: "שבוע",
-    title: "קוד שבוע",
-    value: (row) => row.week,
-  };
-  const date: Column = {
-    key: "date",
-    label: "תאריך",
-    title: "תאריך תחילת השבוע",
-    value: (row) => dateLabel(row.weekStartYmd),
-  };
-  const orders: Column = {
-    key: "orders",
-    label: "הזמנות",
-    title: "סה״כ הזמנות בדולר",
-    align: "num",
-    value: (row) => activity(row, money(row.ordersUsd, "USD")),
-  };
-  const auto: Column[] = [
-    week,
-    date,
-    orders,
-    { key: "usd", label: "התקבל $", title: "התקבל בדולר", align: "num", value: (row) => activity(row, money(row.receipts.receivedUsd, "USD")) },
-    { key: "ils", label: "התקבל ₪", title: "התקבל במזומן בשקלים", align: "num", value: (row) => activity(row, money(row.receipts.receivedCashIls, "ILS")) },
-    { key: "trUsd", label: "העברה $", title: "התקבל בהעברה בדולר", align: "num", value: (row) => activity(row, money(row.receipts.transfer.usd, "USD")) },
-    { key: "trIls", label: "העברה ₪", title: "התקבל בהעברה בשקלים", align: "num", value: (row) => activity(row, money(row.receipts.transfer.ils, "ILS")) },
-    { key: "crUsd", label: "אשראי $", title: "התקבל באשראי בדולר", align: "num", value: (row) => activity(row, money(row.receipts.credit.usd, "USD")) },
-    { key: "crIls", label: "אשראי ₪", title: "התקבל באשראי בשקלים", align: "num", value: (row) => activity(row, money(row.receipts.credit.ils, "ILS")) },
-    { key: "ckUsd", label: "צ׳קים $", title: "התקבל בצ׳קים בדולר", align: "num", value: (row) => activity(row, money(row.receipts.checks.usd, "USD")) },
-    { key: "ckIls", label: "צ׳קים ₪", title: "התקבל בצ׳קים בשקלים", align: "num", value: (row) => activity(row, money(row.receipts.checks.ils, "ILS")) },
+function cells(): { summary: Cell[]; auto: Cell[]; ps: Cell[]; il: Cell[]; balances: Cell[] } {
+  const auto: Cell[] = [
+    { key: "orders", label: "הזמנות", title: "סה״כ הזמנות בדולר", value: (row) => activity(row, money(row.ordersUsd, "USD")) },
+    { key: "usd", label: "התקבל $", title: "התקבל בדולר", value: (row) => activity(row, money(row.receipts.receivedUsd, "USD")) },
+    { key: "ils", label: "מזומן ₪", title: "התקבל במזומן בשקלים", value: (row) => activity(row, money(row.receipts.receivedCashIls, "ILS")) },
+    { key: "trUsd", label: "העברה $", title: "התקבל בהעברה בדולר", value: (row) => activity(row, money(row.receipts.transfer.usd, "USD")) },
+    { key: "trIls", label: "העברה ₪", title: "התקבל בהעברה בשקלים", value: (row) => activity(row, money(row.receipts.transfer.ils, "ILS")) },
+    { key: "crUsd", label: "אשראי $", title: "התקבל באשראי בדולר", value: (row) => activity(row, money(row.receipts.credit.usd, "USD")) },
+    { key: "crIls", label: "אשראי ₪", title: "התקבל באשראי בשקלים", value: (row) => activity(row, money(row.receipts.credit.ils, "ILS")) },
+    { key: "ckUsd", label: "צ׳קים $", title: "התקבל בצ׳קים בדולר", value: (row) => activity(row, money(row.receipts.checks.usd, "USD")) },
+    { key: "ckIls", label: "צ׳קים ₪", title: "התקבל בצ׳קים בשקלים", value: (row) => activity(row, money(row.receipts.checks.ils, "ILS")) },
   ];
-  const ps: Column[] = [
-    week,
-    { key: "psUsd", label: "יציאת $", title: "תנועות דולר ידניות בקופת PS", align: "num", edit: "PS", value: (row) => activity(row, money(row.activity.psUsdOut, "USD")) },
-    { key: "psIls", label: "יציאת ₪", title: "תנועות שקל ידניות בקופת PS", align: "num", edit: "PS", value: (row) => activity(row, money(row.activity.psIlsOut, "ILS")) },
-    { key: "psFxIls", label: "מט״ח ₪", title: "רכישת מט״ח PS בשקלים", align: "num", edit: "PS", value: (row) => activity(row, money(row.activity.fxPs.ils, "ILS")) },
-    { key: "psFxUsd", label: "מט״ח $", title: "דולר שהתקבל מרכישת מט״ח PS", align: "num", edit: "PS", value: (row) => activity(row, money(row.activity.fxPs.usd, "USD")) },
-    { key: "psRate", label: "שער", title: "שער המרה PS. כמה = יותר מרכישה אחת", align: "num", edit: "PS", value: (row) => rateLabel(row.activity.fxPs.rate, row) },
-    { key: "psComUsd", label: "עמלה $", title: "עמלת PS בדולר", align: "num", edit: "PS", value: (row) => activity(row, money(row.activity.psCommissionUsd, "USD")) },
-    { key: "psComIls", label: "עמלה ₪", title: "עמלת PS בשקלים", align: "num", edit: "PS", value: (row) => activity(row, money(row.activity.psCommissionIls, "ILS")) },
-    { key: "psTr", label: "טורקיה $", title: "העברה לטורקיה מ-PS בדולר", align: "num", edit: "PS", value: (row) => activity(row, money(row.activity.turkeyOutUsd.PS, "USD")) },
-    { key: "psBank", label: "לבנק ₪", title: "העברה לבנק מיתרת שקלי PS", align: "num", edit: "PS", value: (row) => activity(row, money(row.activity.bankIls, "ILS")) },
+  const ps: Cell[] = [
+    { key: "psUsd", label: "יציאת $", title: "תנועות דולר ידניות בקופת PS", edit: "PS", value: (row) => activity(row, money(row.activity.psUsdOut, "USD")) },
+    { key: "psIls", label: "יציאת ₪", title: "תנועות שקל ידניות בקופת PS", edit: "PS", value: (row) => activity(row, money(row.activity.psIlsOut, "ILS")) },
+    { key: "psFxIls", label: "מט״ח ₪", title: "רכישת מט״ח PS בשקלים", edit: "PS", value: (row) => activity(row, money(row.activity.fxPs.ils, "ILS")) },
+    { key: "psFxUsd", label: "מט״ח $", title: "דולר שהתקבל מרכישת מט״ח PS", edit: "PS", value: (row) => activity(row, money(row.activity.fxPs.usd, "USD")) },
+    { key: "psRate", label: "שער", title: "שער המרה PS", edit: "PS", value: (row) => rateLabel(row.activity.fxPs.rate, row) },
+    { key: "psComUsd", label: "עמלה $", title: "עמלת PS בדולר", edit: "PS", value: (row) => activity(row, money(row.activity.psCommissionUsd, "USD")) },
+    { key: "psComIls", label: "עמלה ₪", title: "עמלת PS בשקלים", edit: "PS", value: (row) => activity(row, money(row.activity.psCommissionIls, "ILS")) },
+    { key: "psTr", label: "טורקיה $", title: "העברה לטורקיה מ-PS בדולר", edit: "PS", value: (row) => activity(row, money(row.activity.turkeyOutUsd.PS, "USD")) },
+    { key: "psBank", label: "לבנק ₪", title: "העברה לבנק מיתרת שקלי PS", edit: "PS", value: (row) => activity(row, money(row.activity.bankIls, "ILS")) },
   ];
-  const il: Column[] = [
-    week,
-    { key: "ilFxIls", label: "מט״ח ₪", title: "רכישת מט״ח IL בשקלים", align: "num", edit: "IL", value: (row) => activity(row, money(row.activity.fxIl.ils, "ILS")) },
-    { key: "ilFxUsd", label: "מט״ח $", title: "דולר שהתקבל מרכישת מט״ח IL", align: "num", edit: "IL", value: (row) => activity(row, money(row.activity.fxIl.usd, "USD")) },
-    { key: "ilRate", label: "שער", title: "שער המרה IL", align: "num", edit: "IL", value: (row) => rateLabel(row.activity.fxIl.rate, row) },
-    { key: "ilComUsd", label: "עמלה $", title: "עמלת IL בדולר", align: "num", edit: "IL", value: (row) => activity(row, money(row.activity.ilCommissionUsd, "USD")) },
-    { key: "ilComIls", label: "עמלה ₪", title: "עמלת IL בשקלים", align: "num", edit: "IL", value: (row) => activity(row, money(row.activity.ilCommissionIls, "ILS")) },
-    { key: "ilTrUsd", label: "טורקיה $", title: "העברה לטורקיה מ-IL בדולר", align: "num", edit: "IL", value: (row) => activity(row, money(row.activity.turkeyOutUsd.IL, "USD")) },
-    { key: "ilTrIls", label: "טורקיה ₪", title: "העברה לטורקיה מ-IL בשקלים", align: "num", edit: "IL", value: (row) => activity(row, money(row.activity.turkeyOutIls.IL, "ILS")) },
+  const il: Cell[] = [
+    { key: "ilFxIls", label: "מט״ח ₪", title: "רכישת מט״ח IL בשקלים", edit: "IL", value: (row) => activity(row, money(row.activity.fxIl.ils, "ILS")) },
+    { key: "ilFxUsd", label: "מט״ח $", title: "דולר שהתקבל מרכישת מט״ח IL", edit: "IL", value: (row) => activity(row, money(row.activity.fxIl.usd, "USD")) },
+    { key: "ilRate", label: "שער", title: "שער המרה IL", edit: "IL", value: (row) => rateLabel(row.activity.fxIl.rate, row) },
+    { key: "ilComUsd", label: "עמלה $", title: "עמלת IL בדולר", edit: "IL", value: (row) => activity(row, money(row.activity.ilCommissionUsd, "USD")) },
+    { key: "ilComIls", label: "עמלה ₪", title: "עמלת IL בשקלים", edit: "IL", value: (row) => activity(row, money(row.activity.ilCommissionIls, "ILS")) },
+    { key: "ilTrUsd", label: "טורקיה $", title: "העברה לטורקיה מ-IL בדולר", edit: "IL", value: (row) => activity(row, money(row.activity.turkeyOutUsd.IL, "USD")) },
+    { key: "ilTrIls", label: "טורקיה ₪", title: "העברה לטורקיה מ-IL בשקלים", edit: "IL", value: (row) => activity(row, money(row.activity.turkeyOutIls.IL, "ILS")) },
   ];
-  const balances: Column[] = [
-    week,
-    { key: "bPsUsd", label: "PS $", title: "יתרת סגירה — קופת PS בדולר", align: "num", value: (row) => money(row.books.PS_USD.closing, "USD") },
-    { key: "bPsIls", label: "PS ₪", title: "יתרת סגירה — קופת PS בשקל", align: "num", value: (row) => money(row.books.PS_ILS.closing, "ILS") },
-    { key: "bIlUsd", label: "IL $", title: "יתרת סגירה — IL בדולר", align: "num", value: (row) => money(row.books.IL_USD.closing, "USD") },
-    { key: "bIlIls", label: "IL ₪", title: "יתרת סגירה — IL בשקל", align: "num", value: (row) => money(row.books.IL_ILS.closing, "ILS") },
-  ];
-  if (showTurkeyObligation) {
-    balances.push({
+  const balances: Cell[] = [
+    { key: "bPsUsd", label: "PS $", title: "יתרת סגירה — קופת PS בדולר", value: (row) => money(row.books.PS_USD.closing, "USD") },
+    { key: "bPsIls", label: "PS ₪", title: "יתרת סגירה — קופת PS בשקל", value: (row) => money(row.books.PS_ILS.closing, "ILS") },
+    { key: "bIlUsd", label: "IL $", title: "יתרת סגירה — IL בדולר", value: (row) => money(row.books.IL_USD.closing, "USD") },
+    { key: "bIlIls", label: "IL ₪", title: "יתרת סגירה — IL בשקל", value: (row) => money(row.books.IL_ILS.closing, "ILS") },
+    {
       key: "turkeyDue",
       label: "לטורקיה $",
-      title: "יתרה להעברה לטורקיה לפי תנועות ההתחייבות, לא לפי הזמנות",
-      align: "num",
+      title: "יתרה להעברה לטורקיה לפי תנועות ההתחייבות",
       value: (row) => (row.turkeyObligationUsd == null ? "—" : money(row.turkeyObligationUsd, "USD")),
-    });
-  }
-  if (group === "auto") return auto;
-  if (group === "ps") return ps;
-  if (group === "il") return il;
-  if (group === "balances") return balances;
-  return [week, date, orders, auto[3]!, auto[4]!, balances[1]!, balances[2]!, balances[3]!, balances[4]!];
+    },
+  ];
+  return { summary: [auto[0]!, auto[1]!, auto[2]!, balances[0]!, balances[2]!], auto, ps, il, balances };
 }
 
 export function CashflowClassicTable({
   weeks,
-  group,
-  onGroup,
+  onDrill,
   onEdit,
 }: {
   weeks: SimpleCashFlowSnapshot[];
-  group: ClassicGroup;
-  onGroup: (group: ClassicGroup) => void;
-  onEdit: (week: string, side: "PS" | "IL") => void;
+  onDrill: (week: string, key: string) => void;
+  onEdit: (week: string, side: "PS" | "IL", key: string) => void;
 }) {
+  const [openWeek, setOpenWeek] = useState<string | null>(null);
   const showTurkey = weeks.some((row) => row.turkeyObligationUsd != null);
-  const columns = columnsFor(group, showTurkey);
+  const groups = cells();
+  const balanceCells = showTurkey ? groups.balances : groups.balances.filter((cell) => cell.key !== "turkeyDue");
+
+  function activate(row: SimpleCashFlowSnapshot, cell: Cell) {
+    if (cell.edit) onEdit(row.week, cell.edit, cell.key);
+    else onDrill(row.week, cell.key);
+  }
+
   return (
-    <section className="scf-classic" aria-label="טבלה קלאסית">
-      <div className="scf-groups" role="tablist" aria-label="קבוצת עמודות">
-        {GROUPS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={group === item.id}
-            className={group === item.id ? "scf-btn scf-btn--on" : "scf-btn"}
-            onClick={() => onGroup(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+    <section className="scf-classic" aria-label="טבלה ישנה">
       <table>
         <thead>
           <tr>
-            {columns.map((column) => (
-              <th key={column.key} className={column.align === "num" ? "num" : undefined} title={column.title}>
-                {column.label}
+            <th>שבוע</th>
+            {groups.summary.map((cell) => (
+              <th key={cell.key} className="num" title={cell.title}>
+                {cell.label}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {weeks.map((row) => (
-            <tr key={row.week} className={row.empty ? "is-empty" : undefined}>
-              {columns.map((column) => (
-                <td key={column.key} className={column.align === "num" ? "num" : undefined}>
-                  {column.key === "week" ? (
-                    <span className="scf-week-cell">
-                      {row.week}
+          {weeks.map((row) => {
+            const open = openWeek === row.week;
+            return (
+              <Fragment key={row.week}>
+                <tr className={row.empty ? "is-empty" : undefined}>
+                  <td>
+                    <button
+                      type="button"
+                      className="scf-cell-btn scf-week-cell"
+                      aria-expanded={open}
+                      onClick={() => setOpenWeek(open ? null : row.week)}
+                    >
+                      <span>{row.week}</span>
+                      <small>{dateLabel(row.weekStartYmd)}</small>
                       {row.empty ? <em>ריק</em> : null}
-                    </span>
-                  ) : column.edit ? (
-                    <button type="button" className="scf-cell-btn" title={column.title} onClick={() => onEdit(row.week, column.edit!)}>
-                      {column.value(row)}
                     </button>
-                  ) : (
-                    column.value(row)
-                  )}
-                </td>
-              ))}
-            </tr>
-          ))}
+                  </td>
+                  {groups.summary.map((cell) => (
+                    <td key={cell.key} className="num">
+                      <button type="button" className="scf-cell-btn" title={cell.title} onClick={() => activate(row, cell)}>
+                        {cell.value(row)}
+                      </button>
+                    </td>
+                  ))}
+                </tr>
+                {open ? (
+                  <tr className="scf-classic-detail">
+                    <td colSpan={groups.summary.length + 1}>
+                      <div className="scf-bands">
+                        <Band title="אוטומטי" tone="auto" cells={groups.auto} row={row} onActivate={activate} />
+                        <Band title="תנועות PS" tone="ps" cells={groups.ps} row={row} onActivate={activate} />
+                        <Band title="תנועות IL" tone="il" cells={groups.il} row={row} onActivate={activate} />
+                        <Band title="יתרות" tone="balances" cells={balanceCells} row={row} onActivate={activate} />
+                      </div>
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
+    </section>
+  );
+}
+
+function Band({
+  title,
+  tone,
+  cells,
+  row,
+  onActivate,
+}: {
+  title: string;
+  tone: "auto" | "ps" | "il" | "balances";
+  cells: Cell[];
+  row: SimpleCashFlowSnapshot;
+  onActivate: (row: SimpleCashFlowSnapshot, cell: Cell) => void;
+}) {
+  return (
+    <section className={`scf-band scf-band--${tone}`}>
+      <h3>{title}</h3>
+      <div>
+        {cells.map((cell) => (
+          <button key={cell.key} type="button" title={cell.title} onClick={() => onActivate(row, cell)}>
+            <span>{cell.label}</span>
+            <strong>{cell.value(row)}</strong>
+          </button>
+        ))}
+      </div>
     </section>
   );
 }
