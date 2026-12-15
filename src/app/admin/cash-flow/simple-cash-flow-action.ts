@@ -7,8 +7,15 @@ import { previewFxPurchaseFromDb } from "@/lib/flow-control/fx-purchase/service"
 import { invalidateFlowWeekLoadCache } from "@/lib/flow-control/flow-week-load-cache";
 import { loadSimpleWeekFacts } from "@/lib/flow-control/simple-cash-flow-load";
 import {
+  accumulateTurkeySettlement,
+  COMMISSION_NOTE,
+  commissionMovement,
   describeWeekActivity,
+  emptyTurkeySettlement,
   fxPurchaseWithinBalance,
+  ilFxRate,
+  movementCharge,
+  movementWithinBalance,
   movementRevision,
   projectWeeks,
   roundMoney,
@@ -21,6 +28,7 @@ import {
   type ReceiptCards,
   type SimpleExpense,
   type WeekActivityView,
+  type TurkeySettlement,
   type WeekFacts,
 } from "@/lib/flow-control/simple-cash-flow";
 import { prisma } from "@/lib/prisma";
@@ -31,7 +39,7 @@ import {
 } from "@/lib/country-data-scope";
 import { resolveOrderTotalUsd } from "@/lib/order-remaining-debt";
 import { formatAhWeekLabel, getAhWeekRange } from "@/lib/weeks/ah-week";
-import { parseAhWeekNumber } from "@/lib/weeks/ah-week-nav";
+import { listAhWeekCodesUpTo, parseAhWeekNumber } from "@/lib/weeks/ah-week-nav";
 import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
 
 const VIEW_PERMS = ["cashflow.view", "view_payment_control"];
@@ -50,6 +58,7 @@ export type SimpleCashFlowSnapshot = {
   revision: string;
   activity: WeekActivityView;
   turkeyObligationUsd: number | null;
+  turkeySettlement: TurkeySettlement;
 };
 
 export type SimpleCashFlowRange = {
@@ -110,7 +119,7 @@ export async function loadSimpleCashFlowRangeAction(
         select: { weekCode: true },
       }),
       prisma.order.findMany({
-        where: mergeOrderWhere({ weekCode: { in: displayCodes }, deletedAt: null }, scope),
+        where: mergeOrderWhere({ weekCode: { in: listAhWeekCodesUpTo(to) }, deletedAt: null }, scope),
         select: { weekCode: true, totalUsd: true, amountUsd: true, commissionUsd: true },
       }),
     ]);
@@ -155,6 +164,7 @@ export async function loadSimpleCashFlowRangeAction(
       ordersByWeek[code] = roundMoney((ordersByWeek[code] ?? 0) + resolveOrderTotalUsd(order));
     }
     const projected = projectWeeks(facts, undefined, ordersByWeek);
+    const settlementByWeek = accumulateTurkeySettlement(listAhWeekCodesUpTo(to), ordersByWeek, loadedFacts.turkeyByWeek);
     const factsByWeek = new Map(facts.map((row) => [row.week, row]));
     const weeks: SimpleCashFlowSnapshot[] = [];
     for (const code of displayCodes) {
@@ -177,6 +187,7 @@ export async function loadSimpleCashFlowRangeAction(
         revision: movementRevision(fact, ordersUsd),
         activity: describeWeekActivity(fact),
         turkeyObligationUsd: obligation,
+        turkeySettlement: settlementByWeek.get(code) ?? emptyTurkeySettlement(),
       });
     }
     return { ok: true, data: { from, to, weeks, summary: summarizeCashFlowWeeks(weeks) } };
@@ -185,22 +196,26 @@ export async function loadSimpleCashFlowRangeAction(
   }
 }
 
-async function currentWeekRevision(week: string): Promise<string | null> {
+async function currentWeek(week: string): Promise<SimpleCashFlowSnapshot | null> {
   const loaded = await loadSimpleCashFlowRangeAction(week, week);
   if (!loaded.ok) return null;
-  return loaded.data.weeks[0]?.revision ?? null;
+  return loaded.data.weeks[0] ?? null;
+}
+
+async function currentWeekRevision(week: string): Promise<string | null> {
+  return (await currentWeek(week))?.revision ?? null;
 }
 
 async function rejectStaleRevision(
   week: string,
   expectedRevision: string,
-): Promise<{ ok: false; error: string } | { ok: true; revision: string }> {
-  const revision = await currentWeekRevision(week);
-  if (revision == null) return { ok: false, error: "לא ניתן לבדוק את השבוע לפני השמירה" };
-  if (revision !== expectedRevision) {
+): Promise<{ ok: false; error: string } | { ok: true; row: SimpleCashFlowSnapshot }> {
+  const row = await currentWeek(week);
+  if (row == null) return { ok: false, error: "לא ניתן לבדוק את השבוע לפני השמירה" };
+  if (row.revision !== expectedRevision) {
     return { ok: false, error: "השבוע השתנה אחרי הטעינה. רעננו את המסך ושמרו שוב." };
   }
-  return { ok: true, revision };
+  return { ok: true, row };
 }
 
 export async function saveSimpleFxAction(input: {
@@ -208,6 +223,7 @@ export async function saveSimpleFxAction(input: {
   track: "PS" | "IL";
   ilsAmount: number;
   rate: number;
+  purchasedUsd?: number;
   expectedRevision: string;
 }): Promise<{ ok: boolean; error?: string; revision?: string }> {
   const me = await requireAuth();
@@ -216,12 +232,19 @@ export async function saveSimpleFxAction(input: {
   }
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
+  const ilPurchase = input.track === "IL";
+  const purchasedUsd = input.purchasedUsd;
+  const rate = ilPurchase ? ilFxRate(purchasedUsd ?? NaN, input.ilsAmount) : input.rate;
+  if (ilPurchase && (purchasedUsd == null || rate == null)) {
+    return { ok: false, error: "רכישת מט\"ח IL דורשת סכום דולר וסכום שקלים גדולים מאפס" };
+  }
   if (!Number.isFinite(input.ilsAmount) || input.ilsAmount <= 0) {
     return { ok: false, error: "יש להזין סכום שקלים לרכישה" };
   }
-  if (!Number.isFinite(input.rate) || input.rate <= 0) {
+  if (!ilPurchase && (!Number.isFinite(input.rate) || input.rate <= 0)) {
     return { ok: false, error: "יש להזין שער המרה" };
   }
+  if (rate == null || rate <= 0) return { ok: false, error: "לא ניתן לחשב שער" };
   const loaded = await loadSimpleCashFlowRangeAction(wk, wk);
   const row = loaded.ok ? loaded.data.weeks[0] : null;
   if (!loaded.ok || !row) return { ok: false, error: loaded.ok ? "לא ניתן לחשב את השבוע" : loaded.error };
@@ -237,7 +260,7 @@ export async function saveSimpleFxAction(input: {
     weekCode: wk,
     track: input.track,
     ilsAmount: input.ilsAmount,
-    rate: input.rate,
+    rate,
     remainderCashIls: 0,
     remainderBankIls: 0,
   });
@@ -247,7 +270,7 @@ export async function saveSimpleFxAction(input: {
     week: wk,
     track: input.track,
     ilsAmount: input.ilsAmount,
-    rate: input.rate,
+    rate,
     remainderCashIls: Math.max(0, preview.remainderAfter),
     remainderBankIls: 0,
     remainderAction: "CASH",
@@ -275,6 +298,10 @@ export async function saveSimpleTurkeyAction(input: {
   }
   const fresh = await rejectStaleRevision(input.week.trim(), input.expectedRevision);
   if (!fresh.ok) return fresh;
+  const sourceBook = input.source === "IL" ? "IL_USD" : "PS_USD";
+  if (!movementWithinBalance(fresh.row.books[sourceBook].closing, input.amount)) {
+    return { ok: false, error: "ההעברה לטורקיה גדולה מיתרת הדולר של אותו ספר" };
+  }
   const saved = await persistTurkeyActualTransfer({
     week: input.week,
     currency: "USD",
@@ -286,7 +313,7 @@ export async function saveSimpleTurkeyAction(input: {
   });
   if (!saved.ok) return saved;
   invalidateFlowWeekLoadCache(input.week.trim(), DEFAULT_WORK_COUNTRY);
-  return { ok: true, revision: (await currentWeekRevision(input.week.trim())) ?? fresh.revision };
+  return { ok: true, revision: (await currentWeekRevision(input.week.trim())) ?? fresh.row.revision };
 }
 
 export async function saveSimpleCashMovementAction(input: {
@@ -300,9 +327,15 @@ export async function saveSimpleCashMovementAction(input: {
 }): Promise<{ ok: boolean; error?: string; revision?: string }> {
   const fresh = await rejectStaleRevision(input.week.trim(), input.expectedRevision);
   if (!fresh.ok) return fresh;
+  const charge = movementCharge(input);
+  if (charge && !movementWithinBalance(fresh.row.books[charge.book].closing, charge.amount)) {
+    return { ok: false, error: "הסכום גדול מיתרת הקופה" };
+  }
+  const commission = COMMISSION_NOTE.test(input.notes.trim());
+  const fixed = commission ? commissionMovement(input.paymentMethod, input.amount) : null;
   const saved = await createCashExpenseAction({
-    amount: input.amount,
-    currency: input.currency,
+    amount: fixed ? fixed.amount : input.amount,
+    currency: fixed ? fixed.currency : input.currency,
     reason: "OTHER",
     paymentMethod: input.paymentMethod,
     notes: input.notes,
@@ -310,6 +343,6 @@ export async function saveSimpleCashMovementAction(input: {
     week: input.week,
   });
   if (!saved.ok) return saved;
-  return { ok: true, revision: (await currentWeekRevision(input.week.trim())) ?? fresh.revision };
+  return { ok: true, revision: (await currentWeekRevision(input.week.trim())) ?? fresh.row.revision };
 }
 

@@ -10,6 +10,7 @@ import { FLOW_WEEK_PAYMENT_SELECT } from "@/lib/flow-control/flow-week-payments-
 import {
   assignPaymentWeek,
   intakeTotalsForFlowPayments,
+  loadCumulativeTurkeySettlement,
   rangesFor,
   type FlowDrillPaymentRow,
 } from "@/lib/flow-control/simple-cash-flow-load";
@@ -25,7 +26,7 @@ import {
   type StampedFx,
   type StampedTurkey,
 } from "@/lib/flow-control/simple-cash-flow-drill";
-import type { WeekFacts } from "@/lib/flow-control/simple-cash-flow";
+import { roundMoney, turkeySettlementTone, type WeekFacts } from "@/lib/flow-control/simple-cash-flow";
 import { resolveOrderTotalUsd } from "@/lib/order-remaining-debt";
 import { activePaidPaymentWhere } from "@/lib/payment-record-status-shared";
 import { prisma } from "@/lib/prisma";
@@ -82,6 +83,53 @@ export async function loadSimpleCashFlowDrillAction(
   }
 
   try {
+    if (request.kind === "turkeySettlement") {
+      const week = weeks[weeks.length - 1];
+      if (!week) return { ok: false, error: "שבוע לא תקין" };
+      const scope = resolveCountryScopeFromCode(DEFAULT_WORK_COUNTRY);
+      const settlement = await loadCumulativeTurkeySettlement(week, scope);
+      const tone = turkeySettlementTone(settlement.balanceUsd);
+      const shown = tone === "credit" ? roundMoney(-settlement.balanceUsd) : settlement.balanceUsd;
+      const headline =
+        tone === "credit"
+          ? `יתרת זכות לטורקיה — ${formatDrillMoney(shown, "USD")}`
+          : tone === "done"
+            ? `ההעברות הושלמו — ${formatDrillMoney(0, "USD")}`
+            : `נותר להעביר לטורקיה — ${formatDrillMoney(shown, "USD")}`;
+      const card = request.expected ?? settlement.balanceUsd;
+      const cardShown = turkeySettlementTone(card) === "credit" ? roundMoney(-card) : card;
+      const gap = roundMoney(cardShown - shown);
+      const rows = [
+        ["orders", "הזמנות שנכללו", settlement.ordersUsd],
+        ["ps", "העברות PS לטורקיה", settlement.psUsd],
+        ["il", "העברות IL לטורקיה", settlement.ilUsd],
+        ["transfers", "סה״כ העברות", settlement.transfersUsd],
+        ["balance", tone === "credit" ? "יתרת זכות" : "יתרה לטורקיה", tone === "credit" ? shown : settlement.balanceUsd],
+      ];
+      return {
+        ok: true,
+        data: sliceRows({
+          title: "יתרה לטורקיה",
+          weekLabel: week,
+          headline,
+          columns: [
+            { key: "label", label: "רכיב" },
+            { key: "amount", label: "סכום", numeric: true },
+          ],
+          rows: rows.map(([id, label, amount]) => ({
+            id,
+            cells: { label, amount: formatDrillMoney(amount, "USD") },
+          })),
+          totalRows: rows.length,
+          footerTotal: formatDrillMoney(shown, "USD"),
+          cardTotal: formatDrillMoney(cardShown, "USD"),
+          gapLabel: gap === 0 ? null : `פער מול הכרטיס: ${formatDrillMoney(gap, "USD")}`,
+          summary: [{ label: "שבוע", value: week }],
+          edit: null,
+        }),
+      };
+    }
+
     if (request.kind === "turkeyObligation") {
       const week = weeks[0];
       if (!week || weeks.length !== 1) return { ok: false, error: "יתרת טורקיה נפתחת לשבוע אחד" };
@@ -139,14 +187,18 @@ export async function loadSimpleCashFlowDrillAction(
           request.kind === "receivedIls" ||
           request.kind === "credit" ||
           request.kind === "transfer" ||
-          request.kind === "checks";
+          request.kind === "checks" ||
+          request.kind === "methods" ||
+          request.kind === "ilPart";
     const needsManual =
       request.kind === "book" ||
       request.kind === "fx" ||
       request.kind === "turkey" ||
       request.kind === "commission" ||
       request.kind === "cashOut" ||
-      request.kind === "bank";
+      request.kind === "bank" ||
+      request.kind === "psUsdTransfer" ||
+      request.kind === "ilPart";
 
     const ranges = rangesFor(weeks);
     const spanStart = ranges[0] ? new Date(ranges[0].gte) : null;

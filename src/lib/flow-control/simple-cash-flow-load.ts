@@ -3,11 +3,12 @@ import { prisma } from "@/lib/prisma";
 import { cashControlExcludeInternalPaymentsWhere } from "@/lib/cash-control-internal-payments";
 import { emptyDailyIntake, paymentDayKeyJerusalem, type CashDailyIntakeTotals } from "@/lib/cash-control-daily";
 import { activePaidPaymentWhere } from "@/lib/payment-record-status-shared";
-import { mergePaymentWhere, type CountryScope } from "@/lib/country-data-scope";
+import { mergeOrderWhere, mergePaymentWhere, type CountryScope } from "@/lib/country-data-scope";
 import { aggregateFlowIntakesByDay, parseFxPurchasesJson } from "@/lib/flow-control/flow-calculation-service";
 import { FLOW_WEEK_PAYMENT_SELECT, type FlowWeekPaymentRow } from "@/lib/flow-control/flow-week-payments-cache";
 import type { SimpleExpense, SimpleFx, SimpleTurkey, WeekFacts } from "@/lib/flow-control/simple-cash-flow";
-import { roundMoney } from "@/lib/flow-control/simple-cash-flow";
+import { accumulateTurkeySettlement, emptyTurkeySettlement, roundMoney, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
+import { resolveOrderTotalUsd } from "@/lib/order-remaining-debt";
 import {
   buildTurkeyBalanceResult,
   computeOpeningBalanceBeforeWeek,
@@ -115,7 +116,7 @@ export async function loadSimpleWeekFacts(
   weekCodes: string[],
   scope: CountryScope,
   expensesByWeek: Map<string, SimpleExpense[]>,
-): Promise<{ facts: WeekFacts[]; turkeyObligationUsd: Map<string, number | null> }> {
+): Promise<{ facts: WeekFacts[]; turkeyObligationUsd: Map<string, number | null>; turkeyByWeek: Map<string, SimpleTurkey[]> }> {
   const codes = [...new Set(weekCodes.map((code) => code.trim()).filter(Boolean))];
   const codeSet = new Set(codes);
   const ranges = rangesFor(codes);
@@ -178,6 +179,13 @@ export async function loadSimpleWeekFacts(
     movementsByWeek.set(move.weekCode, list);
   }
 
+  const turkeyByWeek = new Map<string, SimpleTurkey[]>();
+  for (const move of movements) {
+    const list = turkeyByWeek.get(move.weekCode) ?? [];
+    list.push(turkeyFact(move));
+    turkeyByWeek.set(move.weekCode, list);
+  }
+
   const turkeyObligationUsd = new Map<string, number | null>();
   const facts: WeekFacts[] = codes.map((code) => {
     const flow = flowByWeek.get(code);
@@ -206,5 +214,40 @@ export async function loadSimpleWeekFacts(
     };
   });
 
-  return { facts, turkeyObligationUsd };
+  return { facts, turkeyObligationUsd, turkeyByWeek };
+}
+
+export async function loadCumulativeTurkeySettlement(week: string, scope: CountryScope): Promise<TurkeySettlement> {
+  const history = listAhWeekCodesUpTo(week);
+  if (history.length === 0) return emptyTurkeySettlement();
+  const [orders, turkeyRows] = await Promise.all([
+    prisma.order.findMany({
+      where: mergeOrderWhere({ weekCode: { in: history }, deletedAt: null }, scope),
+      select: { weekCode: true, totalUsd: true, amountUsd: true, commissionUsd: true },
+    }),
+    prisma.turkeyTransferMovement.findMany({
+      where: { countryCode: "TR", weekCode: { in: history } },
+      select: { id: true, weekCode: true, type: true, currency: true, amount: true, reference: true },
+    }),
+  ]);
+  const ordersByWeek: Record<string, number> = {};
+  for (const order of orders) {
+    const code = order.weekCode?.trim();
+    if (!code) continue;
+    ordersByWeek[code] = roundMoney((ordersByWeek[code] ?? 0) + resolveOrderTotalUsd(order));
+  }
+  const turkeyByWeek = new Map<string, SimpleTurkey[]>();
+  for (const row of turkeyRows) {
+    const code = row.weekCode.trim();
+    const list = turkeyByWeek.get(code) ?? [];
+    list.push({
+      id: row.id,
+      type: row.type,
+      currency: row.currency === "ILS" ? "ILS" : "USD",
+      amount: Number(row.amount),
+      reference: row.reference,
+    });
+    turkeyByWeek.set(code, list);
+  }
+  return accumulateTurkeySettlement(history, ordersByWeek, turkeyByWeek).get(week) ?? emptyTurkeySettlement();
 }

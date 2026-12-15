@@ -87,6 +87,146 @@ export function usdFromIls(ils: number, rate: number): number | null {
   return roundMoney(ils / rate);
 }
 
+export type IlBookBridge = {
+  opening: number;
+  incoming: number;
+  fx: number;
+  turkey: number;
+  otherOut: number;
+  closing: number;
+};
+
+/** גשר יתרות IL מתוך אותה הקרנה. רכישה יוצאת בשקלים ונכנסת בדולרים. העברה לטורקיה בדולר אינה נוגעת בשקלים. */
+export function ilBookBridges(
+  books: Record<BookId, BookRollup>,
+  activity: WeekActivityView,
+  purchasedUsd: number,
+): { ils: IlBookBridge; usd: IlBookBridge } {
+  const bought = roundMoney(purchasedUsd);
+  const fxIls = roundMoney(activity.fxIl.ils);
+  const turkey = roundMoney(activity.turkeyOutUsd.IL);
+  return {
+    ils: {
+      opening: books.IL_ILS.opening,
+      incoming: books.IL_ILS.incoming,
+      fx: fxIls,
+      turkey: 0,
+      otherOut: roundMoney(books.IL_ILS.outgoing - fxIls),
+      closing: books.IL_ILS.closing,
+    },
+    usd: {
+      opening: books.IL_USD.opening,
+      incoming: roundMoney(books.IL_USD.incoming - bought),
+      fx: bought,
+      turkey,
+      otherOut: roundMoney(books.IL_USD.outgoing - turkey),
+      closing: books.IL_USD.closing,
+    },
+  };
+}
+
+export type IlFxWeekSummary = {
+  purchasedUsd: number;
+  paidIls: number;
+  rate: number | null;
+  turkeyUsd: number;
+  availableUsd: number;
+  availableIls: number;
+};
+
+/** סיכום רכישות IL השבוע. היתרה היא יתרת הספר, לא שארית של רכישה אחת. */
+export function ilFxWeekSummary(input: {
+  purchasedUsd: number;
+  paidIls: number;
+  turkeyUsd: number;
+  availableUsd: number;
+  availableIls: number;
+}): IlFxWeekSummary {
+  const purchasedUsd = roundMoney(input.purchasedUsd);
+  const paidIls = roundMoney(input.paidIls);
+  return {
+    purchasedUsd,
+    paidIls,
+    rate: ilFxRate(purchasedUsd, paidIls),
+    turkeyUsd: roundMoney(input.turkeyUsd),
+    availableUsd: roundMoney(input.availableUsd),
+    availableIls: roundMoney(input.availableIls),
+  };
+}
+
+/** שער IL = שקלים ששולמו / דולרים שנרכשו. אין חלוקה באפס. */
+export function ilFxRate(purchasedUsd: number, amountIls: number): number | null {
+  if (!Number.isFinite(purchasedUsd) || !Number.isFinite(amountIls) || purchasedUsd <= 0 || amountIls <= 0) return null;
+  const rate = amountIls / purchasedUsd;
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+export type TurkeySettlement = {
+  ordersUsd: number;
+  psUsd: number;
+  ilUsd: number;
+  transfersUsd: number;
+  balanceUsd: number;
+};
+
+export function turkeyTransferUsd(move: SimpleTurkey): { source: "PS" | "IL"; amount: number } | null {
+  const type = move.type.trim().toUpperCase();
+  const sign = type === "TRANSFER_TO_TURKEY" ? 1 : type === "TRANSFER_REVERSAL" ? -1 : 0;
+  if (sign === 0 || move.currency !== "USD") return null;
+  const source = turkeyBookSource(move.reference);
+  if (!source) return null;
+  return { source, amount: roundMoney(Math.abs(move.amount) * sign) };
+}
+
+export function turkeySettlement(ordersUsd: number, psUsd: number, ilUsd: number): TurkeySettlement {
+  const orders = roundMoney(ordersUsd);
+  const ps = roundMoney(psUsd);
+  const il = roundMoney(ilUsd);
+  const transfers = roundMoney(ps + il);
+  return { ordersUsd: orders, psUsd: ps, ilUsd: il, transfersUsd: transfers, balanceUsd: roundMoney(orders - transfers) };
+}
+
+export function emptyTurkeySettlement(): TurkeySettlement {
+  return turkeySettlement(0, 0, 0);
+}
+
+/** יתרה מצטברת עד סוף כל שבוע. יתרה שלילית היא יתרת זכות מול טורקיה. */
+export function accumulateTurkeySettlement(
+  weeks: string[],
+  ordersByWeek: Record<string, number>,
+  turkeyByWeek: Map<string, SimpleTurkey[]>,
+): Map<string, TurkeySettlement> {
+  const sorted = [...weeks].sort((a, b) => weekSortKey(a) - weekSortKey(b));
+  let orders = 0;
+  let ps = 0;
+  let il = 0;
+  const out = new Map<string, TurkeySettlement>();
+  const seenWeeks = new Set<string>();
+  for (const week of sorted) {
+    if (seenWeeks.has(week)) continue;
+    seenWeeks.add(week);
+    orders = roundMoney(orders + (ordersByWeek[week] ?? 0));
+    const seenMoves = new Set<string>();
+    for (const move of turkeyByWeek.get(week) ?? []) {
+      if (!move.id || seenMoves.has(move.id)) continue;
+      seenMoves.add(move.id);
+      const part = turkeyTransferUsd(move);
+      if (!part) continue;
+      if (part.source === "PS") ps = roundMoney(ps + part.amount);
+      else il = roundMoney(il + part.amount);
+    }
+    out.set(week, turkeySettlement(orders, ps, il));
+  }
+  return out;
+}
+
+export function turkeySettlementTone(balanceUsd: number): "due" | "done" | "credit" {
+  const balance = roundMoney(balanceUsd);
+  if (balance < 0) return "credit";
+  if (balance === 0) return "done";
+  return "due";
+}
+
 export function turkeyBookSource(reference: string | null | undefined): "PS" | "IL" | null {
   const ref = (reference ?? "").trim().toUpperCase();
   if (ref === "PS" || ref.startsWith("PS:") || ref.startsWith("PS ")) return "PS";
@@ -296,6 +436,7 @@ export type WeekActivityView = {
   turkeyOutUsd: { PS: number; IL: number };
   turkeyOutIls: { PS: number; IL: number };
   bankIls: number;
+  psToIlUsd: number;
 };
 
 export type PeriodSummary = {
@@ -314,16 +455,63 @@ export type PeriodSummary = {
   fxIls: { PS: number; IL: number };
   turkeyOutUsd: { PS: number; IL: number };
   turkeyOutIls: { PS: number; IL: number };
+  psToIlUsd: number;
   closingWeek: string;
   closing: BookBalances;
 };
 
 export const COMMISSION_NOTE = /^SCF\|COMMISSION$/;
 
+export function methodTotals(cards: Pick<ReceiptCards, "credit" | "transfer" | "checks">): { ils: number; usd: number } {
+  return {
+    ils: roundMoney(cards.credit.ils + cards.transfer.ils + cards.checks.ils),
+    usd: roundMoney(cards.credit.usd + cards.transfer.usd + cards.checks.usd),
+  };
+}
+
+export function psUsdTransferUsd(activity: Pick<WeekActivityView, "psToIlUsd" | "turkeyOutUsd">): number {
+  return roundMoney(activity.psToIlUsd + activity.turkeyOutUsd.PS);
+}
+
+/** עמלה חדשה: PS בדולר ו-IL בשקל. סכום חיובי הוא עמלה ששולמה ומקטינה את הספר. */
+export function commissionMovement(paymentMethod: string, amount: number): { currency: "USD" | "ILS"; amount: number } {
+  const ps = paymentMethod.trim().toUpperCase() === "CASH";
+  return { currency: ps ? "USD" : "ILS", amount: Math.abs(amount) };
+}
+
+/** יציאה מותרת רק עד היתרה הקיימת של אותו ספר. */
+export function movementWithinBalance(available: number, amount: number): boolean {
+  if (!Number.isFinite(amount) || amount <= 0) return false;
+  return amount <= roundMoney(available) + 0.001;
+}
+
+export function movementCharge(input: {
+  amount: number;
+  currency: "USD" | "ILS";
+  paymentMethod: string;
+  notes: string;
+}): { book: BookId; amount: number } | null {
+  if (!Number.isFinite(input.amount) || input.amount === 0) return null;
+  const transfer = TRANSFER_NOTE.exec(input.notes.trim());
+  if (transfer) {
+    const currency = transfer[1] === "USD" ? "USD" : "ILS";
+    return { book: currency === "USD" ? "PS_USD" : "PS_ILS", amount: Math.abs(input.amount) };
+  }
+  if (COMMISSION_NOTE.test(input.notes.trim())) {
+    const fixed = commissionMovement(input.paymentMethod, input.amount);
+    return { book: fixed.currency === "USD" ? "PS_USD" : "IL_ILS", amount: fixed.amount };
+  }
+  if (input.amount < 0) return null;
+  const cash = input.paymentMethod.trim().toUpperCase() === "CASH";
+  const book: BookId =
+    input.currency === "USD" ? (cash ? "PS_USD" : "IL_USD") : cash ? "PS_ILS" : "IL_ILS";
+  return { book, amount: input.amount };
+}
+
 /** רכישה מותרת רק עד יתרת השקלים של אותו ספר. אין העברה בין PS ל-IL. */
 export function fxPurchaseWithinBalance(availableIls: number, ilsAmount: number): boolean {
   if (!Number.isFinite(ilsAmount) || ilsAmount <= 0) return false;
-  return ilsAmount <= roundMoney(availableIls) + 0.001;
+  return movementWithinBalance(availableIls, ilsAmount);
 }
 
 export function movementRevision(facts: WeekFacts, ordersUsd = 0): string {
@@ -380,9 +568,14 @@ export function describeWeekActivity(facts: WeekFacts): WeekActivityView {
     turkeyOutUsd: { PS: 0, IL: 0 },
     turkeyOutIls: { PS: 0, IL: 0 },
     bankIls: 0,
+    psToIlUsd: 0,
   };
   for (const expense of uniqueById(facts.expenses)) {
-    if (TRANSFER_NOTE.test((expense.notes ?? "").trim())) continue;
+    const internal = TRANSFER_NOTE.exec((expense.notes ?? "").trim());
+    if (internal) {
+      if (internal[1] === "USD") activity.psToIlUsd = roundMoney(activity.psToIlUsd + expense.amount);
+      continue;
+    }
     const commission = COMMISSION_NOTE.test((expense.notes ?? "").trim());
     const ps = expense.paymentMethod.trim().toUpperCase() === "CASH";
     if (commission) {
@@ -454,6 +647,7 @@ export function summarizeCashFlowWeeks(
     fxIls: { PS: 0, IL: 0 },
     turkeyOutUsd: { PS: 0, IL: 0 },
     turkeyOutIls: { PS: 0, IL: 0 },
+    psToIlUsd: 0,
     closingWeek: weeks[weeks.length - 1]?.week ?? "",
     closing: emptyBooks(),
   };
@@ -475,6 +669,7 @@ export function summarizeCashFlowWeeks(
     summary.turkeyOutUsd.IL = roundMoney(summary.turkeyOutUsd.IL + week.activity.turkeyOutUsd.IL);
     summary.turkeyOutIls.PS = roundMoney(summary.turkeyOutIls.PS + week.activity.turkeyOutIls.PS);
     summary.turkeyOutIls.IL = roundMoney(summary.turkeyOutIls.IL + week.activity.turkeyOutIls.IL);
+    summary.psToIlUsd = roundMoney(summary.psToIlUsd + week.activity.psToIlUsd);
   }
   const last = weeks[weeks.length - 1];
   if (last) {

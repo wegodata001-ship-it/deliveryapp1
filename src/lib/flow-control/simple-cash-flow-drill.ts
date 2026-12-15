@@ -36,6 +36,10 @@ export type DrillKind =
   | "credit"
   | "transfer"
   | "checks"
+  | "methods"
+  | "psUsdTransfer"
+  | "ilPart"
+  | "turkeySettlement"
   | "book"
   | "fx"
   | "turkey"
@@ -52,7 +56,10 @@ export type DrillRequest = {
   expected?: number;
   expectedIls?: number;
   opening?: number;
+  part?: IlBalancePart;
 };
+
+export type IlBalancePart = "ilsIn" | "ilsFx" | "ilsOut" | "usdBuy" | "usdIn" | "usdTurkey" | "usdOut";
 
 export type DrillOrder = {
   id: string;
@@ -239,16 +246,26 @@ function columnsFor(kind: DrillKind, multiWeek: boolean): DrillColumn[] {
       { key: "amount", label: "סכום", numeric: true },
     ];
   }
-  if (kind === "receivedUsd" || kind === "receivedIls" || kind === "credit" || kind === "transfer" || kind === "checks") {
+  if (kind === "psUsdTransfer") {
     return [
-      ...week,
-      { key: "date", label: "תאריך" },
-      { key: "payment", label: "תשלום" },
-      { key: "customer", label: "לקוח" },
-      { key: "order", label: "הזמנה" },
-      { key: "method", label: "אמצעי" },
-      { key: "receiver", label: "גורם" },
+      { key: "when", label: "תאריך" },
+      { key: "week", label: "שבוע" },
+      { key: "user", label: "מקור" },
+      { key: "label", label: "סוג פעולה" },
+      { key: "id", label: "מזהה" },
+      { key: "detail", label: "יעד" },
       { key: "amount", label: "סכום", numeric: true },
+    ];
+  }
+  if (kind === "receivedUsd" || kind === "receivedIls" || kind === "credit" || kind === "transfer" || kind === "checks" || kind === "methods") {
+    return [
+      { key: "date", label: "תאריך" },
+      { key: "week", label: "שבוע" },
+      { key: "customer", label: "לקוח" },
+      { key: "payment", label: "תשלום" },
+      { key: "method", label: "סוג פעולה" },
+      { key: "amount", label: "סכום", numeric: true },
+      { key: "receiver", label: "יעד" },
     ];
   }
   return [
@@ -323,6 +340,7 @@ function kindColumns(kind: DrillKind): CashDailyMethodId[] {
   if (kind === "receivedIls") return RECEIVED_ILS;
   if (kind === "credit") return CREDIT;
   if (kind === "transfer") return TRANSFER;
+  if (kind === "methods") return [...CREDIT, ...TRANSFER, ...CHECKS];
   return CHECKS;
 }
 
@@ -565,6 +583,54 @@ export function countUnsourcedTurkey(rows: StampedTurkey[]): number {
   return count;
 }
 
+export function movesForIlPart(facts: WeekFacts, part: IlBalancePart): DrillMove[] {
+  const book: BookId = part.startsWith("ils") ? "IL_ILS" : "IL_USD";
+  return explainBook(facts, book, facts.week).filter((move) => ilPartOf(move, book) === part);
+}
+
+function ilPartOf(move: DrillMove, book: BookId): IlBalancePart | null {
+  if (move.id.includes(":fx-ils:")) return "ilsFx";
+  if (move.id.includes(":fx-usd:")) return "usdBuy";
+  if (move.id.includes(":tr:") && book === "IL_USD") return "usdTurkey";
+  if (move.effect > 0) return book === "IL_ILS" ? "ilsIn" : "usdIn";
+  if (move.effect < 0) return book === "IL_ILS" ? "ilsOut" : "usdOut";
+  return null;
+}
+
+export function explainPsUsdTransfers(expenses: StampedExpense[], turkey: StampedTurkey[]): DrillMove[] {
+  const lines: DrillMove[] = [];
+  for (const expense of uniqueById(expenses)) {
+    const internal = TRANSFER_NOTE.exec((expense.notes ?? "").trim());
+    if (!internal || internal[1] !== "USD") continue;
+    lines.push({
+      id: expense.id,
+      week: expense.week,
+      label: "העברה פנימית",
+      detail: "IL",
+      effect: roundMoney(expense.amount),
+      currency: "USD",
+      when: expense.when ?? "",
+      user: "PS",
+    });
+  }
+  for (const move of uniqueById(turkey)) {
+    const type = move.type.trim().toUpperCase();
+    const outbound = type === "TRANSFER_TO_TURKEY" ? 1 : type === "TRANSFER_REVERSAL" ? -1 : 0;
+    if (outbound === 0 || move.currency !== "USD" || turkeyBookSource(move.reference) !== "PS") continue;
+    lines.push({
+      id: move.id,
+      week: move.week,
+      label: outbound > 0 ? "העברה לטורקיה" : "ביטול העברה לטורקיה",
+      detail: "טורקיה",
+      effect: roundMoney(Math.abs(move.amount) * outbound),
+      currency: "USD",
+      when: move.when ?? "",
+      user: "PS",
+    });
+  }
+  return lines;
+}
+
 export function explainCashOut(rows: StampedExpense[], currency: "USD" | "ILS"): DrillMove[] {
   const lines: DrillMove[] = [];
   for (const expense of uniqueById(rows)) {
@@ -694,11 +760,12 @@ export function buildCashflowDrill(input: {
     request.kind === "receivedIls" ||
     request.kind === "credit" ||
     request.kind === "transfer" ||
-    request.kind === "checks"
+    request.kind === "checks" ||
+    request.kind === "methods"
   ) {
     const selected = partsForKind(input.parts, request);
     const currency = request.currency ?? (request.kind === "receivedIls" ? "ILS" : "USD");
-    const mixed = !request.currency && (request.kind === "credit" || request.kind === "transfer" || request.kind === "checks");
+    const mixed = !request.currency && (request.kind === "credit" || request.kind === "transfer" || request.kind === "checks" || request.kind === "methods");
     const usd = sumParts(selected, "USD");
     const ils = sumParts(selected, "ILS");
     const cardUsd = request.expected ?? usd;
@@ -709,6 +776,7 @@ export function buildCashflowDrill(input: {
       credit: "אשראי",
       transfer: "העברה בנקאית",
       checks: "צ'קים",
+      methods: "אשראי / העברה / צ'קים",
     };
     const headline = mixed
       ? `${formatDrillMoney(cardIls, "ILS")} · ${formatDrillMoney(cardUsd, "USD")}`
@@ -782,6 +850,73 @@ export function buildCashflowDrill(input: {
       summary: [
         { label: "פתיחה", value: formatDrillMoney(opening, currency) },
         { label: "סגירה מחושבת", value: formatDrillMoney(explained, currency) },
+      ],
+      edit: null,
+    };
+  }
+
+  if (request.kind === "ilPart" && request.part) {
+    const part = request.part;
+    const moves = input.facts.filter((row) => weeks.includes(row.week)).flatMap((row) => movesForIlPart(row, part));
+    const outflow = part === "ilsFx" || part === "ilsOut" || part === "usdTurkey" || part === "usdOut";
+    const total = roundMoney(moves.reduce((sum, row) => sum + (outflow ? Math.abs(row.effect) : row.effect), 0));
+    const currency = part.startsWith("ils") ? "ILS" : "USD";
+    const card = currency === "ILS" ? (request.expectedIls ?? total) : (request.expected ?? total);
+    const titles: Record<IlBalancePart, string> = {
+      ilsIn: "שקלים נכנסים ל־IL",
+      ilsFx: "שקלים ששימשו לרכישה",
+      ilsOut: "שקלים שיצאו",
+      usdBuy: "דולרים שנרכשו",
+      usdIn: "דולרים נכנסים ל־IL",
+      usdTurkey: "דולרים שהועברו לטורקיה",
+      usdOut: "דולרים שיצאו",
+    };
+    return {
+      title: titles[part],
+      weekLabel,
+      headline: formatDrillMoney(card, currency),
+      columns,
+      rows: moveRows(moves),
+      totalRows: moves.length,
+      footerTotal: formatDrillMoney(total, currency),
+      cardTotal: formatDrillMoney(card, currency),
+      gapLabel: gapText(moneyGap(card, total), currency),
+      summary: [
+        { label: "רשומות", value: String(moves.length) },
+        { label: "טווח", value: weekLabel },
+      ],
+      edit: null,
+    };
+  }
+
+  if (request.kind === "psUsdTransfer") {
+    const moves = explainPsUsdTransfers(input.expenses, input.turkey);
+    const total = roundMoney(moves.reduce((sum, row) => sum + row.effect, 0));
+    const card = request.expected ?? total;
+    return {
+      title: "העברות דולר מ־PS",
+      weekLabel,
+      headline: formatDrillMoney(card, "USD"),
+      columns,
+      rows: moves.map((move) => ({
+        id: move.id,
+        cells: {
+          when: move.when || "—",
+          week: move.week,
+          user: move.user || "PS",
+          label: move.label,
+          id: move.id,
+          detail: move.detail || "—",
+          amount: formatDrillMoney(move.effect, "USD"),
+        },
+      })),
+      totalRows: moves.length,
+      footerTotal: formatDrillMoney(total, "USD"),
+      cardTotal: formatDrillMoney(card, "USD"),
+      gapLabel: gapText(moneyGap(card, total), "USD"),
+      summary: [
+        { label: "רשומות", value: String(moves.length) },
+        { label: "טווח", value: weekLabel },
       ],
       edit: null,
     };

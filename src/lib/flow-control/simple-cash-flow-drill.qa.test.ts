@@ -10,8 +10,10 @@ import {
   explainBank,
   explainBook,
   explainCashOut,
+  explainPsUsdTransfers,
   explainCommission,
   explainFx,
+  movesForIlPart,
   explainTurkey,
   orderDrillTotal,
   partsForKind,
@@ -277,5 +279,33 @@ describe("cash flow drill", () => {
     );
     assert.equal(explainBank(fx).reduce((sum, row) => sum + row.effect, 0), activity.bankIls);
     assert.equal(explainCommission(expenses, fx, "IL", "ILS").length, 0);
+  });
+
+  it("lists PS dollar transfers by destination and keeps them out of receipts", () => {
+    const expenses: StampedExpense[] = [
+      { id: "move", week: "AH-1", amount: 20, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|PS_TO_IL|USD" },
+    ];
+    const turkey: StampedTurkey[] = [
+      { id: "tr", week: "AH-1", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 7, reference: "PS" },
+      { id: "il-tr", week: "AH-1", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 4, reference: "IL" },
+    ];
+    const lines = explainPsUsdTransfers(expenses, turkey);
+    assert.deepEqual(lines.map((line) => line.detail).sort(), ["IL", "טורקיה"]);
+    assert.equal(lines.reduce((sum, line) => sum + line.effect, 0), 27);
+    const facts = week({ week: "AH-1", intake: { BANK_TRANSFER_USD: 100 }, expenses, turkey });
+    assert.equal(projectWeek(facts, emptyBooks()).receipts.receivedUsd, 100);
+    assert.equal(describeWeekActivity(facts).psToIlUsd, 20);
+  });
+
+  it("keeps an IL dollar transfer to Turkey out of the shekel purchase lines", () => {
+    const facts = week({
+      week: "AH-1",
+      fx: [{ id: "buy", track: "IL", ilsAmount: 30000, usdReceived: 10000, rate: 3, commissionUsd: 0, commissionIls: 0, remainderBankIls: 0 }],
+      turkey: [{ id: "tr", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 8000, reference: "IL" }],
+    });
+    assert.equal(movesForIlPart(facts, "ilsFx").reduce((sum, row) => sum + row.effect, 0), -30000);
+    assert.equal(movesForIlPart(facts, "usdBuy").reduce((sum, row) => sum + row.effect, 0), 10000);
+    assert.equal(movesForIlPart(facts, "usdTurkey").reduce((sum, row) => sum + Math.abs(row.effect), 0), 8000);
+    assert.equal(movesForIlPart(facts, "ilsOut").length, 0);
   });
 });

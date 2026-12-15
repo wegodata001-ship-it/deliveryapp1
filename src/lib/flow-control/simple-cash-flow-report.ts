@@ -34,6 +34,7 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange): (string | numbe
     "PS עמלה $",
     "PS עמלה ₪",
     "PS טורקיה $",
+    "העברות $ מ־PS",
     "PS לבנק ₪",
     "IL מט״ח ₪",
     "IL מט״ח $",
@@ -46,7 +47,7 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange): (string | numbe
     "סגירת PS ₪",
     "סגירת IL $",
     "סגירת IL ₪",
-    "התחייבות לטורקיה $",
+    "יתרה לטורקיה $",
   ];
   const rows = range.weeks.map((row) => [
     row.week,
@@ -69,6 +70,7 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange): (string | numbe
     row.activity.psCommissionUsd,
     row.activity.psCommissionIls,
     row.activity.turkeyOutUsd.PS,
+    row.activity.psToIlUsd + row.activity.turkeyOutUsd.PS,
     row.activity.bankIls,
     row.activity.fxIl.ils,
     row.activity.fxIl.usd,
@@ -81,7 +83,7 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange): (string | numbe
     row.books.PS_ILS.closing,
     row.books.IL_USD.closing,
     row.books.IL_ILS.closing,
-    row.turkeyObligationUsd ?? "",
+    row.turkeySettlement.balanceUsd,
   ]);
   const summary = range.summary;
   rows.push([]);
@@ -133,6 +135,7 @@ export function simpleCashFlowPdfHtml(range: SimpleCashFlowRange): string {
     money(row.activity.psCommissionUsd, "USD"),
     money(row.activity.psCommissionIls, "ILS"),
     money(row.activity.turkeyOutUsd.PS, "USD"),
+    money(row.activity.psToIlUsd + row.activity.turkeyOutUsd.PS, "USD"),
     money(row.activity.bankIls, "ILS"),
     money(row.books.PS_USD.closing, "USD"),
     money(row.books.PS_ILS.closing, "ILS"),
@@ -172,7 +175,7 @@ export function simpleCashFlowPdfHtml(range: SimpleCashFlowRange): string {
   <p>הזמנות ${escapeHtml(money(summary.ordersUsd, "USD"))} · התקבל ${escapeHtml(money(summary.receivedUsd, "USD"))} · מזומן ${escapeHtml(money(summary.receivedCashIls, "ILS"))}</p>
   <p>רכישת מט״ח PS ${escapeHtml(money(summary.fxPurchasedUsd.PS, "USD"))} · IL ${escapeHtml(money(summary.fxPurchasedUsd.IL, "USD"))}</p>
   ${table("אוטומטי", ["שבוע", "תאריך", "הזמנות", "התקבל $", "מזומן ₪", "העברה $", "העברה ₪", "אשראי $", "אשראי ₪", "צ׳קים $", "צ׳קים ₪"], auto)}
-  ${table("PS", ["שבוע", "יציאה $", "יציאה ₪", "מט״ח ₪", "מט״ח $", "שער", "עמלה $", "עמלה ₪", "טורקיה $", "לבנק ₪", "סגירת $", "סגירת ₪"], ps)}
+  ${table("PS", ["שבוע", "יציאה $", "יציאה ₪", "מט״ח ₪", "מט״ח $", "שער", "עמלה $", "עמלה ₪", "טורקיה $", "העברות $ מ־PS", "לבנק ₪", "סגירת $", "סגירת ₪"], ps)}
   ${table("IL", ["שבוע", "מט״ח ₪", "מט״ח $", "שער", "עמלה $", "עמלה ₪", "טורקיה $", "טורקיה ₪", "סגירת $", "סגירת ₪"], il)}
 </body>
 </html>`;

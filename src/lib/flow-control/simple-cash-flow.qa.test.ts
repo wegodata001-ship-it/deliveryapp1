@@ -1,13 +1,25 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { computeFxUsdReceived } from "@/lib/flow-control/flow-calculation-service";
 import {
+  accumulateTurkeySettlement,
+  commissionMovement,
   describeWeekActivity,
   emptyBooks,
   fxPurchaseWithinBalance,
+  ilBookBridges,
+  ilFxRate,
+  ilFxWeekSummary,
+  methodTotals,
+  movementCharge,
+  movementWithinBalance,
+  psUsdTransferUsd,
   movementRevision,
   projectWeek,
   projectWeeks,
   summarizeCashFlowWeeks,
+  turkeySettlementTone,
+  turkeyTransferUsd,
   usdFromIls,
   weekHasActivity,
   weekSortKey,
@@ -449,6 +461,320 @@ describe("cash flow week range", () => {
     assert.equal(il.books.IL_USD.closing, 25);
     assert.equal(il.books.PS_ILS.closing, 0);
     assert.equal(il.books.PS_USD.closing, 0);
+  });
+
+  it("16. a PS dollar transfer to IL is not customer income", () => {
+    const result = close(
+      week({
+        week: "AH-1",
+        intake: { CASH_USD: 80, CREDIT_CARD_USD: 10, BANK_TRANSFER_ILS: 20, CHECK_USD: 5 },
+        expenses: [{ id: "to-il", amount: 30, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|PS_TO_IL|USD" }],
+      }),
+    );
+    assert.equal(result.books.PS_USD.closing, 50);
+    assert.equal(result.books.IL_USD.closing, 45);
+    assert.equal(result.receipts.receivedUsd, 95);
+    assert.equal(describeWeekActivity(week({ week: "AH-1", expenses: [{ id: "to-il", amount: 30, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|PS_TO_IL|USD" }] })).psToIlUsd, 30);
+    const totals = methodTotals(result.receipts);
+    assert.equal(totals.usd, 15);
+    assert.equal(totals.ils, 20);
+  });
+
+  it("17. a PS dollar transfer to Turkey stays out of customer receipts", () => {
+    const facts = week({
+      week: "AH-1",
+      intake: { CASH_USD: 40 },
+      turkey: [{ id: "tr", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 15, reference: "PS" }],
+    });
+    const result = close(facts);
+    const activity = describeWeekActivity(facts);
+    assert.equal(result.books.PS_USD.closing, 25);
+    assert.equal(result.receipts.receivedUsd, 40);
+    assert.equal(activity.turkeyOutUsd.PS, 15);
+    assert.equal(psUsdTransferUsd(activity), 15);
+  });
+
+  it("A. turkey transfer leaves 200 dollars from a 1400 opening", () => {
+    const result = projectWeek(
+      week({
+        week: "AH-1",
+        turkey: [{ id: "t1", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 1200, reference: "PS" }],
+      }),
+      { ...emptyBooks(), PS_USD: 1400 },
+    );
+    assert.equal(result.books.PS_USD.closing, 200);
+    assert.equal(result.receipts.receivedUsd, 0);
+  });
+
+  it("B. FX purchase leaves 5000 shekels from a 9500 opening", () => {
+    const result = projectWeek(
+      week({
+        week: "AH-1",
+        fx: [
+          {
+            id: "fx",
+            track: "PS",
+            ilsAmount: 4500,
+            usdReceived: 1000,
+            rate: 4.5,
+            commissionUsd: 0,
+            commissionIls: 0,
+            remainderBankIls: 0,
+          },
+        ],
+      }),
+      { ...emptyBooks(), PS_ILS: 9500 },
+    );
+    assert.equal(result.books.PS_ILS.closing, 5000);
+    assert.equal(result.books.PS_USD.closing, 1000);
+  });
+
+  it("C. a PS shekel transfer to IL leaves 3000 and is not customer income", () => {
+    const expense = {
+      id: "bank",
+      amount: 2000,
+      currency: "ILS" as const,
+      paymentMethod: "CASH",
+      notes: "SCF|TRANSFER|PS_TO_IL|ILS",
+    };
+    const facts = week({ week: "AH-1", expenses: [expense] });
+    const result = projectWeek(facts, { ...emptyBooks(), PS_ILS: 5000 });
+    assert.equal(result.books.PS_ILS.closing, 3000);
+    assert.equal(result.books.IL_ILS.closing, 2000);
+    assert.equal(result.receipts.receivedCashIls, 0);
+    assert.equal(describeWeekActivity(facts).psIlsOut, 0);
+    assert.equal(movementCharge(expense)?.book, "PS_ILS");
+    assert.equal(movementWithinBalance(5000, 2000), true);
+    assert.equal(movementWithinBalance(3000, 5000), false);
+  });
+
+  it("counts a turkey transfer once even when the same movement is listed twice", () => {
+    const move = { id: "t1", type: "TRANSFER_TO_TURKEY" as const, currency: "USD" as const, amount: 1200, reference: "PS" };
+    const result = projectWeek(week({ week: "AH-1", turkey: [move, { ...move }] }), { ...emptyBooks(), PS_USD: 1400 });
+    assert.equal(result.books.PS_USD.closing, 200);
+  });
+
+  it("subtracts cash leaving PS and a turkey transfer as two different movements", () => {
+    const result = projectWeek(
+      week({
+        week: "AH-1",
+        expenses: [{ id: "out", amount: 100, currency: "USD", paymentMethod: "CASH", notes: "SCF|PS_CASH_OUT" }],
+        turkey: [{ id: "t1", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 200, reference: "PS" }],
+      }),
+      { ...emptyBooks(), PS_USD: 1400 },
+    );
+    assert.equal(result.books.PS_USD.closing, 1100);
+  });
+
+  it("IL exchange rate is shekels paid divided by dollars bought", () => {
+    assert.equal(ilFxRate(10000, 30000), 3);
+    assert.equal(ilFxRate(10000, 30000)!.toFixed(4), "3.0000");
+    assert.equal(ilFxRate(20000, 30000), 1.5);
+    assert.equal(ilFxRate(10000, 40000), 4);
+    assert.equal(ilFxRate(0, 30000), null);
+    assert.equal(ilFxRate(10000, 0), null);
+    assert.equal(computeFxUsdReceived(30000, ilFxRate(10000, 30000)!), 10000);
+  });
+
+  it("an IL purchase credits the entered dollars once and spends the entered shekels", () => {
+    const fx = {
+      id: "il-new",
+      track: "IL" as const,
+      ilsAmount: 30000,
+      usdReceived: 10000,
+      rate: ilFxRate(10000, 30000)!,
+      commissionUsd: 0,
+      commissionIls: 0,
+      remainderBankIls: 0,
+    };
+    const once = projectWeek(week({ week: "AH-1", fx: [fx] }), { ...emptyBooks(), IL_ILS: 40000 });
+    assert.equal(once.books.IL_ILS.closing, 10000);
+    assert.equal(once.books.IL_USD.closing, 10000);
+    assert.equal(once.books.PS_ILS.closing, 0);
+    assert.equal(once.fxPurchasedUsd.IL, 10000);
+    const repeated = projectWeek(week({ week: "AH-1", fx: [fx, { ...fx }] }), { ...emptyBooks(), IL_ILS: 40000 });
+    assert.equal(repeated.books.IL_USD.closing, 10000);
+    assert.equal(repeated.books.IL_ILS.closing, 10000);
+    assert.equal(fxPurchaseWithinBalance(20000, 30000), false);
+    assert.equal(fxPurchaseWithinBalance(30000, 30000), true);
+  });
+
+  it("IL week summary shows the purchase, the weighted rate, and the book balance", () => {
+    const one = {
+      id: "buy-1",
+      track: "IL" as const,
+      ilsAmount: 30000,
+      usdReceived: 10000,
+      rate: 3,
+      commissionUsd: 0,
+      commissionIls: 0,
+      remainderBankIls: 0,
+    };
+    const saved = week({
+      week: "AH-1",
+      fx: [one],
+      turkey: [{ id: "tr", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 200, reference: "IL" }],
+    });
+    const projected = projectWeek(saved, { ...emptyBooks(), IL_ILS: 30000, IL_USD: 500 });
+    const activity = describeWeekActivity(saved);
+    const summary = ilFxWeekSummary({
+      purchasedUsd: projected.fxPurchasedUsd.IL,
+      paidIls: activity.fxIl.ils,
+      turkeyUsd: activity.turkeyOutUsd.IL,
+      availableUsd: projected.books.IL_USD.closing,
+      availableIls: projected.books.IL_ILS.closing,
+    });
+    assert.equal(summary.purchasedUsd, 10000);
+    assert.equal(summary.paidIls, 30000);
+    assert.equal(summary.rate?.toFixed(4), "3.0000");
+    assert.equal(summary.turkeyUsd, 200);
+    assert.equal(summary.availableUsd, 10300);
+    assert.equal(summary.availableIls, 0);
+    assert.equal(projected.receipts.receivedUsd, 0);
+    assert.notEqual(summary.availableUsd, summary.purchasedUsd);
+
+    const second = { ...one, id: "buy-2", ilsAmount: 20000, usdReceived: 5000, rate: 4 };
+    const both = week({ week: "AH-1", fx: [one, second] });
+    const bothActivity = describeWeekActivity(both);
+    const weighted = ilFxWeekSummary({
+      purchasedUsd: bothActivity.fxIl.usd,
+      paidIls: bothActivity.fxIl.ils,
+      turkeyUsd: 0,
+      availableUsd: 0,
+      availableIls: 0,
+    });
+    assert.equal(weighted.purchasedUsd, 15000);
+    assert.equal(weighted.paidIls, 50000);
+    assert.equal(weighted.rate?.toFixed(4), "3.3333");
+
+    const duplicated = describeWeekActivity(week({ week: "AH-1", fx: [one, { ...one }] }));
+    assert.equal(duplicated.fxIl.usd, 10000);
+    assert.equal(duplicated.fxIl.ils, 30000);
+
+    const otherWeek = describeWeekActivity(week({ week: "AH-2", fx: [second] }));
+    assert.equal(otherWeek.fxIl.usd, 5000);
+    assert.equal(describeWeekActivity(saved).fxIl.usd, activity.fxIl.usd);
+  });
+
+  it("an IL purchase spends shekels once and a later dollar transfer to Turkey leaves those shekels", () => {
+    const purchase = {
+      id: "buy",
+      track: "IL" as const,
+      ilsAmount: 30000,
+      usdReceived: 10000,
+      rate: ilFxRate(10000, 30000)!,
+      commissionUsd: 0,
+      commissionIls: 0,
+      remainderBankIls: 0,
+    };
+    const opening = { ...emptyBooks(), IL_ILS: 50000, IL_USD: 0 };
+    const firstFacts = week({ week: "AH-1", fx: [purchase, { ...purchase }] });
+    const first = projectWeek(firstFacts, opening);
+    assert.equal(first.books.IL_ILS.closing, 20000);
+    assert.equal(first.books.IL_USD.closing, 10000);
+    assert.equal(first.receipts.receivedUsd, 0);
+    const chained = projectWeeks(
+      [
+        week({ week: "AH-1", fx: [purchase] }),
+        week({
+          week: "AH-2",
+          turkey: [{ id: "tr", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 8000, reference: "IL" }],
+        }),
+      ],
+      opening,
+    );
+    assert.equal(chained["AH-2"]?.books.IL_ILS.opening, 20000);
+    assert.equal(chained["AH-2"]?.books.IL_ILS.closing, 20000);
+    assert.equal(chained["AH-2"]?.books.IL_USD.opening, 10000);
+    assert.equal(chained["AH-2"]?.books.IL_USD.closing, 2000);
+    const second = week({
+      week: "AH-2",
+      turkey: [{ id: "tr", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 8000, reference: "IL" }],
+    });
+    const bridge = ilBookBridges(chained["AH-2"]!.books, describeWeekActivity(second), chained["AH-2"]!.fxPurchasedUsd.IL);
+    assert.equal(bridge.ils.fx, 0);
+    assert.equal(bridge.ils.closing, 20000);
+    assert.equal(bridge.ils.opening + bridge.ils.incoming - bridge.ils.fx - bridge.ils.otherOut, bridge.ils.closing);
+    assert.equal(bridge.usd.fx, 0);
+    assert.equal(bridge.usd.turkey, 8000);
+    assert.equal(bridge.usd.closing, 2000);
+    assert.equal(
+      bridge.usd.opening + bridge.usd.incoming + bridge.usd.fx - bridge.usd.turkey - bridge.usd.otherOut,
+      bridge.usd.closing,
+    );
+    assert.equal(fxPurchaseWithinBalance(20000, 30000), false);
+    assert.equal(movementWithinBalance(2000, 8000), false);
+  });
+
+  it("turkey balance is cumulative orders minus saved PS and IL transfers", () => {
+    const ps = { id: "ps", type: "TRANSFER_TO_TURKEY", currency: "USD" as const, amount: 4000, reference: "PS" };
+    const il = { id: "il", type: "TRANSFER_TO_TURKEY", currency: "USD" as const, amount: 3000, reference: "IL" };
+    const orders = { "AH-1": 10000, "AH-2": 0 };
+    const due = accumulateTurkeySettlement(["AH-1", "AH-2"], orders, new Map([["AH-1", [ps, il]]]));
+    assert.equal(due.get("AH-1")?.transfersUsd, 7000);
+    assert.equal(due.get("AH-1")?.balanceUsd, 3000);
+    assert.equal(turkeySettlementTone(3000), "due");
+    assert.equal(due.get("AH-2")?.balanceUsd, 3000);
+
+    const done = accumulateTurkeySettlement(["AH-1"], { "AH-1": 10000 }, new Map([["AH-1", [{ ...ps, amount: 7000 }, il]]]));
+    assert.equal(done.get("AH-1")?.balanceUsd, 0);
+    assert.equal(turkeySettlementTone(0), "done");
+
+    const credit = accumulateTurkeySettlement(["AH-1", "AH-2"], orders, new Map([["AH-1", [{ ...ps, amount: 9000 }, il]]]));
+    assert.equal(credit.get("AH-1")?.balanceUsd, -2000);
+    assert.equal(credit.get("AH-2")?.balanceUsd, -2000);
+    assert.equal(turkeySettlementTone(-2000), "credit");
+
+    const reversed = accumulateTurkeySettlement(
+      ["AH-1"],
+      { "AH-1": 10000 },
+      new Map([["AH-1", [{ ...ps, id: "big", amount: 12000 }, { id: "undo", type: "TRANSFER_REVERSAL", currency: "USD" as const, amount: 2000, reference: "PS" }]]]),
+    );
+    assert.equal(reversed.get("AH-1")?.transfersUsd, 10000);
+    assert.equal(reversed.get("AH-1")?.balanceUsd, 0);
+
+    const once = accumulateTurkeySettlement(["AH-1"], { "AH-1": 10000 }, new Map([["AH-1", [ps, { ...ps }]]]));
+    assert.equal(once.get("AH-1")?.psUsd, 4000);
+    assert.equal(once.get("AH-1")?.transfersUsd, 4000);
+
+    const excluded = accumulateTurkeySettlement(
+      ["AH-1"],
+      { "AH-1": 10000 },
+      new Map([
+        [
+          "AH-1",
+          [
+            ps,
+            { id: "fx", type: "FX_PURCHASE", currency: "USD" as const, amount: 5000, reference: "IL" },
+            { id: "internal", type: "TRANSFER_TO_TURKEY", currency: "USD" as const, amount: 999, reference: "PS_TO_IL" },
+            { id: "count", type: "CASH_COUNT_ALLOCATION", currency: "USD" as const, amount: 11200, reference: "PS" },
+            { id: "adjust", type: "CASH_COUNT_ADJUSTMENT", currency: "USD" as const, amount: 40, reference: "IL" },
+            { id: "manual", type: "MANUAL_ADJUSTMENT", currency: "USD" as const, amount: 25, reference: "PS" },
+            { id: "ils", type: "TRANSFER_TO_TURKEY", currency: "ILS" as const, amount: 80, reference: "PS" },
+          ],
+        ],
+      ]),
+    );
+    assert.equal(excluded.get("AH-1")?.psUsd, 4000);
+    assert.equal(excluded.get("AH-1")?.ilUsd, 0);
+    assert.equal(excluded.get("AH-1")?.transfersUsd, 4000);
+    assert.equal(excluded.get("AH-1")?.balanceUsd, 6000);
+    assert.equal(turkeyTransferUsd({ id: "fx", type: "CASH_COUNT_ALLOCATION", currency: "USD", amount: 100, reference: "PS" }), null);
+    assert.equal(turkeyTransferUsd({ id: "ils", type: "TRANSFER_TO_TURKEY", currency: "ILS", amount: 100, reference: "PS" }), null);
+    assert.equal(turkeyTransferUsd({ id: "none", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 100, reference: null }), null);
+  });
+
+  it("a new commission is dollars on PS and shekels on IL", () => {
+    assert.deepEqual(commissionMovement("CASH", 12), { currency: "USD", amount: 12 });
+    assert.deepEqual(commissionMovement("BANK_TRANSFER", 8), { currency: "ILS", amount: 8 });
+    assert.deepEqual(commissionMovement("CASH", -4), { currency: "USD", amount: 4 });
+    const facts = week({
+      week: "AH-1",
+      expenses: [{ id: "ps-fee", amount: 12, currency: "USD", paymentMethod: "CASH", notes: "SCF|COMMISSION" }],
+    });
+    const paid = close(facts);
+    assert.equal(paid.books.PS_USD.closing, -12);
+    assert.equal(describeWeekActivity(facts).psCommissionUsd, 12);
   });
 
   it("blocks a purchase above the shekel balance of that book", () => {

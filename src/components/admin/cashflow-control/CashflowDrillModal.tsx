@@ -12,6 +12,7 @@ import {
   type DrillResult,
   type DrillRow,
 } from "@/lib/flow-control/simple-cash-flow-drill";
+import { turkeySettlementTone } from "@/lib/flow-control/simple-cash-flow";
 
 export type DrillStackItem = { mode: "week"; week: string } | ({ mode: "detail" } & DrillActionRequest);
 
@@ -40,12 +41,17 @@ function weekChoices(row: SimpleCashFlowSnapshot): Array<{ label: string; reques
     { label: `יתרת IL בדולר ${money(row.books.IL_USD.closing, "USD")}`, request: { kind: "book", weeks, bookId: "IL_USD", opening: row.books.IL_USD.opening, expected: row.books.IL_USD.closing } },
     { label: `יתרת IL בשקל ${money(row.books.IL_ILS.closing, "ILS")}`, request: { kind: "book", weeks, bookId: "IL_ILS", opening: row.books.IL_ILS.opening, expected: row.books.IL_ILS.closing } },
   ];
-  if (row.turkeyObligationUsd != null) {
-    links.push({
-      label: `יתרה לטורקיה ${money(row.turkeyObligationUsd, "USD")}`,
-      request: { kind: "turkeyObligation", weeks, expected: row.turkeyObligationUsd },
-    });
-  }
+  const turkeyTone = turkeySettlementTone(row.turkeySettlement.balanceUsd);
+  const turkeyShown = turkeyTone === "credit" ? -row.turkeySettlement.balanceUsd : row.turkeySettlement.balanceUsd;
+  links.push({
+    label:
+      turkeyTone === "credit"
+        ? `יתרת זכות לטורקיה ${money(turkeyShown, "USD")}`
+        : turkeyTone === "done"
+          ? "ההעברות הושלמו $0.00"
+          : `יתרה לטורקיה ${money(turkeyShown, "USD")}`,
+    request: { kind: "turkeySettlement", weeks, expected: row.turkeySettlement.balanceUsd },
+  });
   return links;
 }
 

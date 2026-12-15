@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CashFlowCapabilities } from "@/app/admin/cash-flow/types";
 import type { DrillActionRequest } from "@/app/admin/cash-flow/simple-cash-flow-drill-action";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
@@ -13,7 +13,7 @@ import {
   type SimpleCashFlowRange,
   type SimpleCashFlowSnapshot,
 } from "@/app/admin/cash-flow/simple-cash-flow-action";
-import { usdFromIls, type BookId, type BookRollup, type PeriodSummary } from "@/lib/flow-control/simple-cash-flow";
+import { ilBookBridges, ilFxRate, methodTotals, movementWithinBalance, psUsdTransferUsd, turkeySettlementTone, usdFromIls, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
 import { CashflowClassicTable } from "@/components/admin/cashflow-control/CashflowClassicTable";
 import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
 import { getAhWeekRange } from "@/lib/weeks/ah-week";
@@ -25,11 +25,10 @@ type Side = "PS" | "IL";
 type FormState = {
   cashOutUsd: string;
   cashOutIls: string;
+  fxUsd: string;
   fxIls: string;
   fxRate: string;
   commissionAmount: string;
-  commissionCurrency: "USD" | "ILS";
-  commissionDirection: "IN" | "OUT";
   turkeyUsd: string;
   bankIls: string;
 };
@@ -37,20 +36,12 @@ type FormState = {
 const EMPTY_FORM: FormState = {
   cashOutUsd: "",
   cashOutIls: "",
+  fxUsd: "",
   fxIls: "",
   fxRate: "",
   commissionAmount: "",
-  commissionCurrency: "ILS",
-  commissionDirection: "OUT",
   turkeyUsd: "",
   bankIls: "",
-};
-
-const BOOK_LABEL: Record<BookId, string> = {
-  PS_USD: "קופת PS בדולר",
-  PS_ILS: "קופת PS בשקל",
-  IL_USD: "יתרת IL בדולר",
-  IL_ILS: "יתרת IL בשקל",
 };
 
 export function CashflowControlScreen({
@@ -62,20 +53,26 @@ export function CashflowControlScreen({
 }) {
   const [fromWeek, setFromWeek] = useState(initialWeek);
   const [toWeek, setToWeek] = useState(initialWeek);
-  const [legacyOpen, setLegacyOpen] = useState(false);
+  const [view, setView] = useState<"old" | "new">("old");
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const placeRef = useRef({ left: 0, top: 0 });
   const [range, setRange] = useState<SimpleCashFlowRange | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloadToken, setReloadToken] = useState(0);
   const [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
   const [saving, setSaving] = useState<Side | null>(null);
-  const [ps, setPs] = useState<FormState>(EMPTY_FORM);
-  const [il, setIl] = useState<FormState>(EMPTY_FORM);
-  const [editor, setEditor] = useState<{ week: string; side: Side } | null>(null);
+  const [workSaving, setWorkSaving] = useState(false);
+  const [workWeek, setWorkWeek] = useState<string | null>(null);
+  const [workPs, setWorkPs] = useState<FormState>(EMPTY_FORM);
+  const [workIl, setWorkIl] = useState<FormState>(EMPTY_FORM);
+  const [pickOpen, setPickOpen] = useState(false);
+  const [pickedWeek, setPickedWeek] = useState(initialWeek);
   const [fxBuy, setFxBuy] = useState<{ week: string; side: Side } | null>(null);
+  const [fxUsd, setFxUsd] = useState("");
   const [fxIls, setFxIls] = useState("");
   const [fxRate, setFxRate] = useState("");
-  const [editorForm, setEditorForm] = useState<FormState>(EMPTY_FORM);
+  const saveGate = useRef(false);
   const [drillStack, setDrillStack] = useState<DrillStackItem[]>([]);
   const { openWindow } = useAdminWindows();
 
@@ -86,9 +83,15 @@ export function CashflowControlScreen({
   const data = range?.weeks.find((row) => row.week === toWeek) ?? range?.weeks.at(-1) ?? null;
 
   useEffect(() => {
-    setPs(EMPTY_FORM);
-    setIl(EMPTY_FORM);
-  }, [toWeek]);
+    const saved = window.localStorage.getItem("scf-cashflow-view");
+    if (saved === "old" || saved === "new") setView(saved);
+  }, []);
+
+  useEffect(() => {
+    if (loading || view !== "old") return;
+    const node = tableScrollRef.current;
+    if (node) node.scrollLeft = placeRef.current.left;
+  }, [loading, view, range]);
 
   useEffect(() => {
     let cancelled = false;
@@ -161,7 +164,116 @@ export function CashflowControlScreen({
     if (item) setDrillStack([item]);
   }
 
-  function openMovement(side: Side, field: string, target = data, form = side === "PS" ? ps : il) {
+  function rememberPlace() {
+    const scroller = document.querySelector(".adm-chrome-main");
+    placeRef.current = {
+      left: tableScrollRef.current?.scrollLeft ?? placeRef.current.left,
+      top: scroller instanceof HTMLElement ? scroller.scrollTop : placeRef.current.top,
+    };
+  }
+
+  function restorePlace() {
+    const apply = () => {
+      if (tableScrollRef.current) tableScrollRef.current.scrollLeft = placeRef.current.left;
+      const scroller = document.querySelector(".adm-chrome-main");
+      if (scroller instanceof HTMLElement) scroller.scrollTop = placeRef.current.top;
+    };
+    requestAnimationFrame(apply);
+    window.setTimeout(apply, 60);
+  }
+
+  function openWork(week: string) {
+    rememberPlace();
+    setPickOpen(false);
+    setWorkWeek(week);
+    setWorkPs(EMPTY_FORM);
+    setWorkIl(EMPTY_FORM);
+    setMessage("");
+  }
+
+  function openWorkFromBar() {
+    if (singleWeek) {
+      openWork(fromWeek);
+      return;
+    }
+    const active = parseAhWeekNumber(ACTIVE_WORK_WEEK_CODE);
+    const from = parseAhWeekNumber(fromWeek);
+    const to = parseAhWeekNumber(toWeek);
+    if (active != null && from != null && to != null && active >= from && active <= to) {
+      openWork(ACTIVE_WORK_WEEK_CODE);
+      return;
+    }
+    setPickedWeek(toWeek);
+    setPickOpen(true);
+  }
+
+  function closeWork() {
+    if (workSaving || saving) return;
+    if ((formDirty(workPs) || formDirty(workIl)) && !window.confirm("יש שינויים שלא נשמרו. לסגור בלי שמירה?")) return;
+    setWorkWeek(null);
+    setWorkPs(EMPTY_FORM);
+    setWorkIl(EMPTY_FORM);
+    restorePlace();
+  }
+
+  async function saveWork() {
+    if (!workWeek || workSaving || saving || saveGate.current) return;
+    const row = range?.weeks.find((item) => item.week === workWeek);
+    if (!row) return;
+    const psForm = workPs;
+    const ilForm = workIl;
+    const psDirty = formDirty(psForm);
+    const ilDirty = formDirty(ilForm);
+    if (!psDirty && !ilDirty) {
+      setMessage("אין תנועה לשמירה");
+      setMessageError(true);
+      return;
+    }
+    setWorkSaving(true);
+    try {
+      let latest = row;
+      if (psDirty) {
+        const ok = await saveSide("PS", latest, psForm);
+        if (!ok) return;
+        if (ilDirty) {
+          const fresh = await loadSimpleCashFlowRangeAction(row.week, row.week);
+          const next = fresh.ok ? fresh.data.weeks.find((item) => item.week === row.week) : null;
+          if (!next) {
+            setMessage("השמירה ב־PS הצליחה. לא ניתן לטעון את השבוע לשמירת IL");
+            setMessageError(true);
+            return;
+          }
+          latest = next;
+        }
+      }
+      if (ilDirty) await saveSide("IL", latest, ilForm);
+    } finally {
+      setWorkSaving(false);
+    }
+  }
+
+  function chooseView(next: "old" | "new") {
+    rememberPlace();
+    setView(next);
+    window.localStorage.setItem("scf-cashflow-view", next);
+  }
+
+  useEffect(() => {
+    if (!workWeek && !pickOpen && !fxBuy) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (fxBuy) {
+        setFxBuy(null);
+        return;
+      }
+      if (workWeek) closeWork();
+      else setPickOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [workWeek, pickOpen, fxBuy, workPs, workIl, workSaving, saving]);
+
+  function openMovement(side: Side, field: string, target = data) {
     if (!target) return;
     const weeks = [target.week];
     const activity = target.activity;
@@ -177,16 +289,13 @@ export function CashflowControlScreen({
       };
     }
     if (field === "commission") {
-      const currency = form.commissionCurrency;
-      const expected =
-        side === "PS"
-          ? currency === "USD"
-            ? activity.psCommissionUsd
-            : activity.psCommissionIls
-          : currency === "USD"
-            ? activity.ilCommissionUsd
-            : activity.ilCommissionIls;
-      request = { kind: "commission", weeks, track: side, currency, expected };
+      request = {
+        kind: "commission",
+        weeks,
+        track: side,
+        currency: side === "PS" ? "USD" : "ILS",
+        expected: side === "PS" ? activity.psCommissionUsd : activity.ilCommissionIls,
+      };
     }
     if (field === "turkey") {
       request = {
@@ -198,6 +307,30 @@ export function CashflowControlScreen({
       };
     }
     if (field === "bank") request = { kind: "bank", weeks, track: "PS", currency: "ILS", expected: activity.bankIls };
+    if (field === "ilIlsBook" || field === "ilUsdBook" || field === "psUsdBook" || field === "psIlsBook") {
+      const bookId = field === "ilIlsBook" ? "IL_ILS" : field === "ilUsdBook" ? "IL_USD" : field === "psUsdBook" ? "PS_USD" : "PS_ILS";
+      request = { kind: "book", weeks, bookId, opening: target.books[bookId].opening, expected: target.books[bookId].closing };
+    }
+    const bridge = ilBookBridges(target.books, activity, target.fxPurchasedUsd.IL);
+    const parts: Record<string, { part: "ilsIn" | "ilsFx" | "ilsOut" | "usdBuy" | "usdIn" | "usdTurkey" | "usdOut"; amount: number; currency: "USD" | "ILS" }> = {
+      ilsIn: { part: "ilsIn", amount: bridge.ils.incoming, currency: "ILS" },
+      ilsFx: { part: "ilsFx", amount: bridge.ils.fx, currency: "ILS" },
+      ilsOut: { part: "ilsOut", amount: bridge.ils.otherOut, currency: "ILS" },
+      usdBuy: { part: "usdBuy", amount: bridge.usd.fx, currency: "USD" },
+      usdIn: { part: "usdIn", amount: bridge.usd.incoming, currency: "USD" },
+      usdTurkey: { part: "usdTurkey", amount: bridge.usd.turkey, currency: "USD" },
+      usdOut: { part: "usdOut", amount: bridge.usd.otherOut, currency: "USD" },
+    };
+    const selected = parts[field];
+    if (selected) {
+      request = {
+        kind: "ilPart",
+        weeks,
+        part: selected.part,
+        currency: selected.currency,
+        ...(selected.currency === "ILS" ? { expectedIls: selected.amount } : { expected: selected.amount }),
+      };
+    }
     if (request) setDrillStack([{ mode: "detail", ...request }]);
   }
 
@@ -209,31 +342,55 @@ export function CashflowControlScreen({
     if (to < from) setFromWeek(code);
   }
 
-  async function saveSide(side: Side, target = data, form = side === "PS" ? ps : il): Promise<boolean> {
+  async function saveSide(side: Side, target = data, form = side === "PS" ? workPs : workIl): Promise<boolean> {
     if (!target) return false;
+    if (saveGate.current) return false;
+    saveGate.current = true;
+    try {
     const writes: Array<(revision: string) => Promise<{ ok: boolean; error?: string; revision?: string }>> = [];
     let revision = target.revision;
     const fxIls = positive(form.fxIls);
     const fxRate = positive(form.fxRate);
-    if ((form.fxIls.trim() || form.fxRate.trim()) && (fxIls == null || fxRate == null)) {
+    const fxUsd = positive(form.fxUsd);
+    if (side === "IL") {
+      if ((form.fxUsd.trim() || form.fxIls.trim()) && (fxUsd == null || fxIls == null || ilFxRate(fxUsd ?? 0, fxIls ?? 0) == null)) {
+        setMessage("רכישת מט\"ח IL דורשת סכום דולר וסכום שקלים גדולים מאפס");
+        setMessageError(true);
+        return false;
+      }
+    } else if ((form.fxIls.trim() || form.fxRate.trim()) && (fxIls == null || fxRate == null)) {
       setMessage("רכישת מט\"ח דורשת סכום שקלים ושער גדולים מאפס");
       setMessageError(true);
       return false;
     }
-    if (fxIls != null && fxRate != null) {
+    if (fxIls != null && ((side === "IL" && fxUsd != null) || (side === "PS" && fxRate != null))) {
       if (!caps.canManageFlow) {
         setMessage("אין הרשאה לשמור רכישת מט\"ח");
         setMessageError(true);
         return false;
       }
       const available = side === "IL" ? target.books.IL_ILS.closing : target.books.PS_ILS.closing;
-      if (fxIls > available + 0.001) {
+      if (!movementWithinBalance(available, fxIls)) {
         setMessage("רכישת המט\"ח גדולה מיתרת השקלים של אותו ספר");
         setMessageError(true);
         return false;
       }
+      const purchasedUsd = side === "IL" ? fxUsd ?? undefined : undefined;
+      const rate = side === "IL" ? ilFxRate(purchasedUsd ?? 0, fxIls) : fxRate;
+      if (rate == null) {
+        setMessage("לא ניתן לחשב שער");
+        setMessageError(true);
+        return false;
+      }
       writes.push((expectedRevision) =>
-        saveSimpleFxAction({ week: target.week, track: side, ilsAmount: fxIls, rate: fxRate, expectedRevision }),
+        saveSimpleFxAction({
+          week: target.week,
+          track: side,
+          ilsAmount: fxIls,
+          rate,
+          purchasedUsd,
+          expectedRevision,
+        }),
       );
     }
     const turkey = positive(form.turkeyUsd);
@@ -245,6 +402,12 @@ export function CashflowControlScreen({
     if (turkey != null) {
       if (!caps.canManageFlow) {
         setMessage("אין הרשאה לשמור העברה לטורקיה");
+        setMessageError(true);
+        return false;
+      }
+      const usdBook = side === "IL" ? target.books.IL_USD.closing : target.books.PS_USD.closing;
+      if (!movementWithinBalance(usdBook, turkey)) {
+        setMessage("ההעברה לטורקיה גדולה מיתרת הדולר של אותו ספר");
         setMessageError(true);
         return false;
       }
@@ -271,6 +434,16 @@ export function CashflowControlScreen({
         setMessageError(true);
         return false;
       }
+      if (cashUsd != null && !movementWithinBalance(target.books.PS_USD.closing, cashUsd)) {
+        setMessage("הסכום גדול מיתרת הדולר בקופת PS");
+        setMessageError(true);
+        return false;
+      }
+      if (cashIls != null && !movementWithinBalance(target.books.PS_ILS.closing, cashIls)) {
+        setMessage("הסכום גדול מיתרת השקל בקופת PS");
+        setMessageError(true);
+        return false;
+      }
       if (cashUsd != null) writes.push((expectedRevision) => saveExpense(target, "USD", cashUsd, "CASH", "SCF|PS_CASH_OUT", expectedRevision));
       if (cashIls != null) writes.push((expectedRevision) => saveExpense(target, "ILS", cashIls, "CASH", "SCF|PS_CASH_OUT", expectedRevision));
     }
@@ -286,12 +459,17 @@ export function CashflowControlScreen({
         setMessageError(true);
         return false;
       }
-      const signed = form.commissionDirection === "IN" ? -commission : commission;
+      const commissionBook = side === "PS" ? target.books.PS_USD.closing : target.books.IL_ILS.closing;
+      if (!movementWithinBalance(commissionBook, commission)) {
+        setMessage("העמלה גדולה מיתרת הקופה");
+        setMessageError(true);
+        return false;
+      }
       writes.push((expectedRevision) =>
         saveExpense(
           target,
-          form.commissionCurrency,
-          signed,
+          side === "PS" ? "USD" : "ILS",
+          commission,
           side === "PS" ? "CASH" : "BANK_TRANSFER",
           "SCF|COMMISSION",
           expectedRevision,
@@ -299,11 +477,40 @@ export function CashflowControlScreen({
       );
     }
 
-    const bankWarning =
-      side === "PS" && positive(form.bankIls) != null
-        ? "העברה לבנק לא נשמרה: אין תנועה קיימת שאינה הוצאה ואינה ספירה, ולכן לא נוצרה רשומה."
-        : "";
-    if (writes.length === 0 && !bankWarning) {
+    const bank = side === "PS" ? positive(form.bankIls) : null;
+    if (side === "PS" && form.bankIls.trim() && bank == null) {
+      setMessage("סכום ההעברה לבנק צריך להיות גדול מאפס");
+      setMessageError(true);
+      return false;
+    }
+    if (bank != null) {
+      if (!caps.canExpenseCreate) {
+        setMessage("אין הרשאה לשמור העברה לבנק");
+        setMessageError(true);
+        return false;
+      }
+      if (!movementWithinBalance(target.books.PS_ILS.closing, bank)) {
+        setMessage("ההעברה לבנק גדולה מיתרת השקל בקופת PS");
+        setMessageError(true);
+        return false;
+      }
+      writes.push((expectedRevision) => saveExpense(target, "ILS", bank, "CASH", "SCF|TRANSFER|PS_TO_IL|ILS", expectedRevision));
+    }
+    if (side === "PS") {
+      const usdOut = (positive(form.cashOutUsd) ?? 0) + (positive(form.commissionAmount) ?? 0) + (turkey ?? 0);
+      const ilsOut = (positive(form.cashOutIls) ?? 0) + (bank ?? 0);
+      if (usdOut > 0 && !movementWithinBalance(target.books.PS_USD.closing, usdOut)) {
+        setMessage("היציאות בדולר גדולות מיתרת קופת PS");
+        setMessageError(true);
+        return false;
+      }
+      if (ilsOut > 0 && !movementWithinBalance(target.books.PS_ILS.closing, ilsOut)) {
+        setMessage("היציאות בשקלים גדולות מיתרת קופת PS");
+        setMessageError(true);
+        return false;
+      }
+    }
+    if (writes.length === 0) {
       setMessage("אין תנועה לשמירה");
       setMessageError(true);
       return false;
@@ -322,15 +529,13 @@ export function CashflowControlScreen({
     const failed = results.find((result) => !result.ok);
     const writesOk = results.length === writes.length && results.every((result) => result.ok);
     if (writesOk) {
-      const next = side === "PS" ? { ...EMPTY_FORM, bankIls: bankWarning ? form.bankIls : "" } : EMPTY_FORM;
-      if (target.week === toWeek) {
-        if (side === "PS") setPs(next);
-        else setIl(next);
+      if (workWeek === target.week) {
+        if (side === "PS") setWorkPs(EMPTY_FORM);
+        else setWorkIl(EMPTY_FORM);
       }
-      if (editor?.week === target.week) setEditorForm(next);
     }
-    if (!writesOk || bankWarning) {
-      setMessage([failed?.error, bankWarning].filter(Boolean).join(" "));
+    if (!writesOk) {
+      setMessage(failed?.error || "השמירה נכשלה");
       setMessageError(true);
       if (results.some((result) => result.ok)) setReloadToken((n) => n + 1);
       return false;
@@ -339,6 +544,9 @@ export function CashflowControlScreen({
     setMessageError(false);
     setReloadToken((n) => n + 1);
     return true;
+    } finally {
+      saveGate.current = false;
+    }
   }
 
   async function download(kind: "excel" | "pdf") {
@@ -361,8 +569,29 @@ export function CashflowControlScreen({
     URL.revokeObjectURL(url);
   }
 
-  const fxPreviewPs = usdFromIls(positive(ps.fxIls) ?? NaN, positive(ps.fxRate) ?? NaN);
-  const fxPreviewIl = usdFromIls(positive(il.fxIls) ?? NaN, positive(il.fxRate) ?? NaN);
+  const closingWeek = range?.summary.closingWeek ?? toWeek;
+  const closingRow = range?.weeks.find((row) => row.week === closingWeek) ?? data;
+  const activityWeeks = singleWeek && data ? [data.week] : (range?.weeks.map((row) => row.week) ?? []);
+  const ready = !loading && range != null;
+  const ordersAmount = singleWeek ? (data?.ordersUsd ?? 0) : (range?.summary.ordersUsd ?? 0);
+  const receivedUsdAmount = singleWeek ? (data?.receipts.receivedUsd ?? 0) : (range?.summary.receivedUsd ?? 0);
+  const receivedIlsAmount = singleWeek ? (data?.receipts.receivedCashIls ?? 0) : (range?.summary.receivedCashIls ?? 0);
+  const bankIlsAmount = singleWeek ? (data?.receipts.transfer.ils ?? 0) : (range?.summary.transferIls ?? 0);
+  const bankUsdAmount = singleWeek ? (data?.receipts.transfer.usd ?? 0) : (range?.summary.transferUsd ?? 0);
+  const creditPair = singleWeek && data ? data.receipts.credit : { ils: range?.summary.creditIls ?? 0, usd: range?.summary.creditUsd ?? 0 };
+  const transferPair = singleWeek && data ? data.receipts.transfer : { ils: range?.summary.transferIls ?? 0, usd: range?.summary.transferUsd ?? 0 };
+  const checksPair = singleWeek && data ? data.receipts.checks : { ils: range?.summary.checksIls ?? 0, usd: range?.summary.checksUsd ?? 0 };
+  const methodSum = methodTotals({ credit: creditPair, transfer: transferPair, checks: checksPair });
+  const psTransferUsd = psUsdTransferUsd(
+    singleWeek && data
+      ? data.activity
+      : { psToIlUsd: range?.summary.psToIlUsd ?? 0, turkeyOutUsd: range?.summary.turkeyOutUsd ?? { PS: 0, IL: 0 } },
+  );
+  const showMoney = (amount: number, currency: "USD" | "ILS") => (ready ? money(amount, currency) : "לא זמין");
+  const showPair = (pair: { ils: number; usd: number }) => (ready ? `${money(pair.ils, "ILS")} · ${money(pair.usd, "USD")}` : "לא זמין");
+  const showBook = (amount: number | undefined, currency: "USD" | "ILS") =>
+    ready && amount != null ? money(amount, currency) : "לא זמין";
+  const bookWeeks = closingRow ? [closingRow.week] : [];
 
   return (
     <div className="scf" dir="rtl" aria-label="בקרת תזרים">
@@ -408,6 +637,9 @@ export function CashflowControlScreen({
           ) : null}
         </div>
         <div className="scf-actions">
+          <button type="button" className="scf-btn scf-btn--work" onClick={openWorkFromBar}>
+            מסך עבודה
+          </button>
           <button type="button" className="scf-btn" disabled={!caps.canExport} onClick={() => download("excel")}>
             Excel
           </button>
@@ -426,149 +658,97 @@ export function CashflowControlScreen({
         </p>
       ) : null}
 
-      {range && !loading && !singleWeek ? (
-        <PeriodStrip
-          summary={range.summary}
-          onOpen={(request) => {
-            const last = range.weeks.find((row) => row.week === range.summary.closingWeek);
-            if (request.kind === "book" && request.bookId && last) {
-              setDrillStack([{ mode: "detail", ...request, opening: last.books[request.bookId].opening, weeks: [last.week] }]);
-              return;
-            }
-            setDrillStack([{ mode: "detail", ...request, weeks: range.weeks.map((row) => row.week) }]);
-          }}
-        />
-      ) : null}
-      <>
-      {!singleWeek && data ? <p className="scf-focus">הכרטיסים מציגים את שבוע הסגירה {data.week}</p> : null}
-      <section className="scf-receipts" aria-label="תקבולים אוטומטיים">
-        <article className="scf-receipt scf-receipt--orders">
-          <button type="button" className="scf-hit" onClick={() => data && setDrillStack([{ mode: "detail", kind: "orders", weeks: [data.week], expected: data.ordersUsd }])}>
-            <h2>סה&quot;כ הזמנות</h2>
-            <p className="scf-amount">{money(data?.ordersUsd ?? 0, "USD")}</p>
-          </button>
-        </article>
-        <article className="scf-receipt scf-receipt--usd">
-          <button type="button" className="scf-hit" onClick={() => data && setDrillStack([{ mode: "detail", kind: "receivedUsd", weeks: [data.week], expected: data.receipts.receivedUsd }])}>
-            <h2>התקבל בדולר</h2>
-            <p className="scf-amount">{money(data?.receipts.receivedUsd ?? 0, "USD")}</p>
-          </button>
-        </article>
-        <article className="scf-receipt scf-receipt--ils">
-          <button type="button" className="scf-hit" onClick={() => data && setDrillStack([{ mode: "detail", kind: "receivedIls", weeks: [data.week], expectedIls: data.receipts.receivedCashIls }])}>
-            <h2>התקבל בשקלים</h2>
-            <p className="scf-amount">{money(data?.receipts.receivedCashIls ?? 0, "ILS")}</p>
-          </button>
-        </article>
-        <article className="scf-receipt scf-receipt--mix">
-          <h2>אשראי / העברה / צ&apos;קים</h2>
-          <div className="scf-lines">
-            <button type="button" className="scf-hit" onClick={() => data && setDrillStack([{ mode: "detail", kind: "credit", weeks: [data.week], expected: data.receipts.credit.usd, expectedIls: data.receipts.credit.ils }])}>
-              אשראי: {pair(data?.receipts.credit)}
-            </button>
-            <button type="button" className="scf-hit" onClick={() => data && setDrillStack([{ mode: "detail", kind: "transfer", weeks: [data.week], expected: data.receipts.transfer.usd, expectedIls: data.receipts.transfer.ils }])}>
-              העברה: {pair(data?.receipts.transfer)}
-            </button>
-            <button type="button" className="scf-hit" onClick={() => data && setDrillStack([{ mode: "detail", kind: "checks", weeks: [data.week], expected: data.receipts.checks.usd, expectedIls: data.receipts.checks.ils }])}>
-              צ&apos;קים: {pair(data?.receipts.checks)}
-            </button>
-          </div>
-        </article>
-      </section>
-
-      <section className="scf-movements">
-        <MovementCard
-          title="תנועות PS"
-          tone="ps"
-          form={ps}
-          setForm={setPs}
-          preview={fxPreviewPs}
-          purchased={data?.fxPurchasedUsd.PS ?? 0}
-          showCashOut
-          showBank
-          disabled={saving != null || loading}
-          onSave={() => saveSide("PS")}
-          onOpen={(field) => openMovement("PS", field)}
-        />
-        <MovementCard
-          title="תנועות IL"
-          tone="il"
-          form={il}
-          setForm={setIl}
-          preview={fxPreviewIl}
-          purchased={data?.fxPurchasedUsd.IL ?? 0}
-          disabled={saving != null || loading}
-          onSave={() => saveSide("IL")}
-          onOpen={(field) => openMovement("IL", field)}
-        />
-      </section>
-
-      <section className="scf-balances" aria-label="יתרות מחושבות">
-        {(["PS_USD", "PS_ILS", "IL_USD", "IL_ILS"] as BookId[]).map((id) => (
-          <BalanceCard
-            key={id}
-            id={id}
-            rollup={data?.books[id]}
+      <section className="scf-summary" aria-label="כרטיסיות סיכום">
+        <div className="scf-summary__row" aria-label="תקבולים אוטומטיים">
+          <KpiCard tone="orders" title="סה״כ הזמנות" value={showMoney(ordersAmount, "USD")} onOpen={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "orders", weeks: activityWeeks, expected: ordersAmount }])} />
+          <KpiCard tone="usd" title="התקבל בדולר" value={showMoney(receivedUsdAmount, "USD")} onOpen={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "receivedUsd", weeks: activityWeeks, expected: receivedUsdAmount }])} />
+          <KpiCard tone="ils" title="התקבל בשקל" value={showMoney(receivedIlsAmount, "ILS")} onOpen={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "receivedIls", weeks: activityWeeks, expectedIls: receivedIlsAmount }])} />
+          <KpiCard tone="bank" title="התקבל בבנק בשקלים" value={showMoney(bankIlsAmount, "ILS")} onOpen={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "transfer", weeks: activityWeeks, currency: "ILS", expectedIls: bankIlsAmount }])} />
+          <KpiCard tone="bank" title="התקבל בבנק בדולרים" value={showMoney(bankUsdAmount, "USD")} onOpen={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "transfer", weeks: activityWeeks, currency: "USD", expected: bankUsdAmount }])} />
+        </div>
+        <div className="scf-summary__row" aria-label="קופות ויתרות">
+          <KpiCard tone="ps" title="קופת PS דולר מצטבר" value={showBook(closingRow?.books.PS_USD.closing, "USD")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "PS_USD", opening: closingRow.books.PS_USD.opening, expected: closingRow.books.PS_USD.closing }])} />
+          <KpiCard tone="ps" title="קופת PS שקל" value={showBook(closingRow?.books.PS_ILS.closing, "ILS")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "PS_ILS", opening: closingRow.books.PS_ILS.opening, expected: closingRow.books.PS_ILS.closing }])} />
+          <KpiCard tone="il" title="קופת IL דולר" value={showBook(closingRow?.books.IL_USD.closing, "USD")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "IL_USD", opening: closingRow.books.IL_USD.opening, expected: closingRow.books.IL_USD.closing }])} />
+          <KpiCard tone="bank" title="יתרה בבנק" value={showBook(closingRow?.books.IL_ILS.closing, "ILS")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "IL_ILS", opening: closingRow.books.IL_ILS.opening, expected: closingRow.books.IL_ILS.closing }])} />
+          <KpiCard
+            tone={ready && closingRow && turkeySettlementTone(closingRow.turkeySettlement.balanceUsd) === "credit" ? "credit" : "turkey"}
+            title="יתרה לטורקיה"
+            value={!ready || !closingRow ? "לא זמין" : turkeyCardText(closingRow.turkeySettlement)}
             onOpen={() =>
-              data &&
-              setDrillStack([
-                {
-                  mode: "detail",
-                  kind: "book",
-                  weeks: [data.week],
-                  bookId: id,
-                  opening: data.books[id].opening,
-                  expected: data.books[id].closing,
-                },
-              ])
+              closingRow &&
+              setDrillStack([{ mode: "detail", kind: "turkeySettlement", weeks: bookWeeks, expected: closingRow.turkeySettlement.balanceUsd }])
             }
           />
-        ))}
+        </div>
       </section>
-      <p className="scf-note">יתרת סגירה = יתרת פתיחה + נכנס − יוצא. יתרת השבוע הקודם היא פתיחת השבוע הזה.</p>
-      {data && data.turkeyUnsourced > 0 ? (
-        <p className="scf-note">
-          יש העברה לטורקיה בלי מקור PS או IL. היא לא שויכה ליתרה ולא הוצגה כסכום משוער.
+      <section className="scf-methods" aria-label="אשראי העברה וצ'קים">
+        <h2>אשראי / העברה / צ׳קים</h2>
+        <div className="scf-methods__grid">
+          <button type="button" className="scf-method scf-method--credit" onClick={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "credit", weeks: activityWeeks, expected: creditPair.usd, expectedIls: creditPair.ils }])}>
+            <span>אשראי</span>
+            <strong>{showPair(creditPair)}</strong>
+          </button>
+          <button type="button" className="scf-method scf-method--transfer" onClick={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "transfer", weeks: activityWeeks, expected: transferPair.usd, expectedIls: transferPair.ils }])}>
+            <span>העברה בנקאית</span>
+            <strong>{showPair(transferPair)}</strong>
+          </button>
+          <button type="button" className="scf-method scf-method--checks" onClick={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "checks", weeks: activityWeeks, expected: checksPair.usd, expectedIls: checksPair.ils }])}>
+            <span>צ׳קים</span>
+            <strong>{showPair(checksPair)}</strong>
+          </button>
+          <button type="button" className="scf-method scf-method--psmove" onClick={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "psUsdTransfer", weeks: activityWeeks, expected: psTransferUsd }])}>
+            <span>העברות דולר מ־PS</span>
+            <strong>{showMoney(psTransferUsd, "USD")}</strong>
+          </button>
+        </div>
+        <p className="scf-methods__sum">
+          <button type="button" onClick={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "methods", weeks: activityWeeks, currency: "ILS", expectedIls: methodSum.ils }])}>
+            סה״כ בשקלים {showMoney(methodSum.ils, "ILS")}
+          </button>
+          <button type="button" onClick={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "methods", weeks: activityWeeks, currency: "USD", expected: methodSum.usd }])}>
+            סה״כ בדולרים {showMoney(methodSum.usd, "USD")}
+          </button>
         </p>
+      </section>
+      {closingRow && closingRow.turkeyUnsourced > 0 ? (
+        <p className="scf-note">יש העברה לטורקיה בלי מקור PS או IL. היא לא שויכה ליתרה.</p>
       ) : null}
-      </>
       {loading ? <p className="scf-note">טוען את השבוע…</p> : null}
       <section className="scf-legacy">
-        <button
-          type="button"
-          className="scf-legacy__toggle"
-          aria-expanded={legacyOpen}
-          onClick={() => setLegacyOpen((open) => !open)}
-        >
-          <span>עבודה לפי טבלה ישנה</span>
-          <span aria-hidden="true">{legacyOpen ? "˄" : "˅"}</span>
-        </button>
-        <div className={legacyOpen ? "scf-legacy__panel is-open" : "scf-legacy__panel"}>
-          <div className="scf-legacy__clip">
-            {range && !loading ? (
-              <CashflowClassicTable
-                weeks={range.weeks}
-                onDrill={openClassic}
-                onEdit={(week, side, key) => {
-                  if (!caps.canManageFlow) {
-                    openClassic(week, key);
-                    return;
-                  }
-                  setEditor({ week, side });
-                  setEditorForm(EMPTY_FORM);
-                  setMessage("");
-                }}
-                onFx={(week, side) => {
-                  setFxBuy({ week, side });
-                  setFxIls("");
-                  setFxRate("");
-                  setMessage("");
-                }}
-              />
-            ) : (
-              <p className="scf-note">טוען את הטבלה…</p>
-            )}
-          </div>
+        <div className="scf-viewbar" role="tablist" aria-label="בחירת תצוגה">
+          <button type="button" role="tab" aria-selected={view === "old"} className={view === "old" ? "scf-viewbar__btn is-on" : "scf-viewbar__btn"} onClick={() => chooseView("old")}>
+            ‹ תצוגה ישנה
+          </button>
+          <button type="button" role="tab" aria-selected={view === "new"} className={view === "new" ? "scf-viewbar__btn is-on" : "scf-viewbar__btn"} onClick={() => chooseView("new")}>
+            תצוגה חדשה ›
+          </button>
+        </div>
+        <div className="scf-view-panel" key={view}>
+          {range && !loading && view === "old" ? (
+            <CashflowClassicTable
+              weeks={range.weeks}
+              scrollRef={(node) => {
+                tableScrollRef.current = node;
+              }}
+              onDrill={(week, key) => {
+                if (key === "week") openWork(week);
+                else openClassic(week, key);
+              }}
+              onEdit={(week, _side, key) => openClassic(week, key)}
+              onFx={(week, side) => {
+                setFxBuy({ week, side });
+                setFxUsd("");
+                setFxIls("");
+                setFxRate("");
+                setMessage("");
+              }}
+            />
+          ) : null}
+          {range && !loading && view === "new" ? (
+            <ModernWeeks weeks={range.weeks} onOpenWeek={openWork} onAmount={openClassic} />
+          ) : null}
+          {!range || loading ? <p className="scf-note">טוען את הטבלה…</p> : null}
         </div>
       </section>
       {drillStack.length > 0 && range ? (
@@ -579,10 +759,9 @@ export function CashflowControlScreen({
           onClose={() => setDrillStack([])}
           onBack={() => setDrillStack((current) => current.slice(0, -1))}
           onOpen={openDrill}
-          onEdit={(week, side) => {
+          onEdit={(week) => {
             setDrillStack([]);
-            setEditor({ week, side });
-            setEditorForm(EMPTY_FORM);
+            openWork(week);
           }}
           onOpenOrder={(orderId) => openWindow({ type: "orderCapture", props: { mode: "edit", orderId } })}
           onOpenPayment={(paymentId) => openWindow({ type: "paymentsUpdated", props: { paymentId } })}
@@ -592,32 +771,75 @@ export function CashflowControlScreen({
         <FxPurchaseDialog
           row={range.weeks.find((item) => item.week === fxBuy.week) ?? null}
           side={fxBuy.side}
+          usd={fxUsd}
           ils={fxIls}
           rate={fxRate}
+          setUsd={setFxUsd}
           setIls={setFxIls}
           setRate={setFxRate}
-          saving={saving != null}
+          saving={saving != null || workSaving}
           onClose={() => setFxBuy(null)}
           onSave={() => {
             const row = range.weeks.find((item) => item.week === fxBuy.week);
             if (!row) return;
-            void saveSide(fxBuy.side, row, { ...EMPTY_FORM, fxIls, fxRate }).then((ok) => {
+            void saveSide(fxBuy.side, row, { ...EMPTY_FORM, fxUsd, fxIls, fxRate }).then((ok) => {
               if (ok) setFxBuy(null);
             });
           }}
         />
       ) : null}
-      {editor && range ? (
-        <EditorDialog
-          row={range.weeks.find((item) => item.week === editor.week) ?? null}
-          side={editor.side}
-          form={editorForm}
-          setForm={setEditorForm}
-          saving={saving != null}
-          onClose={() => setEditor(null)}
-          onSave={() => {
-            const row = range.weeks.find((item) => item.week === editor.week);
-            if (row) void saveSide(editor.side, row, editorForm);
+      {pickOpen ? (
+        <div className="scf-dialog" role="dialog" aria-label="בחירת שבוע למסך עבודה" onKeyDown={(event) => event.key === "Escape" && setPickOpen(false)}>
+          <form
+            className="scf-fx"
+            onSubmit={(event) => {
+              event.preventDefault();
+              openWork(pickedWeek);
+            }}
+          >
+            <h2>מסך עבודה</h2>
+            <p>השבוע הפעיל אינו בטווח שנבחר. בחרו שבוע מתוך הטווח.</p>
+            <label>
+              שבוע
+              <select value={pickedWeek} onChange={(event) => setPickedWeek(event.target.value)}>
+                {(range?.weeks ?? []).map((row) => (
+                  <option key={row.week} value={row.week}>
+                    {row.week}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="scf-fx__actions">
+              <button type="submit" className="scf-btn scf-btn--save">
+                פתיחה
+              </button>
+              <button type="button" className="scf-btn" onClick={() => setPickOpen(false)}>
+                סגור
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+      {workWeek && range ? (
+        <WorkDialog
+          week={workWeek}
+          row={range.weeks.find((item) => item.week === workWeek) ?? null}
+          ps={workPs}
+          il={workIl}
+          setPs={setWorkPs}
+          setIl={setWorkIl}
+          saving={saving != null || workSaving}
+          onClose={closeWork}
+          onSave={() => void saveWork()}
+          onOpen={(side, field) => {
+            const row = range.weeks.find((item) => item.week === workWeek);
+            if (row) openMovement(side, field, row);
+          }}
+          onFx={(side) => {
+            setFxBuy({ week: workWeek, side });
+            setFxUsd("");
+            setFxIls("");
+            setFxRate("");
           }}
         />
       ) : null}
@@ -625,77 +847,13 @@ export function CashflowControlScreen({
   );
 }
 
-function PeriodStrip({
-  summary,
-  onOpen,
-}: {
-  summary: PeriodSummary;
-  onOpen: (request: DrillActionRequest) => void;
-}) {
-  return (
-    <section className="scf-period" aria-label="סיכום הטווח">
-      <h2>
-        פעילות {summary.weekCount} שבועות · סגירה {summary.closingWeek}
-      </h2>
-      <p>
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "orders", weeks: [], expected: summary.ordersUsd })}>
-          הזמנות {money(summary.ordersUsd, "USD")}
-        </button>
-      </p>
-      <p>
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "receivedUsd", weeks: [], expected: summary.receivedUsd })}>
-          התקבל {money(summary.receivedUsd, "USD")}
-        </button>
-        {" · "}
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "receivedIls", weeks: [], expectedIls: summary.receivedCashIls })}>
-          מזומן {money(summary.receivedCashIls, "ILS")}
-        </button>
-      </p>
-      <p>
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "fx", weeks: [], track: "PS", expected: summary.fxPurchasedUsd.PS })}>
-          מט״ח PS {money(summary.fxPurchasedUsd.PS, "USD")}
-        </button>
-        {" · "}
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "fx", weeks: [], track: "IL", expected: summary.fxPurchasedUsd.IL })}>
-          IL {money(summary.fxPurchasedUsd.IL, "USD")}
-        </button>
-      </p>
-      <p>
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "turkey", weeks: [], track: "PS", currency: "USD", expected: summary.turkeyOutUsd.PS })}>
-          טורקיה PS {money(summary.turkeyOutUsd.PS, "USD")}
-        </button>
-        {" · "}
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "turkey", weeks: [], track: "IL", currency: "USD", expected: summary.turkeyOutUsd.IL })}>
-          IL {money(summary.turkeyOutUsd.IL, "USD")}
-        </button>
-      </p>
-      <p>
-        סגירת {summary.closingWeek}:{" "}
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "book", weeks: [summary.closingWeek], bookId: "PS_USD", expected: summary.closing.PS_USD })}>
-          PS {money(summary.closing.PS_USD, "USD")}
-        </button>
-        {" · "}
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "book", weeks: [summary.closingWeek], bookId: "PS_ILS", expected: summary.closing.PS_ILS })}>
-          {money(summary.closing.PS_ILS, "ILS")}
-        </button>
-        {" · IL "}
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "book", weeks: [summary.closingWeek], bookId: "IL_USD", expected: summary.closing.IL_USD })}>
-          {money(summary.closing.IL_USD, "USD")}
-        </button>
-        {" · "}
-        <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen({ kind: "book", weeks: [summary.closingWeek], bookId: "IL_ILS", expected: summary.closing.IL_ILS })}>
-          {money(summary.closing.IL_ILS, "ILS")}
-        </button>
-      </p>
-    </section>
-  );
-}
-
 function FxPurchaseDialog({
   row,
   side,
+  usd,
   ils,
   rate,
+  setUsd,
   setIls,
   setRate,
   saving,
@@ -704,8 +862,10 @@ function FxPurchaseDialog({
 }: {
   row: SimpleCashFlowSnapshot | null;
   side: Side;
+  usd: string;
   ils: string;
   rate: string;
+  setUsd: (value: string) => void;
   setIls: (value: string) => void;
   setRate: (value: string) => void;
   saving: boolean;
@@ -715,11 +875,12 @@ function FxPurchaseDialog({
   if (!row) return null;
   const available = side === "IL" ? row.books.IL_ILS.closing : row.books.PS_ILS.closing;
   const bought = side === "IL" ? row.activity.fxIl : row.activity.fxPs;
-  const usd = usdFromIls(positive(ils) ?? NaN, positive(rate) ?? NaN);
+  const computedUsd = usdFromIls(positive(ils) ?? NaN, positive(rate) ?? NaN);
+  const computedRate = ilFxRate(positive(usd) ?? NaN, positive(ils) ?? NaN);
   const hasHistory = bought.ils > 0 || bought.usd > 0;
   return (
     <div
-      className="scf-dialog"
+      className="scf-dialog scf-dialog--front"
       role="dialog"
       aria-label={`רכישת מט״ח ${side} ${row.week}`}
       onKeyDown={(event) => {
@@ -730,24 +891,43 @@ function FxPurchaseDialog({
         className="scf-fx"
         onSubmit={(event) => {
           event.preventDefault();
-          onSave();
+          if (!saving) onSave();
         }}
       >
         <h2>רכישת מט״ח {side}</h2>
         <p>שבוע {row.week}</p>
         <p>יתרת שקלים זמינה: {money(available, "ILS")}</p>
-        <label>
-          סכום שקלים לרכישה
-          <input autoFocus inputMode="decimal" value={ils} onChange={(event) => setIls(event.target.value)} disabled={saving} />
-        </label>
-        <label>
-          שער המרה
-          <input inputMode="decimal" value={rate} onChange={(event) => setRate(event.target.value)} disabled={saving} />
-        </label>
-        <p>דולרים מחושבים: {usd == null ? "—" : money(usd, "USD")}</p>
+        {side === "IL" ? (
+          <>
+            <label>
+              מט״ח לרכישה ($)
+              <input autoFocus inputMode="decimal" value={usd} onChange={(event) => setUsd(event.target.value)} disabled={saving} />
+            </label>
+            <label>
+              סכום בשקלים (₪)
+              <input inputMode="decimal" value={ils} onChange={(event) => setIls(event.target.value)} disabled={saving} />
+            </label>
+            <label>
+              שער דולר מחושב
+              <input readOnly tabIndex={-1} value={computedRate == null ? "" : computedRate.toFixed(4)} />
+            </label>
+          </>
+        ) : (
+          <>
+            <label>
+              סכום שקלים לרכישה
+              <input autoFocus inputMode="decimal" value={ils} onChange={(event) => setIls(event.target.value)} disabled={saving} />
+            </label>
+            <label>
+              שער המרה
+              <input inputMode="decimal" value={rate} onChange={(event) => setRate(event.target.value)} disabled={saving} />
+            </label>
+            <p>דולרים מחושבים: {computedUsd == null ? "—" : money(computedUsd, "USD")}</p>
+          </>
+        )}
         <p className="scf-fx__history">
           {hasHistory
-            ? `רכישות שמורות השבוע: ${money(bought.ils, "ILS")} · ${money(bought.usd, "USD")}`
+            ? `רכישות שמורות השבוע: ${money(bought.ils, "ILS")} · ${money(bought.usd, "USD")}${side === "IL" && bought.rate != null ? ` · שער ${bought.rate.toFixed(4)}` : ""}`
             : "אין רכישה שמורה בשבוע זה."}
         </p>
         <div className="scf-fx__actions">
@@ -763,126 +943,133 @@ function FxPurchaseDialog({
   );
 }
 
-function EditorDialog({
+function WorkDialog({
+  week,
   row,
-  side,
-  form,
-  setForm,
+  ps,
+  il,
+  setPs,
+  setIl,
   saving,
   onClose,
   onSave,
+  onOpen,
+  onFx,
 }: {
+  week: string;
   row: SimpleCashFlowSnapshot | null;
-  side: Side;
-  form: FormState;
-  setForm: (next: FormState) => void;
+  ps: FormState;
+  il: FormState;
+  setPs: (next: FormState) => void;
+  setIl: (next: FormState) => void;
   saving: boolean;
   onClose: () => void;
   onSave: () => void;
+  onOpen: (side: Side, field: string) => void;
+  onFx: (side: Side) => void;
 }) {
-  if (!row) return null;
-  const preview = usdFromIls(positive(form.fxIls) ?? NaN, positive(form.fxRate) ?? NaN);
+  const rangeLabel = weekRangeLabel(week);
+  const sameWeek = row?.week === week;
   return (
-    <div className="scf-dialog" role="dialog" aria-label={`תנועות ${side} ${row.week}`}>
-      <button type="button" className="scf-btn" onClick={onClose}>
-        סגירה
-      </button>
-      <MovementCard
-        title={`תנועות ${side} · ${row.week}`}
-        tone={side === "PS" ? "ps" : "il"}
-        form={form}
-        setForm={setForm}
-        preview={preview}
-        purchased={side === "PS" ? row.fxPurchasedUsd.PS : row.fxPurchasedUsd.IL}
-        showCashOut={side === "PS"}
-        showBank={side === "PS"}
-        disabled={saving}
-        onSave={onSave}
-      />
+    <div
+      className="scf-dialog"
+      role="dialog"
+      aria-label={`מסך עבודה ${week}`}
+      data-work-week={week}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onClose();
+      }}
+    >
+      <div className="scf-work">
+        <header className="scf-work__head">
+          <h2>מסך עבודה — {week}</h2>
+          <span>{sameWeek && rangeLabel ? rangeLabel : "השבוע אינו בטווח שנבחר"}</span>
+          <button type="button" className="scf-btn" onClick={onClose} disabled={saving}>
+            סגירה
+          </button>
+        </header>
+        {sameWeek && row ? (
+          <>
+            <div className="scf-work__sides">
+              <WorkSide
+                title="PS"
+                tone="ps"
+                disabled={saving}
+                onFx={() => onFx("PS")}
+                balances={[
+                  ["psUsdBook", "יתרת PS בדולר", money(row.books.PS_USD.closing, "USD")],
+                  ["psIlsBook", "יתרת PS בשקל", money(row.books.PS_ILS.closing, "ILS")],
+                ]}
+                onBalance={(field) => onOpen("PS", field)}
+              >
+                <Field label="דולר שיצא מקופת PS" value={ps.cashOutUsd} disabled={saving} onChange={(v) => setPs({ ...ps, cashOutUsd: v })} onOpen={() => onOpen("PS", "cashUsd")} />
+                <Field label="שקל שיצא מקופת PS" value={ps.cashOutIls} disabled={saving} onChange={(v) => setPs({ ...ps, cashOutIls: v })} onOpen={() => onOpen("PS", "cashIls")} />
+                <Field label="עמלה PS בדולר" value={ps.commissionAmount} disabled={saving} onChange={(v) => setPs({ ...ps, commissionAmount: v })} onOpen={() => onOpen("PS", "commission")} />
+                <Field label="העברה לטורקיה בדולר" value={ps.turkeyUsd} disabled={saving} onChange={(v) => setPs({ ...ps, turkeyUsd: v })} onOpen={() => onOpen("PS", "turkey")} />
+                <Field label="העברה לבנק בשקלים" value={ps.bankIls} disabled={saving} onChange={(v) => setPs({ ...ps, bankIls: v })} onOpen={() => onOpen("PS", "bank")} />
+              </WorkSide>
+              <WorkSide
+                title="IL"
+                tone="il"
+                disabled={saving}
+                onFx={() => onFx("IL")}
+                balances={[
+                  ["ilUsdBook", "יתרת IL בדולר", money(row.books.IL_USD.closing, "USD")],
+                  ["ilIlsBook", "יתרת IL בשקל", money(row.books.IL_ILS.closing, "ILS")],
+                ]}
+                onBalance={(field) => onOpen("IL", field)}
+              >
+                <Field label="סכום עמלה IL בשקלים" value={il.commissionAmount} disabled={saving} onChange={(v) => setIl({ ...il, commissionAmount: v })} onOpen={() => onOpen("IL", "commission")} />
+                <Field label="העברה לטורקיה בדולר" value={il.turkeyUsd} disabled={saving} onChange={(v) => setIl({ ...il, turkeyUsd: v })} onOpen={() => onOpen("IL", "turkey")} />
+              </WorkSide>
+            </div>
+            <div className="scf-work__bar">
+              <button type="button" className="scf-btn scf-btn--save" disabled={saving} onClick={onSave}>
+                שמור שינויים
+              </button>
+              <button type="button" className="scf-btn" onClick={onClose} disabled={saving}>
+                סגור
+              </button>
+            </div>
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }
 
-function MovementCard({
+function WorkSide({
   title,
   tone,
-  form,
-  setForm,
-  preview,
-  purchased,
-  showCashOut,
-  showBank,
   disabled,
-  onSave,
-  onOpen,
+  onFx,
+  balances,
+  onBalance,
+  children,
 }: {
   title: string;
   tone: "ps" | "il";
-  form: FormState;
-  setForm: (next: FormState) => void;
-  preview: number | null;
-  purchased: number;
-  showCashOut?: boolean;
-  showBank?: boolean;
   disabled: boolean;
-  onSave: () => void;
-  onOpen?: (field: string) => void;
+  onFx: () => void;
+  balances: Array<[string, string, string]>;
+  onBalance: (field: string) => void;
+  children: ReactNode;
 }) {
-  function set<K extends keyof FormState>(key: K, value: FormState[K]) {
-    setForm({ ...form, [key]: value });
-  }
   return (
     <article className={`scf-card scf-card--${tone}`}>
       <h2>{title}</h2>
-      <div className="scf-grid">
-        {showCashOut ? (
-          <>
-            <Field label="דולר שיצא מקופת PS" value={form.cashOutUsd} onChange={(v) => set("cashOutUsd", v)} onOpen={onOpen ? () => onOpen("cashUsd") : undefined} />
-            <Field label="שקל שיצא מקופת PS" value={form.cashOutIls} onChange={(v) => set("cashOutIls", v)} onOpen={onOpen ? () => onOpen("cashIls") : undefined} />
-          </>
-        ) : null}
-        <Field label="שקלים לרכישת מט״ח" value={form.fxIls} onChange={(v) => set("fxIls", v)} onOpen={onOpen ? () => onOpen("fx") : undefined} />
-        <Field label="שער רכישת מט״ח" value={form.fxRate} onChange={(v) => set("fxRate", v)} />
-        <Field label="סכום עמלה" value={form.commissionAmount} onChange={(v) => set("commissionAmount", v)} onOpen={onOpen ? () => onOpen("commission") : undefined} />
-        <div className="scf-field">
-          <label>מטבע וכיוון העמלה</label>
-          <div className="scf-nav">
-            <select
-              aria-label="מטבע עמלה"
-              value={form.commissionCurrency}
-              onChange={(e) => set("commissionCurrency", e.target.value === "USD" ? "USD" : "ILS")}
-            >
-              <option value="ILS">שקל</option>
-              <option value="USD">דולר</option>
-            </select>
-            <select
-              aria-label="כיוון עמלה"
-              value={form.commissionDirection}
-              onChange={(e) => set("commissionDirection", e.target.value === "IN" ? "IN" : "OUT")}
-            >
-              <option value="OUT">שולמה</option>
-              <option value="IN">התקבלה</option>
-            </select>
-          </div>
-        </div>
-        <Field label="העברה לטורקיה בדולר" value={form.turkeyUsd} onChange={(v) => set("turkeyUsd", v)} onOpen={onOpen ? () => onOpen("turkey") : undefined} />
-        {showBank ? (
-          <Field label="העברה לבנק בשקלים" value={form.bankIls} onChange={(v) => set("bankIls", v)} onOpen={onOpen ? () => onOpen("bank") : undefined} />
-        ) : null}
-      </div>
-      <p>
-        {onOpen ? (
-          <button type="button" className="scf-hit scf-hit--label" onClick={() => onOpen("fx")}>
-            דולר שנרכש השבוע: {money(purchased, "USD")}
-          </button>
-        ) : (
-          <span>דולר שנרכש השבוע: {money(purchased, "USD")}</span>
-        )}
-      </p>
-      {preview != null ? <p>דולר לפי הסכום והשער: {money(preview, "USD")}</p> : null}
-      <button type="button" className="scf-btn scf-btn--save" disabled={disabled} onClick={onSave}>
-        שמירה
+      <div className="scf-work__fields">{children}</div>
+      <button type="button" className="scf-btn scf-fx-btn" disabled={disabled} onClick={onFx}>
+        רכישת מט״ח {title}
       </button>
+      <div className="scf-work__balances">
+        {balances.map(([field, label, value]) => (
+          <button key={field} type="button" onClick={() => onBalance(field)}>
+            <span>{label}</span>
+            <strong>{value}</strong>
+          </button>
+        ))}
+      </div>
     </article>
   );
 }
@@ -892,11 +1079,13 @@ function Field({
   value,
   onChange,
   onOpen,
+  disabled,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   onOpen?: () => void;
+  disabled?: boolean;
 }) {
   return (
     <div className="scf-field">
@@ -907,23 +1096,28 @@ function Field({
       ) : (
         <label>{label}</label>
       )}
-      <input inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} />
+      <input inputMode="decimal" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }
 
-function BalanceCard({ id, rollup, onOpen }: { id: BookId; rollup: BookRollup | undefined; onOpen: () => void }) {
-  const currency = id.endsWith("USD") ? "USD" : "ILS";
+function KpiCard({
+  tone,
+  title,
+  value,
+  onOpen,
+}: {
+  tone: "orders" | "usd" | "ils" | "bank" | "ps" | "il" | "turkey" | "credit";
+  title: string;
+  value: string;
+  onOpen: () => void;
+}) {
   return (
-    <article className="scf-balance">
+    <article className={`scf-kpi scf-kpi--${tone}`}>
       <button type="button" className="scf-hit" onClick={onOpen}>
-        <h2>{BOOK_LABEL[id]}</h2>
-        <strong>{money(rollup?.closing ?? 0, currency)}</strong>
+        <span>{title}</span>
+        <strong>{value}</strong>
       </button>
-      <small>
-        פתיחה {money(rollup?.opening ?? 0, currency)} · נכנס {money(rollup?.incoming ?? 0, currency)} · יוצא{" "}
-        {money(rollup?.outgoing ?? 0, currency)}
-      </small>
     </article>
   );
 }
@@ -962,6 +1156,20 @@ function positive(raw: string): number | null {
   return n;
 }
 
+function turkeyCardText(settlement: TurkeySettlement): string {
+  const tone = turkeySettlementTone(settlement.balanceUsd);
+  if (tone === "credit") return `יתרת זכות לטורקיה — ${money(-settlement.balanceUsd, "USD")}`;
+  if (tone === "done") return `ההעברות הושלמו — ${money(0, "USD")}`;
+  return `נותר להעביר לטורקיה — ${money(settlement.balanceUsd, "USD")}`;
+}
+
+function turkeyChipText(settlement: TurkeySettlement): string {
+  const tone = turkeySettlementTone(settlement.balanceUsd);
+  if (tone === "credit") return `זכות ${money(-settlement.balanceUsd, "USD")}`;
+  if (tone === "done") return "טורקיה $0.00";
+  return `טורקיה ${money(settlement.balanceUsd, "USD")}`;
+}
+
 function money(n: number, currency: "USD" | "ILS"): string {
   const formatted = new Intl.NumberFormat("he-IL", {
     minimumFractionDigits: 2,
@@ -970,8 +1178,14 @@ function money(n: number, currency: "USD" | "ILS"): string {
   return currency === "USD" ? `$${formatted}` : `₪${formatted}`;
 }
 
-function pair(value: { ils: number; usd: number } | undefined): string {
-  return `${money(value?.ils ?? 0, "ILS")} · ${money(value?.usd ?? 0, "USD")}`;
+function formDirty(form: FormState): boolean {
+  return Object.values(form).some((value) => value.trim() !== "");
+}
+
+function weekRangeLabel(code: string): string {
+  const range = getAhWeekRange(code);
+  if (!range) return "";
+  return `${range.from} – ${range.to}`;
 }
 
 function weekYear(code: string): number | null {
@@ -988,6 +1202,45 @@ function yearOptions(selected: string): number[] {
     if (year) years.add(year);
   }
   return [...years];
+}
+
+function ModernWeeks({
+  weeks,
+  onOpenWeek,
+  onAmount,
+}: {
+  weeks: SimpleCashFlowSnapshot[];
+  onOpenWeek: (week: string) => void;
+  onAmount: (week: string, key: string) => void;
+}) {
+  const ordered = [...weeks].sort((a, b) => (parseAhWeekNumber(a.week) ?? 0) - (parseAhWeekNumber(b.week) ?? 0));
+  return (
+    <div className="scf-modern">
+      {ordered.map((row) => {
+        const day = row.weekStartYmd.slice(8, 10);
+        const month = row.weekStartYmd.slice(5, 7);
+        return (
+          <article key={row.week} className="scf-modern__row">
+            <button type="button" className="scf-week-link scf-cell-btn" onClick={() => onOpenWeek(row.week)}>
+              {row.week}
+            </button>
+            <span>{day}/{month}</span>
+            <button type="button" className="scf-chip scf-chip--auto" onClick={() => onAmount(row.week, "orders")}>הזמנות {money(row.ordersUsd, "USD")}</button>
+            <button type="button" className="scf-chip scf-chip--auto" onClick={() => onAmount(row.week, "usd")}>התקבל {money(row.receipts.receivedUsd, "USD")}</button>
+            <button type="button" className="scf-chip scf-chip--auto" onClick={() => onAmount(row.week, "ils")}>שקל {money(row.receipts.receivedCashIls, "ILS")}</button>
+            <button type="button" className="scf-chip scf-chip--move" onClick={() => onAmount(row.week, "psMoveUsd")}>העברות PS {money(psUsdTransferUsd(row.activity), "USD")}</button>
+            <button type="button" className="scf-chip scf-chip--ps" onClick={() => onAmount(row.week, "bPsUsd")}>PS {money(row.books.PS_USD.closing, "USD")}</button>
+            <button type="button" className="scf-chip scf-chip--ps" onClick={() => onAmount(row.week, "bPsIls")}>PS {money(row.books.PS_ILS.closing, "ILS")}</button>
+            <button type="button" className="scf-chip scf-chip--il" onClick={() => onAmount(row.week, "bIlUsd")}>IL {money(row.books.IL_USD.closing, "USD")}</button>
+            <button type="button" className="scf-chip scf-chip--bal" onClick={() => onAmount(row.week, "bIlIls")}>בנק {money(row.books.IL_ILS.closing, "ILS")}</button>
+            <button type="button" className={turkeySettlementTone(row.turkeySettlement.balanceUsd) === "credit" ? "scf-chip scf-chip--credit" : "scf-chip scf-chip--bal"} onClick={() => onAmount(row.week, "turkeyDue")}>
+              {turkeyChipText(row.turkeySettlement)}
+            </button>
+          </article>
+        );
+      })}
+    </div>
+  );
 }
 
 function classicDrill(row: SimpleCashFlowSnapshot, key: string): DrillStackItem | null {
@@ -1010,6 +1263,7 @@ function classicDrill(row: SimpleCashFlowSnapshot, key: string): DrillStackItem 
   if (key === "psComUsd") return { mode: "detail", kind: "commission", weeks, track: "PS", currency: "USD", expected: row.activity.psCommissionUsd };
   if (key === "psComIls") return { mode: "detail", kind: "commission", weeks, track: "PS", currency: "ILS", expected: row.activity.psCommissionIls };
   if (key === "psTr") return { mode: "detail", kind: "turkey", weeks, track: "PS", currency: "USD", expected: row.activity.turkeyOutUsd.PS };
+  if (key === "psMoveUsd") return { mode: "detail", kind: "psUsdTransfer", weeks, expected: psUsdTransferUsd(row.activity) };
   if (key === "psBank") return { mode: "detail", kind: "bank", weeks, track: "PS", currency: "ILS", expected: row.activity.bankIls };
   if (key === "ilFxIls" || key === "ilFxUsd" || key === "ilRate") {
     return { mode: "detail", kind: "fx", weeks, track: "IL", expected: row.fxPurchasedUsd.IL };
@@ -1022,8 +1276,8 @@ function classicDrill(row: SimpleCashFlowSnapshot, key: string): DrillStackItem 
   if (key === "bPsIls") return { mode: "detail", kind: "book", weeks, bookId: "PS_ILS", opening: row.books.PS_ILS.opening, expected: row.books.PS_ILS.closing };
   if (key === "bIlUsd") return { mode: "detail", kind: "book", weeks, bookId: "IL_USD", opening: row.books.IL_USD.opening, expected: row.books.IL_USD.closing };
   if (key === "bIlIls") return { mode: "detail", kind: "book", weeks, bookId: "IL_ILS", opening: row.books.IL_ILS.opening, expected: row.books.IL_ILS.closing };
-  if (key === "turkeyDue" && row.turkeyObligationUsd != null) {
-    return { mode: "detail", kind: "turkeyObligation", weeks, expected: row.turkeyObligationUsd };
+  if (key === "turkeyDue") {
+    return { mode: "detail", kind: "turkeySettlement", weeks, expected: row.turkeySettlement.balanceUsd };
   }
   return null;
 }
