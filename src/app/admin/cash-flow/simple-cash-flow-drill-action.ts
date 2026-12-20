@@ -99,7 +99,7 @@ export async function loadSimpleCashFlowDrillAction(
       const card = request.expected ?? settlement.balanceUsd;
       const cardShown = turkeySettlementTone(card) === "credit" ? roundMoney(-card) : card;
       const gap = roundMoney(cardShown - shown);
-      const rows = [
+      const rows: Array<[string, string, number]> = [
         ["orders", "הזמנות שנכללו", settlement.ordersUsd],
         ["ps", "העברות PS לטורקיה", settlement.psUsd],
         ["il", "העברות IL לטורקיה", settlement.ilUsd],

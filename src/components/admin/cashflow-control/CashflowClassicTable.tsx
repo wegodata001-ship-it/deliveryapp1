@@ -144,25 +144,26 @@ export function CashflowClassicTable({
 
   useEffect(() => {
     if (!scroller) return;
+    const node = scroller;
     function sync() {
-      setEdges(scrollEdges(scroller!));
+      setEdges(scrollEdges(node));
     }
     function onWheel(event: WheelEvent) {
-      if (scroller.scrollWidth <= scroller.clientWidth + 1) return;
+      if (node.scrollWidth <= node.clientWidth + 1) return;
       const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
       if (!horizontal) return;
       const delta = event.shiftKey && Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX || event.deltaY;
       if (!delta) return;
       event.preventDefault();
-      scroller.scrollLeft += delta;
+      node.scrollLeft += delta;
     }
     sync();
-    scroller.addEventListener("scroll", sync, { passive: true });
-    scroller.addEventListener("wheel", onWheel, { passive: false });
+    node.addEventListener("scroll", sync, { passive: true });
+    node.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("resize", sync);
     return () => {
-      scroller.removeEventListener("scroll", sync);
-      scroller.removeEventListener("wheel", onWheel);
+      node.removeEventListener("scroll", sync);
+      node.removeEventListener("wheel", onWheel);
       window.removeEventListener("resize", sync);
     };
   }, [scroller, weeks]);
