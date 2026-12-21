@@ -4,11 +4,16 @@ import {
   BALANCE_COLORS,
   balanceAmountClass,
   balanceColor,
+  balanceColorFromDisplayedAmount,
+  balanceColorFromDisplayedText,
   balanceToneFromBooks,
   balanceToneFromBusinessSigned,
+  balanceToneFromDisplayedAmount,
   balanceToneFromNetBalance,
   balanceToneFromOpenRemaining,
+  balanceToneFromDisplayedText,
   balanceToneFromTurkeyDue,
+  parseDisplayedBalanceAmount,
 } from "@/lib/balance-color";
 import {
   buildCustomerFinancialState,
@@ -27,6 +32,32 @@ describe("balance color standard", () => {
     assert.equal(balanceColor("balanced"), "#2563EB");
   });
 
+  it("colors a displayed signed balance by its numeric value", () => {
+    assert.equal(balanceToneFromDisplayedAmount(25), "credit");
+    assert.equal(balanceToneFromDisplayedAmount(-85), "debt");
+    assert.equal(balanceToneFromDisplayedAmount(0), "balanced");
+    assert.equal(balanceColorFromDisplayedAmount(25), "#16A34A");
+    assert.equal(balanceColorFromDisplayedAmount(-85), "#DC2626");
+    assert.equal(balanceColorFromDisplayedAmount(0), "#2563EB");
+    assert.equal(parseDisplayedBalanceAmount("+$25.00"), 25);
+    assert.equal(parseDisplayedBalanceAmount("-$85.00"), -85);
+    assert.equal(parseDisplayedBalanceAmount("$0.00"), 0);
+    assert.equal(parseDisplayedBalanceAmount("($40.00)"), -40);
+    assert.equal(parseDisplayedBalanceAmount("₪ 1,234.56"), 1234.56);
+  });
+
+  it("colors displayed text by sign convention without flipping the shown amount", () => {
+    assert.equal(balanceToneFromDisplayedText("-$85.00", "net"), "debt");
+    assert.equal(balanceToneFromDisplayedText("+$25.00", "net"), "credit");
+    assert.equal(balanceToneFromDisplayedText("$0.00", "net"), "balanced");
+    assert.equal(balanceColorFromDisplayedText("-$85.00", "net"), "#DC2626");
+    assert.equal(balanceToneFromDisplayedText("$ 8.50", "businessSigned"), "debt");
+    assert.equal(balanceToneFromDisplayedText("$ -270.83", "businessSigned"), "credit");
+    assert.equal(balanceToneFromDisplayedText("($ 40.00)", "businessSigned"), "credit");
+    assert.equal(balanceToneFromDisplayedText("$ 15.00", "openRemaining"), "debt");
+    assert.equal(balanceToneFromDisplayedText("$ 0.00", "openRemaining"), "balanced");
+  });
+
   it("colors business-signed balances by debt, credit, and zero", () => {
     assert.equal(balanceToneFromBusinessSigned(120.5), "debt");
     assert.equal(balanceToneFromBusinessSigned(-40), "credit");
@@ -34,7 +65,7 @@ describe("balance color standard", () => {
     assert.equal(balanceToneFromBusinessSigned(0.004), "balanced");
   });
 
-  it("does not color SSOT net balance by the raw sign", () => {
+  it("colors SSOT net balance by the displayed signed value", () => {
     assert.equal(balanceToneFromNetBalance(-120.5), "debt");
     assert.equal(balanceToneFromNetBalance(40), "credit");
     assert.equal(balanceToneFromNetBalance(0), "balanced");

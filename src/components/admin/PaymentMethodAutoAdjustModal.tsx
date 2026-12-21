@@ -9,6 +9,7 @@ import {
 } from "@/app/admin/payments-updated/payment-method-adjustment-actions";
 import type { PaymentBalanceCurrency } from "@/lib/payment-method-captured-balances";
 import { intentsFromDraftPaymentLines } from "@/lib/payment-method-payment-intent";
+import { paymentMethodRequiresIlsOnly, roundMoney2 } from "@/lib/payment-updated";
 import { calculatePaymentIntentDeduction } from "@/lib/payment-intent-vat";
 import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import { UsdBalanceIlsGrossText } from "@/components/admin/UsdBalanceIlsGrossText";
@@ -173,15 +174,26 @@ function emptyDrafts(): Record<MethodKey, IntentDraft> {
   };
 }
 
-function seedFromDraftLines(lines: DraftPaymentSeed[] | undefined): Record<MethodKey, IntentDraft> {
+function seedFromDraftLines(
+  lines: DraftPaymentSeed[] | undefined,
+  usdRate: number | null,
+): Record<MethodKey, IntentDraft> {
   const drafts = emptyDrafts();
   if (!lines?.length) return drafts;
   const intents = intentsFromDraftPaymentLines(lines);
   for (const intent of intents) {
     const key = intent.method as MethodKey;
     if (!(key in drafts)) continue;
-    if (intent.currency === "ILS") drafts[key] = { ...drafts[key], ils: String(intent.amountNative) };
-    else drafts[key] = { ...drafts[key], usd: String(intent.amountNative) };
+    if (intent.currency === "ILS" || paymentMethodRequiresIlsOnly(key)) {
+      const ilsAmount =
+        intent.currency === "ILS"
+          ? intent.amountNative
+          : usdRate && usdRate > 0
+            ? roundMoney2(intent.amountNative * usdRate)
+            : intent.amountNative;
+      const prevIls = parseAmount(drafts[key].ils);
+      drafts[key] = { usd: "", ils: String(roundMoney2(prevIls + ilsAmount)) };
+    } else drafts[key] = { ...drafts[key], usd: String(intent.amountNative) };
   }
   return drafts;
 }
@@ -232,6 +244,7 @@ export function PaymentMethodAutoAdjustModal({
         active: boolean;
       }> = [];
       for (const currency of ["USD", "ILS"] as const) {
+        if (currency === "USD" && paymentMethodRequiresIlsOnly(card.key)) continue;
         const amount = parseAmount(currency === "USD" ? draft.usd : draft.ils);
         if (!(amount > 0)) continue;
         const deduction = calculatePaymentIntentDeduction({
@@ -306,7 +319,7 @@ export function PaymentMethodAutoAdjustModal({
       return;
     }
 
-    setDrafts(seedFromDraftLines(draftLinesRef.current));
+    setDrafts(seedFromDraftLines(draftLinesRef.current, rateN));
     setPreview(null);
     setErr(null);
     setExcessDestination(null);
@@ -337,12 +350,13 @@ export function PaymentMethodAutoAdjustModal({
   function buildIntents() {
     return METHOD_CARDS.flatMap((card) => {
       const draft = drafts[card.key];
-      return (
-        [
-          { method: card.key, currency: "USD" as const, amountNative: parseAmount(draft.usd) },
-          { method: card.key, currency: "ILS" as const, amountNative: parseAmount(draft.ils) },
-        ] as const
-      ).filter((row) => row.amountNative > 0);
+      const rows = paymentMethodRequiresIlsOnly(card.key)
+        ? [{ method: card.key, currency: "ILS" as const, amountNative: parseAmount(draft.ils) }]
+        : [
+            { method: card.key, currency: "USD" as const, amountNative: parseAmount(draft.usd) },
+            { method: card.key, currency: "ILS" as const, amountNative: parseAmount(draft.ils) },
+          ];
+      return rows.filter((row) => row.amountNative > 0);
     });
   }
 
@@ -514,20 +528,22 @@ export function PaymentMethodAutoAdjustModal({
                         <span>{card.prompt}</span>
                       </header>
                       <div className="pm-paynow-card__row">
-                        <label className="pm-paynow-amount">
-                          <span className="sr-only">סכום דולר {card.title}</span>
-                          <span className="pm-paynow-amount__prefix" aria-hidden>
-                            $
-                          </span>
-                          <input
-                            dir="ltr"
-                            inputMode="decimal"
-                            value={draft.usd}
-                            placeholder="דולר"
-                            disabled={busy != null}
-                            onChange={(e) => updateDraft(card.key, { usd: e.target.value })}
-                          />
-                        </label>
+                        {paymentMethodRequiresIlsOnly(card.key) ? null : (
+                          <label className="pm-paynow-amount">
+                            <span className="sr-only">סכום דולר {card.title}</span>
+                            <span className="pm-paynow-amount__prefix" aria-hidden>
+                              $
+                            </span>
+                            <input
+                              dir="ltr"
+                              inputMode="decimal"
+                              value={draft.usd}
+                              placeholder="דולר"
+                              disabled={busy != null}
+                              onChange={(e) => updateDraft(card.key, { usd: e.target.value })}
+                            />
+                          </label>
+                        )}
                         <label className="pm-paynow-amount">
                           <span className="sr-only">סכום שקל {card.title}</span>
                           <span className="pm-paynow-amount__prefix" aria-hidden>

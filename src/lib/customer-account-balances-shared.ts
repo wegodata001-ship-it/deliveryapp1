@@ -1,3 +1,5 @@
+import { balanceToneFromDisplayedAmount } from "@/lib/balance-color";
+
 const EPS = 0.01;
 
 export type CustomerAccountStatusKind = "debt" | "credit" | "even";
@@ -80,10 +82,7 @@ export function matchesCustomerNetBalanceFilter(
 export function customerNetBalanceTone(
   netBalanceUsd: number,
 ): "debt" | "credit" | "balanced" {
-  const n = Number(netBalanceUsd) || 0;
-  if (n < -EPS) return "debt";
-  if (n > EPS) return "credit";
-  return "balanced";
+  return balanceToneFromDisplayedAmount(netBalanceUsd);
 }
 
 /** תצוגה בלבד של SSOT netBalanceUsd — לא מחשב חוב−זכות. */

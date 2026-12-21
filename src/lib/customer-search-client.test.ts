@@ -4,6 +4,7 @@ import type { CustomerSearchRow } from "@/app/admin/capture/actions";
 import {
   pickAutoCustomerHit,
   resolveCustomerEnterSelection,
+  resolveOrderIntakeCustomerCodeEnter,
 } from "@/lib/customer-search-client";
 
 function row(partial: { id: string; code?: string | null; label?: string; oldCustomerCode?: string | null }): CustomerSearchRow {
@@ -143,5 +144,38 @@ describe("resolveCustomerEnterSelection", () => {
       field: "code",
     });
     assert.deepEqual(decision, { action: "pick", row: exact });
+  });
+});
+
+describe("resolveOrderIntakeCustomerCodeEnter", () => {
+  const ahmad = row({ id: "c103", code: "103", label: "אחמד" });
+
+  it("empty code does nothing", () => {
+    assert.deepEqual(resolveOrderIntakeCustomerCodeEnter({ query: "  ", rows: [ahmad] }), { action: "none" });
+  });
+
+  it("exact existing code picks that customer", () => {
+    assert.deepEqual(
+      resolveOrderIntakeCustomerCodeEnter({ query: "103", rows: [ahmad, row({ id: "c1030", code: "1030" })] }),
+      { action: "pick", row: ahmad },
+    );
+  });
+
+  it("unknown code opens create even if a partial hit exists", () => {
+    assert.deepEqual(
+      resolveOrderIntakeCustomerCodeEnter({ query: "103", rows: [row({ id: "c1030", code: "1030" })] }),
+      { action: "create", code: "103" },
+    );
+  });
+
+  it("already selected matching code advances", () => {
+    assert.deepEqual(
+      resolveOrderIntakeCustomerCodeEnter({
+        query: "103",
+        rows: [ahmad],
+        alreadySelected: { id: "c103", code: "103" },
+      }),
+      { action: "advance" },
+    );
   });
 });

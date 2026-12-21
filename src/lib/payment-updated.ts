@@ -1,4 +1,5 @@
 import { VAT_RATE } from "./vat";
+import { normalizePaymentMethodId, PM } from "./payment-method-slugs";
 
 export type PaymentLineCurrency = "ILS" | "USD";
 
@@ -156,9 +157,53 @@ export type PaymentAmountSlot = {
   currency: PaymentLineCurrency;
 };
 
-/** שורה 1 = דולר, שורה 2 = שקל (ברירת מחדל לתצוגה) */
+/** אשראי וצ׳ק בקליטת תשלום נקלטים בשקלים בלבד. */
+export function paymentMethodRequiresIlsOnly(method: PaymentLineMethod | null | undefined): boolean {
+  const id = normalizePaymentMethodId(String(method ?? "").trim()).toUpperCase();
+  return id === PM.CREDIT || id === PM.CHECK;
+}
+
+function paymentLineUsdEntered(line: PaymentLine): boolean {
+  return typeof line.usdAmount === "number" && line.usdAmount > 0;
+}
+
+/** מעביר סכום דולר וצ׳קים לצד השקלי. בלי שער, המספר נשאר כפי שהוקלד. */
+export function coercePaymentLineToIlsOnly(line: PaymentLine, usdRate: number): PaymentLine {
+  const p = normalizePaymentLine(line);
+  if (!paymentMethodRequiresIlsOnly(linePaymentMethod(p))) return p;
+
+  const usd = paymentLineUsdEntered(p) ? (p.usdAmount as number) : 0;
+  const ils = typeof p.ilsAmount === "number" && p.ilsAmount > 0 ? p.ilsAmount : 0;
+  const rate = Number.isFinite(usdRate) && usdRate > 0 ? usdRate : 0;
+  const converted = usd > 0 ? (rate > 0 ? roundMoney2(usd * rate) : usd) : 0;
+  const nextIls = roundMoney2(ils + converted);
+  const usdChecks = (p.usdChecks ?? []).map((check) => {
+    const amount = typeof check.amount === "number" && check.amount > 0 ? check.amount : check.amount;
+    if (typeof amount !== "number" || !(amount > 0) || !(usd > 0)) return check;
+    return { ...check, amount: rate > 0 ? roundMoney2(amount * rate) : amount };
+  });
+  const ilsChecks = p.ilsChecks ?? [];
+  const nextChecks =
+    usdChecks.length || ilsChecks.length ? [...ilsChecks, ...usdChecks] : p.ilsChecks;
+
+  return {
+    ...p,
+    usdAmount: "",
+    ilsAmount: nextIls > 0 ? nextIls : p.ilsAmount === "" ? "" : p.ilsAmount,
+    usdChecks: undefined,
+    ilsChecks: nextChecks,
+  };
+}
+
+/** שורה 1 = דולר, שורה 2 = שקל. באשראי/צ׳ק בלי דולר שמור — שורה 1 בשקלים. */
 export function derivePaymentAmountSlots(line: PaymentLine): [PaymentAmountSlot, PaymentAmountSlot] {
   const p = normalizePaymentLine(line);
+  if (paymentMethodRequiresIlsOnly(linePaymentMethod(p)) && !paymentLineUsdEntered(p)) {
+    return [
+      { amount: p.ilsAmount, currency: "ILS" },
+      { amount: "", currency: "ILS" },
+    ];
+  }
   return [
     { amount: p.usdAmount, currency: "USD" },
     { amount: p.ilsAmount, currency: "ILS" },
@@ -174,7 +219,8 @@ export function paymentSlotsToAmounts(
   for (const slot of [slot1, slot2]) {
     if (slot.amount === "" || slot.amount == null) continue;
     if (slot.currency === "USD") usdAmount = slot.amount;
-    else ilsAmount = slot.amount;
+    else if (ilsAmount === "") ilsAmount = slot.amount;
+    else ilsAmount = roundMoney2(Number(ilsAmount) + Number(slot.amount));
   }
   return { usdAmount, ilsAmount };
 }

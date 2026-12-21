@@ -65,7 +65,7 @@ import {
   formatCustomerNetBalanceUsd,
   projectCustomerNetBalanceUsd,
 } from "@/lib/customer-account-balances-shared";
-import { balanceToneFromOpenRemaining, balanceToneFromStatus } from "@/lib/balance-color";
+import { balanceAmountClass, balanceToneFromOpenRemaining, balanceToneFromStatus } from "@/lib/balance-color";
 import {
   buildPaymentPreview,
   computePendingCreditApplyUsd,
@@ -178,8 +178,12 @@ import {
 import {
   calculateTotalBaseIls,
   calculateTotals,
+  coercePaymentLineToIlsOnly,
   createDefaultPaymentLine,
   DEFAULT_VAT_RATE,
+  linePaymentMethod,
+  normalizePaymentLine,
+  paymentMethodRequiresIlsOnly,
   roundMoney2,
   type PaymentLine,
   type PaymentLineCheck,
@@ -206,6 +210,10 @@ import {
   type PaymentShortfallResolution,
 } from "@/components/admin/PaymentShortfallAfterSaveModal";
 import { computePaymentOverpayment, formatOverpaymentUsdSigned } from "@/lib/payment-overpayment";
+import {
+  paymentCommissionResetDebtUsd,
+  shouldShowPaymentCommissionResetButton,
+} from "@/lib/payment-intake-commission-reset-ux";
 import { BalanceResetCreditConfirmModal } from "@/components/admin/BalanceResetCreditConfirmModal";
 import { dispatchCashControlRefresh } from "@/lib/cash-control-refresh-bus";
 import {
@@ -399,6 +407,7 @@ function paymentLinesFromAutoAdjustIntents(
     amountNative: number;
   }>,
   draftLines: PaymentLine[] = [],
+  usdRate = 0,
 ): PaymentLine[] {
   return intents
     .filter((intent) => intent.amountNative > 0)
@@ -409,7 +418,7 @@ function paymentLinesFromAutoAdjustIntents(
         if (intent.currency === "USD") return typeof line.usdAmount === "number" && line.usdAmount > 0;
         return typeof line.ilsAmount === "number" && line.ilsAmount > 0;
       });
-      return {
+      const line: PaymentLine = {
         ...createDefaultPaymentLine(newLineId()),
         ...(match ?? {}),
         id: newLineId(),
@@ -419,6 +428,7 @@ function paymentLinesFromAutoAdjustIntents(
         usdPaymentMethod: intent.method,
         ilsPaymentMethod: intent.method,
       };
+      return paymentMethodRequiresIlsOnly(intent.method) ? coercePaymentLineToIlsOnly(line, usdRate) : line;
     });
 }
 
@@ -588,7 +598,7 @@ export function PaymentModalUpdated({
   }, []);
 
   const defaultRate = useMemo(() => parseFinalRate(financeEffective), [financeEffective]);
-  const { openWindow, closeTop } = useAdminWindows();
+  const { openWindow } = useAdminWindows();
 
   /**
    * פוקוס מהיר: קוד לקוח → Enter (חיפוש + בחירה) → סכום → Enter → שמור וחדש → Enter
@@ -1568,6 +1578,18 @@ export function PaymentModalUpdated({
     orderOverpaymentAfterPaymentUsd,
     orderBalanceResetSummary.totalShortfallUsd,
   ]);
+
+  const showCommissionResetButton = shouldShowPaymentCommissionResetButton({
+    hasCustomer: Boolean(customer),
+    loading: customerWorkspaceLoading,
+    historical: isHistoricalPaymentView,
+    cancelled: loadedPayment?.status === "CANCELLED",
+    correctionRows: intakeCorrectionRows.length,
+    customerNetBalanceUsd,
+    orderRemainderAfterPaymentUsd,
+    orderOverpaymentAfterPaymentUsd,
+  });
+  const commissionResetDebtUsd = paymentCommissionResetDebtUsd(orderRemainderAfterPaymentUsd);
 
   const showInlineOverpaymentBtn = useMemo(() => {
     if (!customer || customerWorkspaceLoading) return false;
@@ -2949,7 +2971,15 @@ export function PaymentModalUpdated({
 
   function updatePaymentLine(id: string, patch: Partial<PaymentLine>) {
     setHighlightInvalidCheckFields(false);
-    setPayments((cur) => cur.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+    setPayments((cur) =>
+      cur.map((x) => {
+        if (x.id !== id) return x;
+        const next = { ...x, ...patch };
+        if (isExistingPayment) return next;
+        const method = linePaymentMethod(normalizePaymentLine(next));
+        return paymentMethodRequiresIlsOnly(method) ? coercePaymentLineToIlsOnly(next, rateN) : next;
+      }),
+    );
   }
 
   function updatePaymentLineCheck(lineId: string, checkId: string, patch: Partial<PaymentLineCheck>) {
@@ -3011,6 +3041,8 @@ export function PaymentModalUpdated({
     options?: {
       paymentsOverride?: PaymentLine[];
       autoAdjustIntents?: Array<{ method: string; currency: "USD" | "ILS"; amountNative: number }>;
+      applyCustomerBalanceReset?: boolean;
+      balanceResetOrderIds?: string[];
     },
   ): Promise<
     | {
@@ -3156,9 +3188,12 @@ export function PaymentModalUpdated({
       commissionPercent: commissionPercentStr,
       payments: saveLines,
       includedOrderIds: includedIds,
-      // פעולות סגירת חוסר אינן חלק מהשמירה הראשונית — חוב חלקי נשאר פתוח.
+      // ברירת המחדל: חוב חלקי נשאר פתוח. איפוס עמלות רק באישור מפורש, באותה שמירה.
       commissionResetOrderIds: null,
-      applyCustomerBalanceReset: false,
+      applyCustomerBalanceReset: Boolean(options?.applyCustomerBalanceReset),
+      balanceResetOrderIds: options?.applyCustomerBalanceReset
+        ? (options.balanceResetOrderIds ?? [])
+        : null,
       applyCustomerBalanceResetFromCredit: false,
       draftNameAr: draftCustomer.nameAr.trim() || null,
       draftNameEn: draftCustomer.nameEn.trim() || null,
@@ -3402,28 +3437,7 @@ export function PaymentModalUpdated({
       return;
     }
 
-    if (postSave?.needsShortfallResolution && postSave.remainingDebtUsd > 0.02) {
-      setPostSaveRemainingUsd(postSave.remainingDebtUsd);
-      setPostSaveTargetOrderIds(postSave.targetOrderIds);
-      let commissionBal = serverCommissionBalanceUsd;
-      if (customer?.id?.trim()) {
-        const balRes = await fetchPaymentIntakeBalancesClient(
-          customer.id,
-          intakeDocumentWorkCountry,
-        );
-        if (balRes.ok) {
-          commissionBal = Number(balRes.commissionBalanceUsd) || 0;
-          setServerCommissionBalanceUsd(commissionBal);
-        }
-      }
-      setPostSaveCommissionBalanceUsd(commissionBal);
-      setPostSaveError(null);
-      setShortfallModalOpen(true);
-      return;
-    }
-
-    if (mode === "new") await finishSaveAndNew(result.primaryPaymentCode);
-    else closeTop();
+    await finishSaveAndNew(result.primaryPaymentCode);
   }
 
   performSaveRef.current = performSave;
@@ -3457,8 +3471,7 @@ export function PaymentModalUpdated({
       const mode = postSaveMode;
       setPostSaveMode(null);
       setPostSavePrimaryPaymentId("");
-      if (mode === "new") await finishSaveAndNew(postSavePaymentCode);
-      else if (mode === "close") closeTop();
+      if (mode === "new" || mode === "close") await finishSaveAndNew(postSavePaymentCode);
     } finally {
       setSaveBusy(false);
     }
@@ -3550,71 +3563,35 @@ export function PaymentModalUpdated({
     if (!customer || postSaveBusyAction) return;
     if (shortfallModalMode === "preview") {
       if (resolution === "leave_open") {
-        const saveMode = shortfallModalSaveMode;
-        if (saveMode) {
-          setPostSaveBusyAction("leave_open");
-          setPostSaveError(null);
-          const saveResult = await performSave(null);
-          if (!saveResult.ok) {
-            setPostSaveBusyAction(null);
-            return;
-          }
-          clearShortfallFlowState();
-          setPostSaveBusyAction(null);
-          if (saveMode === "new") await finishSaveAndNew(saveResult.primaryPaymentCode);
-          else closeTop();
-          return;
-        }
         clearShortfallFlowState();
+        return;
+      }
+      const targetOrderIds = postSaveTargetOrderIds.filter((id) => id.trim());
+      if (targetOrderIds.length === 0) {
+        setPostSaveError("לא נמצאה יתרה פתוחה לאיפוס");
+        return;
+      }
+      if (totals.totalUsd <= 0.01) {
+        setPostSaveError("יש להוסיף סכום תשלום לפני איפוס היתרה");
         return;
       }
       setPostSaveBusyAction("reset_commission");
       setPostSaveError(null);
-      const saveResult = await performSave(null);
+      const saveResult = await performSave(null, {
+        applyCustomerBalanceReset: true,
+        balanceResetOrderIds: targetOrderIds,
+      });
       if (!saveResult.ok) {
         setPostSaveBusyAction(null);
-        return;
-      }
-      const targetOrderIds = saveResult.postSave?.targetOrderIds ?? postSaveTargetOrderIds;
-      setPostSavePaymentCode(saveResult.primaryPaymentCode);
-      setPostSavePaymentNumber(saveResult.paymentNumber);
-      setPostSavePrimaryPaymentId(saveResult.primaryPaymentId);
-      setPostSaveRemainingUsd(saveResult.postSave?.remainingDebtUsd ?? postSaveRemainingUsd);
-      setPostSaveTargetOrderIds(targetOrderIds);
-      setPostSaveCommissionBalanceUsd(displayCommissionBalanceUsd);
-      const result = await resetCustomerOutstandingBalancesAction({
-        customerId: customer.id,
-        weekCode: intakeWeekCode,
-        commissionPercent: commissionPercentStr,
-        orderIds: targetOrderIds,
-        allowNegativeCommission: true,
-        paymentCaptureContext:
-          saveResult.primaryPaymentCode && saveResult.paymentNumber
-            ? { primaryPaymentCode: saveResult.primaryPaymentCode, paymentNumber: saveResult.paymentNumber }
-            : null,
-      });
-      if (!result.ok) {
-        setPostSaveBusyAction(null);
-        setPostSaveError(mapShortfallResetError(result.error));
+        setPostSaveError(saveErr || "שמירת התשלום והאיפוס נכשלה");
         return;
       }
       onToast("התשלום נשמר והיתרה אופסה בהצלחה דרך העמלות");
       window.dispatchEvent(new CustomEvent("wego:balances-refresh"));
-      const saveMode = shortfallModalSaveMode;
-      await loadPayment(saveResult.primaryPaymentId, { forceNetwork: true });
-      await loadCustomerWorkspaceInBackground(customer.id, undefined, {
-        perfLabel: "inlineShortfallResetRefresh",
-      });
+      const saveMode = shortfallModalSaveMode ?? "close";
       setPostSaveBusyAction(null);
       clearShortfallFlowState();
-      if (saveMode === "new") {
-        await finishSaveAndNew(saveResult.primaryPaymentCode);
-        return;
-      }
-      if (saveMode === "close") {
-        closeTop();
-        return;
-      }
+      await finishSaveAndNew(saveResult.primaryPaymentCode);
       return;
     }
 
@@ -3625,8 +3602,7 @@ export function PaymentModalUpdated({
       const mode = postSaveMode;
       const code = postSavePaymentCode;
       clearShortfallFlowState();
-      if (mode === "new" && code) await finishSaveAndNew(code);
-      else if (mode === "close") closeTop();
+      if ((mode === "new" || mode === "close") && code) await finishSaveAndNew(code);
       setPostSaveBusyAction(null);
       return;
     }
@@ -3658,8 +3634,7 @@ export function PaymentModalUpdated({
     const code = postSavePaymentCode;
     clearShortfallFlowState();
     setPostSaveBusyAction(null);
-    if (mode === "new" && code) await finishSaveAndNew(code);
-    else if (mode === "close") closeTop();
+    if ((mode === "new" || mode === "close") && code) await finishSaveAndNew(code);
   }
 
   async function onSaveAndNew() {
@@ -3678,10 +3653,6 @@ export function PaymentModalUpdated({
       }
       return;
     }
-    if (orderRemainderAfterPaymentUsd > 0.01 && intakeCorrectionRows.length === 0) {
-      openInlineShortfallResetModal("new");
-      return;
-    }
     saveAfterOverageRef.current = "new";
     const res = await performSave(null);
     if (!res.ok) return;
@@ -3690,8 +3661,7 @@ export function PaymentModalUpdated({
   }
 
   /**
-   * "שמור תשלום" — שומר את התשלום וסוגר את המודאל.
-   * זהו ה־flow הסופי / רגיל.
+   * "שמור תשלום" — שומר את התשלום ומיד פותח קליטה חדשה.
    */
   async function onSaveAndClose() {
     if ((customerOpenDebtDisplayUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
@@ -3707,10 +3677,6 @@ export function PaymentModalUpdated({
       if (!openInlineOverageModal("close")) {
         setSaveErr("קיים תשלום יתר — לא ניתן לפתוח את חלון הטיפול. רעננו את המסך ונסו שוב.");
       }
-      return;
-    }
-    if (orderRemainderAfterPaymentUsd > 0.01 && intakeCorrectionRows.length === 0) {
-      openInlineShortfallResetModal("close");
       return;
     }
     saveAfterOverageRef.current = "close";
@@ -4808,12 +4774,18 @@ export function PaymentModalUpdated({
                       dir="ltr"
                     >
                       <AnimatedMoneyValue
-                        className="payment-balance-summary__v payment-balance-summary__v--hero"
+                        className={balanceAmountClass(
+                          customerNetBalanceToneValue,
+                          "payment-balance-summary__v payment-balance-summary__v--hero",
+                        )}
                         dir="ltr"
                         value={customerNetBalanceUsdText}
                       />
                       <AnimatedMoneyValue
-                        className="payment-balance-summary__v payment-balance-summary__v--ils"
+                        className={balanceAmountClass(
+                          customerNetBalanceToneValue,
+                          "payment-balance-summary__v payment-balance-summary__v--ils",
+                        )}
                         dir="ltr"
                         value={customerNetBalanceIlsText}
                       />
@@ -5200,7 +5172,7 @@ export function PaymentModalUpdated({
                     draftPaymentLines={payments}
                     onClose={() => setAutoAdjustOpen(false)}
                     onApplied={async (result) => {
-                      const nextLines = paymentLinesFromAutoAdjustIntents(result.intents, payments);
+                      const nextLines = paymentLinesFromAutoAdjustIntents(result.intents, payments, rateN);
                       if (nextLines.length > 0) setPayments(nextLines);
                       if (result.hasOverpayment && result.surplusDisposition) {
                         const saved = await performSave(result.surplusDisposition, {
@@ -5333,6 +5305,22 @@ export function PaymentModalUpdated({
                     ביטול חשבונית
                   </button>
                 ) : null}
+                <div className="payment-modal-save-stack">
+                {showCommissionResetButton ? (
+                  <div className="payment-commission-reset-row">
+                    <button
+                      type="button"
+                      className="payment-commission-reset-btn"
+                      disabled={saveBusy || !customer || paymentIsCancelled}
+                      onClick={() => openInlineShortfallResetModal("new")}
+                    >
+                      איפוס יתרה דרך עמלות
+                    </button>
+                    <span className="payment-commission-reset-amount" dir="ltr">
+                      {fmtUsdDisplay(commissionResetDebtUsd)}
+                    </span>
+                  </div>
+                ) : null}
                 <button
                   type="button"
                   ref={savePrimaryButtonRef}
@@ -5356,6 +5344,7 @@ export function PaymentModalUpdated({
                     "שמור תשלום"
                   )}
                 </button>
+                </div>
               </div>
             </div>
           </aside>

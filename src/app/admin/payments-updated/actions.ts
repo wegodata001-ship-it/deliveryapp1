@@ -259,6 +259,8 @@ export type PaymentUpdatedSaveInput = {
   commissionResetOrderIds?: string[] | null;
   /** תצוגת "איפוס יתרה" — מיושם ב-DB רק בשמירת תשלום (באותה transaction) */
   applyCustomerBalanceReset?: boolean;
+  /** הזמנות עם חוסר בלבד — איפוס עמלות באותה שמירה, בלי לגעת ביתרת זכות */
+  balanceResetOrderIds?: string[] | null;
   /** איפוס יתרה מתוך יתרת זכות קיימת — במקום התאמת עמלה */
   applyCustomerBalanceResetFromCredit?: boolean;
   draftNameAr?: string | null;
@@ -433,7 +435,6 @@ export async function savePaymentUpdatedAction(
   const me = await requireAuth();
   if (!userHasAnyPermission(me, ["receive_payments"])) return { ok: false, error: "אין הרשאה" };
   if (
-    form.applyCustomerBalanceReset ||
     form.applyCustomerBalanceResetFromCredit ||
     (form.commissionResetOrderIds?.length ?? 0) > 0
   ) {
@@ -442,6 +443,12 @@ export async function savePaymentUpdatedAction(
       error:
         "פעולות טיפול בחוסר זמינות רק לאחר שמירת התשלום, דרך חלון סיכום התשלום.",
     };
+  }
+  if (form.applyCustomerBalanceReset) {
+    const resetOrderIds = (form.balanceResetOrderIds ?? []).map((id) => id.trim()).filter(Boolean);
+    if (resetOrderIds.length === 0) {
+      return { ok: false, error: "לא נמצאה יתרה פתוחה לאיפוס" };
+    }
   }
   try {
     await assertCreatedByUserExists(me.id);
@@ -611,7 +618,7 @@ export async function savePaymentUpdatedAction(
     useCommission:
       Boolean(form.applyCustomerBalanceReset) ||
       (form.commissionResetOrderIds?.length ?? 0) > 0,
-    allowNegativeCommission: Boolean(form.applyCustomerBalanceReset) && isAdminUser(me),
+    allowNegativeCommission: Boolean(form.applyCustomerBalanceReset),
     // זרימת save-first: חוסר אינו חוסם את קליטת התשלום — נשמר כחוב פתוח.
     deferShortageResolution: true,
     deferSurplusDisposition: form.deferSurplusDisposition ?? true,
@@ -1173,16 +1180,6 @@ export async function savePaymentUpdatedAction(
     } else if (!deferSurplus && surplusForfeit && unallocatedUsd > ALLOC_EPS) {
       forfeitToCommissionUsd = roundMoney2(unallocatedUsd);
       unallocatedUsd = 0;
-    } else if (
-      form.applyCustomerBalanceReset &&
-      !form.applyCustomerBalanceResetFromCredit &&
-      unallocatedUsd > ALLOC_EPS &&
-      allocationEntries.length > 0
-    ) {
-      const lastIdx = allocationEntries.length - 1;
-      const [orderId, allocUsd] = allocationEntries[lastIdx]!;
-      allocationEntries[lastIdx] = [orderId, roundMoney2(allocUsd + unallocatedUsd)];
-      unallocatedUsd = 0;
     }
   } else {
     return { ok: false, error: "סכום התשלום בדולר חייב להיות גדול מאפס — בדקו את הסכום ואת שער הדולר" };
@@ -1388,10 +1385,7 @@ export async function savePaymentUpdatedAction(
   if (form.applyCustomerBalanceReset && form.applyCustomerBalanceResetFromCredit) {
     return { ok: false, error: "לא ניתן לשלב שני סוגי איפוס יתרה" };
   }
-  if (
-    (form.applyCustomerBalanceReset || form.applyCustomerBalanceResetFromCredit) &&
-    !isAdminUser(me)
-  ) {
+  if (form.applyCustomerBalanceResetFromCredit && !isAdminUser(me)) {
     return { ok: false, error: "אין הרשאת מנהל לאיפוס יתרה" };
   }
 
@@ -2028,10 +2022,14 @@ export async function savePaymentUpdatedAction(
         balanceResetAudits = [resetResult.auditEntry];
         savedCount += resetResult.paymentCount;
       } else if (form.applyCustomerBalanceReset) {
+        const resetOrderIds = (form.balanceResetOrderIds ?? []).map((id) => id.trim()).filter(Boolean);
         const resetResult = await applyCustomerOutstandingBalanceResetInTx(tx, {
           customerId: cid,
           weekCode,
           userId: me.id,
+          orderIds: resetOrderIds,
+          allowNegativeCommission: true,
+          shortfallOnly: true,
           paymentCaptureContext: {
             primaryPaymentCode: primaryCode,
             paymentNumber: allocated.paymentNumber,
@@ -2672,6 +2670,8 @@ async function applyCustomerOutstandingBalanceResetInTx(
     orderIds?: string[] | null;
     /** false = מותר לקזז רק עד אפס; אין ליצור עמלה שלילית. */
     allowNegativeCommission?: boolean;
+    /** איפוס חוסר בלבד — לא סוגר עודף ולא נוגע ביתרת זכות. */
+    shortfallOnly?: boolean;
     paymentCaptureContext?: {
       primaryPaymentCode: string;
       paymentNumber: number;
@@ -2715,6 +2715,9 @@ async function applyCustomerOutstandingBalanceResetInTx(
     },
   });
   if (orders.length === 0) {
+    if (params.shortfallOnly) {
+      throw new Error("אין יתרה פתוחה לאיפוס");
+    }
     const creditOnly = await tryApplyCustomerCreditDirectResetInTx(tx, {
       customerId: cid,
       userId: params.userId,
@@ -2759,6 +2762,7 @@ async function applyCustomerOutstandingBalanceResetInTx(
       commissionBeforeUsd: Number(commissionStored),
     });
     if (calc.adjustmentType === "EXACT") continue;
+    if (params.shortfallOnly && calc.adjustmentType !== "SHORTFALL") continue;
 
     if (
       !isBalanceResetStillApplicable(
@@ -2779,6 +2783,7 @@ async function applyCustomerOutstandingBalanceResetInTx(
 
     let overpaymentCreditRemovedUsd = new Prisma.Decimal(0);
     if (
+      !params.shortfallOnly &&
       calc.adjustmentType === "OVERPAYMENT" &&
       params.paymentCaptureContext &&
       calc.differenceUsd > BALANCE_RESET_TOLERANCE_USD
@@ -2804,6 +2809,9 @@ async function applyCustomerOutstandingBalanceResetInTx(
   }
 
   if (orderResets.length === 0) {
+    if (params.shortfallOnly) {
+      throw new Error("אין יתרה פתוחה לאיפוס");
+    }
     const creditOnly = await tryApplyCustomerCreditDirectResetInTx(tx, {
       customerId: cid,
       userId: params.userId,
@@ -3564,6 +3572,7 @@ export async function restorePaymentAction(input: {
   revalidatePath("/admin/orders");
   revalidatePath("/admin/balances");
   revalidatePath("/admin/source-tables/payments");
+  scheduleRevalidateAfterPaymentSave();
 
   return { ok: true, customerBalanceUsd: customerBalanceUsd.toFixed(2) };
 }

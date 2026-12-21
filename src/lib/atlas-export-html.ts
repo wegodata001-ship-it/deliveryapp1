@@ -2,6 +2,10 @@ import { ATLAS_BRAND_TITLE, ATLAS_PDF_LOGO_DATA_URI } from "@/lib/atlas-pdf-logo
 import type { AtlasCustomerReportKind, AtlasPdfFooterTotals } from "@/lib/atlas-pdf-template";
 import { ATLAS_CUSTOMER_REPORT_TITLES } from "@/lib/atlas-pdf-template";
 import { formatLocalYmd } from "@/lib/work-week";
+import {
+  balanceColorFromDisplayedText,
+  type BalanceDisplayConvention,
+} from "@/lib/balance-color";
 
 export type AtlasHtmlReportMeta = {
   displayName?: string;
@@ -99,14 +103,21 @@ export function atlasHtmlHeadBlock(
 ${metaBlock}`;
 }
 
-function atlasHtmlFooterBlock(totals?: AtlasPdfFooterTotals): string {
+function atlasHtmlFooterBlock(
+  totals?: AtlasPdfFooterTotals,
+  convention: BalanceDisplayConvention = "net",
+): string {
   if (!totals) return "";
   const moneyWithUsd = (raw: string) => (/[₪$]/.test(raw) ? raw : `${raw} $`);
   const parts: string[] = [];
   if (totals.ordersTotalUsd) parts.push(`<span>סה"כ הזמנות <strong class="num">${escapeHtml(moneyWithUsd(totals.ordersTotalUsd))}</strong></span>`);
   if (totals.paymentsTotalUsd) parts.push(`<span>סה"כ תשלומים <strong class="num">${escapeHtml(moneyWithUsd(totals.paymentsTotalUsd))}</strong></span>`);
   if (totals.commissionsTotalUsd) parts.push(`<span>סה"כ עמלות <strong class="num">${escapeHtml(moneyWithUsd(totals.commissionsTotalUsd))}</strong></span>`);
-  if (totals.balanceUsd) parts.push(`<span>יתרה <strong class="num">${escapeHtml(moneyWithUsd(totals.balanceUsd))}</strong></span>`);
+  if (totals.balanceUsd) {
+    const shown = moneyWithUsd(totals.balanceUsd);
+    const color = balanceColorFromDisplayedText(shown, convention);
+    parts.push(`<span>יתרה <strong class="num" style="color:${color}">${escapeHtml(shown)}</strong></span>`);
+  }
   if (!parts.length) return "";
   return `<footer class="atlas-footer" dir="rtl">${parts.join("")}</footer>`;
 }
@@ -120,7 +131,9 @@ export function buildAtlasExportHtml(params: {
   footer?: AtlasPdfFooterTotals;
   bodyHtml?: string;
   extraStyles?: string;
+  balanceConvention?: BalanceDisplayConvention;
 }): string {
+  const convention = params.balanceConvention ?? "net";
   const head = atlasHtmlHeadBlock(params.reportKind ?? null, params.title, params.meta);
   const headRow = params.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
   const body =
@@ -136,13 +149,19 @@ export function buildAtlasExportHtml(params: {
                   : i === 1
                     ? "cust"
                     : "";
-              return `<td class="${cls}">${escapeHtml(c || "—")}</td>`;
+              const balanceHeader = params.headers[i] ?? "";
+              const isBalanceCell =
+                params.reportKind === "balances" && (balanceHeader.includes("יתרה") || i === cells.length - 1);
+              const style = isBalanceCell
+                ? ` style="color:${balanceColorFromDisplayedText(c || "0", convention)};font-weight:800"`
+                : "";
+              return `<td class="${cls}"${style}>${escapeHtml(c || "—")}</td>`;
             })
             .join("")}</tr>`,
       )
       .join("");
   const table = `<table class="atlas-table"><thead><tr>${headRow}</tr></thead><tbody>${body}</tbody></table>`;
-  const footer = atlasHtmlFooterBlock(params.footer);
+  const footer = atlasHtmlFooterBlock(params.footer, convention);
 
   return `<!DOCTYPE html>
 <html lang="he" dir="rtl">

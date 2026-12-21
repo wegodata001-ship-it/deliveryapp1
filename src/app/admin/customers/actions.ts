@@ -419,6 +419,7 @@ export async function exportCustomersModuleListAction(params: {
         paymentsTotalUsd: formatUsdDisplay(paymentsSum),
         balanceUsd: formatUsdDisplay(balanceSum),
       },
+      balanceConvention: "businessSigned",
     });
 
     return {

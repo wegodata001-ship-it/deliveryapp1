@@ -11,7 +11,7 @@ import type { CustomersSourcePreview } from "@/lib/customers-source-table";
 import { WEGO_CUSTOMER_CREATED_EVENT } from "@/lib/customer-created-bus";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
 import { TableEmpty, TableError, TableSkeleton } from "@/components/ui/data-table";
-import { balanceToneFromBusinessSigned } from "@/lib/balance-color";
+import { balanceAmountClass, balanceToneFromBusinessSigned } from "@/lib/balance-color";
 import { formatMoneyAmount } from "@/lib/money-format";
 import { FileSpreadsheet, FileText, Search } from "lucide-react";
 
@@ -442,7 +442,10 @@ export function CustomersSourceTableClient({ initialSearch = "" }: { initialSear
                 <span>הזמנות</span> {preview.orderCount}
               </p>
               <p>
-                <span>מצב נטו</span> <span dir="ltr">${preview.balanceUsd}</span>
+                <span>מצב נטו</span>{" "}
+                <span dir="ltr" className={balanceAmountClass(balanceToneFromBusinessSigned(parseNumber(preview.balanceUsd)))}>
+                  ${preview.balanceUsd}
+                </span>
               </p>
             </>
           ) : null}

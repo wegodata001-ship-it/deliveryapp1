@@ -8,6 +8,7 @@ import {
 } from "@/lib/payment-plan-types";
 import { computeOrderOpenDebtUsd } from "@/lib/order-remaining-debt";
 import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
+import { freshCapturePaymentPlanRemainingUsd } from "@/lib/order-intake-new-capture";
 import { activePaidPaymentWhere } from "@/lib/payment-record-status-shared";
 
 const MONEY_EPS = 0.02;
@@ -89,16 +90,19 @@ type EnsurePlanParams = {
   paidUsd: number;
   plannedUsd: number;
   userId?: string | null;
+  skipExistingLookup?: boolean;
 };
 
 export async function ensurePaymentPlanInTx(
   tx: Prisma.TransactionClient,
   params: EnsurePlanParams,
 ): Promise<{ planId: string; created: boolean }> {
-  const existing = await tx.paymentPlan.findUnique({
-    where: { orderId: params.orderId },
-    select: { id: true, status: true },
-  });
+  const existing = params.skipExistingLookup
+    ? null
+    : await tx.paymentPlan.findUnique({
+        where: { orderId: params.orderId },
+        select: { id: true, status: true },
+      });
 
   const status = derivePaymentPlanStatus({
     remainingUsd: params.remainingUsd,
@@ -215,8 +219,38 @@ export async function syncPaymentPlanAfterBreakdownWrite(
     orderId: string;
     userId?: string | null;
     intakeWeekCode?: string | null;
+    freshOrder?: boolean;
+    customerId?: string | null;
+    orderWeekCode?: string | null;
+    totalUsd?: number;
+    plannedUsd?: number;
   },
 ): Promise<void> {
+  if (
+    params.freshOrder &&
+    params.customerId &&
+    params.totalUsd != null &&
+    Number.isFinite(params.totalUsd) &&
+    (params.plannedUsd ?? 0) > 0
+  ) {
+    const plannedUsd = round2(params.plannedUsd ?? 0);
+    const paidUsd = 0;
+    const remainingUsd = freshCapturePaymentPlanRemainingUsd(params.totalUsd);
+    const week = params.orderWeekCode?.trim() || params.intakeWeekCode?.trim() || "AH-0";
+    await ensurePaymentPlanInTx(db, {
+      orderId: params.orderId,
+      customerId: params.customerId,
+      orderWeekCode: params.orderWeekCode?.trim() || null,
+      createdInWeekCode: week,
+      remainingUsd,
+      paidUsd,
+      plannedUsd,
+      userId: params.userId,
+      skipExistingLookup: true,
+    });
+    return;
+  }
+
   const order = await db.order.findFirst({
     where: { id: params.orderId, deletedAt: null },
     select: {

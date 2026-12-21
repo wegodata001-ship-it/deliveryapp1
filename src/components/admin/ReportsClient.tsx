@@ -22,6 +22,13 @@ import { PaymentsByLocationReportModal } from "@/components/admin/PaymentsByLoca
 import { openPdfPreview } from "@/lib/pdf-preview";
 import { CalendarDays, CreditCard, Package, Scale, MapPin, TrendingUp } from "lucide-react";
 import { ProfitLossReportModal } from "@/components/admin/ProfitLossReportModal";
+import {
+  balanceAmountClass,
+  balanceToneFromDisplayedAmount,
+  balanceToneFromOpenRemaining,
+  parseDisplayedBalanceAmount,
+  balanceClassFromDisplayedText,
+} from "@/lib/balance-color";
 
 type Props = {
   initialPayload: ReportPayload;
@@ -374,11 +381,19 @@ export function ReportsClient({ initialPayload, initialFilters }: Props) {
             </div>
             <div className="adm-report-kpi-card adm-report-kpi-card--balance">
               <span><Scale size={16} strokeWidth={1.75} aria-hidden /> יתרת חוב</span>
-              <strong>{payload.kpis.totalDebt}</strong>
+              <strong className={balanceAmountClass(balanceToneFromOpenRemaining(parseDisplayedBalanceAmount(payload.kpis.totalDebt)))}>
+                {payload.kpis.totalDebt}
+              </strong>
             </div>
             <div className="adm-report-kpi-card adm-report-kpi-card--balance">
               <span><Scale size={16} strokeWidth={1.75} aria-hidden /> יתרת זכות</span>
-              <strong>{payload.kpis.totalCredit}</strong>
+              <strong
+                className={balanceAmountClass(
+                  balanceToneFromDisplayedAmount(parseDisplayedBalanceAmount(payload.kpis.totalCredit)),
+                )}
+              >
+                {payload.kpis.totalCredit}
+              </strong>
             </div>
           </>
         )}
@@ -565,7 +580,7 @@ export function ReportsClient({ initialPayload, initialFilters }: Props) {
               <div className="adm-report-summary">
                 <span>סה"כ: <strong>{activeReport.totals.total}</strong></span>
                 <span>שולם: <strong>{activeReport.totals.paid}</strong></span>
-                <span>פתוח: <strong>{activeReport.totals.remaining}</strong></span>
+                <span>פתוח: <strong className={/\d/.test(activeReport.totals.remaining) ? balanceClassFromDisplayedText(activeReport.totals.remaining, "openRemaining") : undefined}>{activeReport.totals.remaining}</strong></span>
               </div>
             </div>
           )

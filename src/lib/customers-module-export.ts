@@ -16,6 +16,7 @@ import { getLedgerPdfMake, ledgerPdfDefaultStyle } from "@/lib/ledger-pdfmake";
 import { previewPdfMakeDocument } from "@/lib/pdfmake-preview";
 import { formatLocalYmd } from "@/lib/work-week";
 import { parseMoneyStringOrZero } from "@/lib/money-format";
+import { balanceColorFromDisplayedText } from "@/lib/balance-color";
 import type { Content, TDocumentDefinitions } from "pdfmake/interfaces";
 
 function todayYmd(): string {
@@ -77,7 +78,11 @@ export async function exportCustomerModuleOrdersPdf(
       const fill = i % 2 === 1 ? "#f8fafc" : undefined;
       return [
         atlasPdfCell(r.statusLabel, { fillColor: fill }),
-        atlasPdfCell(atlasFmtUsd(r.balanceUsd), { ltr: true, fillColor: fill }),
+        atlasPdfCell(atlasFmtUsd(r.balanceUsd), {
+          ltr: true,
+          fillColor: fill,
+          color: balanceColorFromDisplayedText(atlasFmtUsd(r.balanceUsd), "openRemaining"),
+        }),
         atlasPdfCell(atlasFmtUsd(r.commissionUsd), { ltr: true, fillColor: fill }),
         atlasPdfCell(atlasFmtUsd(r.amountUsd), { ltr: true, fillColor: fill }),
         atlasPdfCell(r.dateYmd, { ltr: true, fillColor: fill }),

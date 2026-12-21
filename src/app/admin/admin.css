@@ -15474,6 +15474,53 @@ select.payment-modal-inline-input {
   min-width: 0;
 }
 
+.payment-modal-save-stack {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.payment-commission-reset-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.payment-commission-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid #dc2626;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.payment-commission-reset-btn:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.payment-commission-reset-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.payment-commission-reset-amount {
+  color: #dc2626;
+  font-size: 0.82rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
 .payment-cancel-payment-btn {
   display: flex;
   flex: 0 0 auto;
@@ -44063,13 +44110,22 @@ button.adm-cash-kpi:hover {
 }
 
 .adm-win-panel--order-capture .adm-oc-pro .adm-oc-money-line--balance-zero .money-amount,
-.adm-win-panel--order-capture .adm-oc-pro .adm-oc-money-line--balance-zero .summary-total-value {
-  color: #059669 !important;
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-money-line--balance-zero .summary-total-value,
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-card--usd .adm-oc-line--total > span.wego-balance--balanced:last-child,
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-card--ils .wego-balance--balanced {
+  color: var(--wego-balance-balanced) !important;
 }
 
 .adm-win-panel--order-capture .adm-oc-pro .adm-oc-money-line--balance-due .money-amount,
-.adm-win-panel--order-capture .adm-oc-pro .adm-oc-money-line--balance-due .summary-total-value {
-  color: #2563eb !important;
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-money-line--balance-due .summary-total-value,
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-card--usd .adm-oc-line--total > span.wego-balance--debt:last-child,
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-card--ils .wego-balance--debt {
+  color: var(--wego-balance-debt) !important;
+}
+
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-card--usd .adm-oc-line--total > span.wego-balance--credit:last-child,
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-card--ils .wego-balance--credit {
+  color: var(--wego-balance-credit) !important;
 }
 
 .adm-oc-ils-pay-section {

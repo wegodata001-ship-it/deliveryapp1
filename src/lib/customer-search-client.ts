@@ -286,3 +286,50 @@ export function resolveCustomerEnterSelection(params: {
 
   return { action: "lookup" };
 }
+
+export type OrderIntakeCustomerCodeEnter =
+  | { action: "none" }
+  | { action: "advance" }
+  | { action: "pick"; row: CustomerSearchRow }
+  | { action: "create"; code: string };
+
+/** התאמת קוד מדויקת בלבד — תוצאה חלקית אינה לקוח קיים */
+export function findExactCustomerCodeHit(
+  rows: CustomerSearchRow[],
+  query: string,
+): CustomerSearchRow | null {
+  const trimmed = query.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  return (
+    rows.find((r) => (r.code ?? "").trim().toLowerCase() === lower) ??
+    rows.find((r) => (r.oldCustomerCode ?? "").trim().toLowerCase() === lower) ??
+    rows.find((r) => r.id === trimmed) ??
+    null
+  );
+}
+
+/**
+ * ENTER בקוד לקוח בקליטת הזמנה:
+ * ריק → כלום; קוד שכבר נבחר → השדה הבא; קוד מדויק → בחירה; אחרת → יצירה.
+ */
+export function resolveOrderIntakeCustomerCodeEnter(params: {
+  query: string;
+  rows: CustomerSearchRow[];
+  alreadySelected?: { id: string; code: string | null } | null;
+}): OrderIntakeCustomerCodeEnter {
+  const q = params.query.trim();
+  if (!q) return { action: "none" };
+
+  const selected = params.alreadySelected;
+  if (selected) {
+    const selectedCode = (selected.code ?? "").trim().toLowerCase();
+    if ((selectedCode && selectedCode === q.toLowerCase()) || selected.id === q) {
+      return { action: "advance" };
+    }
+  }
+
+  const exact = findExactCustomerCodeHit(params.rows, q);
+  if (exact) return { action: "pick", row: exact };
+  return { action: "create", code: q };
+}

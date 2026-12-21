@@ -13,6 +13,7 @@ import type { ReportFilters } from "@/app/admin/reports/actions";
 import { useAdminLoading } from "@/components/admin/AdminLoadingProvider";
 import { LoadingButton, TableSkeleton } from "@/components/ui/loading";
 import { DEFAULT_WEEK_CODE, WORK_WEEK_CODES_SORTED, getAhWeekRange, normalizeAhWeekCode } from "@/lib/work-week";
+import { balanceClassFromDisplayedText } from "@/lib/balance-color";
 
 const PAGE_SIZE = 15;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -306,11 +307,11 @@ export function OpenOrdersReportModal({
         </div>
         <div className="adm-oor-erp-kpi">
           <span className="adm-oor-erp-kpi__label">סה״כ יתרה ₪</span>
-          <strong className="adm-oor-erp-kpi__value">{bootLoading ? "—" : (kpis?.sumIls ?? "—")}</strong>
+          <strong className={bootLoading || !kpis?.sumIls ? "adm-oor-erp-kpi__value" : balanceClassFromDisplayedText(kpis.sumIls, "openRemaining", "adm-oor-erp-kpi__value")}>{bootLoading ? "—" : (kpis?.sumIls ?? "—")}</strong>
         </div>
         <div className="adm-oor-erp-kpi">
           <span className="adm-oor-erp-kpi__label">סה״כ יתרה $</span>
-          <strong className="adm-oor-erp-kpi__value">{bootLoading ? "—" : (kpis?.sumUsd ?? "—")}</strong>
+          <strong className={bootLoading || !kpis?.sumUsd ? "adm-oor-erp-kpi__value" : balanceClassFromDisplayedText(kpis.sumUsd, "openRemaining", "adm-oor-erp-kpi__value")}>{bootLoading ? "—" : (kpis?.sumUsd ?? "—")}</strong>
         </div>
         <div className="adm-oor-erp-kpi">
           <span className="adm-oor-erp-kpi__label">הזמנות בטיפול</span>

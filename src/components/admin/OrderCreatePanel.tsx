@@ -42,12 +42,14 @@ import Card from "@/components/ui/Card";
 import { MoneyInput } from "@/components/ui/MoneyInput";
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
 import { CustomerBalanceView } from "@/components/ui/CustomerBalanceView";
+import { balanceAmountClass, balanceToneFromOpenRemaining } from "@/lib/balance-color";
 import { parseBalanceAmountString } from "@/lib/customer-balance";
 import { formatMoneyAmount, formatUsdDisplay, parseMoneyString } from "@/lib/money-format";
 import type { OrderCaptureWindowProps } from "@/lib/admin-windows";
 import { attachDraftDocumentsAction, discardDraftDocumentsAction } from "@/app/admin/documents/actions";
 import { DocumentAttachActions } from "@/components/admin/DocumentAttachActions";
 import { canAttachDraftDocuments } from "@/lib/documents/source";
+import { shouldAttachDraftDocumentsAfterSave } from "@/lib/order-intake-new-capture";
 import { newWindowId } from "@/lib/admin-windows";
 
 import { orderCountryLabel, ORDER_COUNTRY_CODES, coerceOrderCountryForForm, type OrderCountryCode } from "@/lib/order-countries";
@@ -174,6 +176,7 @@ import {
   CUSTOMER_CODE_SEARCH_DEBOUNCE_MS,
   CUSTOMER_NAME_SEARCH_DEBOUNCE_MS,
   prioritizeCustomerSearchRows,
+  resolveOrderIntakeCustomerCodeEnter,
   searchCustomerSuggestionsClient,
 } from "@/lib/customer-search-client";
 import { CUSTOMER_SEARCH_UUID_RE } from "@/lib/customer-search-shared";
@@ -198,13 +201,29 @@ async function fetchOrderBootCountries(): Promise<OrderCountryCode[]> {
 }
 
 const nextNumberInflight = new Map<string, Promise<NextOrderNumberPayload | null>>();
+const nextNumberCache = new Map<string, NextOrderNumberPayload>();
+
+function nextNumberCacheKey(weekCode: string, workCountry: string): string {
+  return `${workCountry}|${weekCode.trim() || DEFAULT_WEEK_CODE}`;
+}
+
+function rememberNextOrderNumber(weekCode: string, workCountry: string, nextOrderNumber: string): void {
+  const orderNumber = nextOrderNumber.trim();
+  if (!orderNumber) return;
+  const wc = weekCode.trim() || DEFAULT_WEEK_CODE;
+  nextNumberCache.set(nextNumberCacheKey(wc, workCountry), { weekCode: wc, nextOrderNumber: orderNumber });
+}
+
+function peekCachedNextOrderNumber(weekCode: string, workCountry: string): string | null {
+  return nextNumberCache.get(nextNumberCacheKey(weekCode, workCountry))?.nextOrderNumber ?? null;
+}
 
 async function fetchNextOrderNumber(
   weekCode: string,
   workCountry: string,
 ): Promise<NextOrderNumberPayload | null> {
   const wc = weekCode.trim() || DEFAULT_WEEK_CODE;
-  const cacheKey = `${workCountry}|${wc}`;
+  const cacheKey = nextNumberCacheKey(wc, workCountry);
   const existing = nextNumberInflight.get(cacheKey);
   if (existing) return existing;
 
@@ -214,7 +233,9 @@ async function fetchNextOrderNumber(
       credentials: "include",
     });
     if (!res.ok) return null;
-    return (await res.json()) as NextOrderNumberPayload;
+    const payload = (await res.json()) as NextOrderNumberPayload;
+    if (payload?.nextOrderNumber) rememberNextOrderNumber(wc, workCountry, payload.nextOrderNumber);
+    return payload;
   })().finally(() => {
     nextNumberInflight.delete(cacheKey);
   });
@@ -310,7 +331,7 @@ export function OrderCreatePanel({
   onClose,
   onSaved,
 }: Props) {
-  const { openWindow, openCreateCustomerForOrder } = useAdminWindows();
+  const { openWindow, openCreateCustomerForOrder, isWindowTypeOpen } = useAdminWindows();
   const { globalWeek, globalCountry } = useAdminGlobal();
   useOrderStatusCatalog();
   const { optionsForValue } = usePaymentMethodCatalog();
@@ -516,8 +537,16 @@ export function OrderCreatePanel({
   const skipSearchRef = useRef(false);
   const searchGenRef = useRef(0);
   const customerExtrasReqRef = useRef(0);
+  const codeStrRef = useRef("");
+  codeStrRef.current = codeStr;
+  const selectedCustomerRef = useRef<CustomerSearchRow | null>(null);
+  const customerCodeEnterBusyRef = useRef(false);
+  const customerCodeEnterGenRef = useRef(0);
+  const createCustomerRequestedRef = useRef(false);
+  const createCustomerWasOpenRef = useRef(false);
 
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerSearchRow | null>(null);
+  selectedCustomerRef.current = selectedCustomer;
   const [extras, setExtras] = useState<CustomerExtrasPayload | null>(null);
 
   const [phoneStr, setPhoneStr] = useState("");
@@ -547,6 +576,10 @@ export function OrderCreatePanel({
   const docDraftKeyRef = useRef(docDraftKey);
   docDraftKeyRef.current = docDraftKey;
   const orderDocsLinkedRef = useRef(isEdit);
+  const draftDocCountRef = useRef(0);
+  const nextNumberGenRef = useRef(0);
+  const newCaptureLockRef = useRef(false);
+  const pendingCodeFocusRef = useRef(false);
 
   const [orderCountries, setOrderCountries] = useState<OrderCountryCode[]>([]);
   const [sourceCountry, setSourceCountry] = useState<OrderCountryCode | "">(() =>
@@ -592,10 +625,12 @@ export function OrderCreatePanel({
   // מספר הזמנה — placeholder מיידי, עדכון ברקע לפי מדינת עבודה (לא קשור לבחירת לקוח)
   useEffect(() => {
     if (isEdit) return;
-    setOrderNumberPreview(formatOrderNumberPlaceholder(displayWeekCode));
+    const cached = peekCachedNextOrderNumber(displayWeekCode, previewWorkCountry);
+    setOrderNumberPreview(cached || formatOrderNumberPlaceholder(displayWeekCode));
+    const gen = ++nextNumberGenRef.current;
     let cancelled = false;
     void fetchNextOrderNumber(displayWeekCode, previewWorkCountry).then((payload) => {
-      if (cancelled || !payload?.nextOrderNumber) return;
+      if (cancelled || gen !== nextNumberGenRef.current || !payload?.nextOrderNumber) return;
       setOrderNumberPreview(payload.nextOrderNumber);
     });
     return () => {
@@ -1016,6 +1051,8 @@ export function OrderCreatePanel({
       queueMicrotask(() => {
         skipSearchRef.current = false;
       });
+      createCustomerRequestedRef.current = false;
+      createCustomerWasOpenRef.current = false;
       onToast("הלקוח נוסף וחובר להזמנה בהצלחה", { variant: "success" });
       window.setTimeout(() => {
         const el = usdInputRef.current;
@@ -1032,16 +1069,121 @@ export function OrderCreatePanel({
     [applyExtras, onToast],
   );
 
+  const focusUsdAfterCustomer = useCallback(() => {
+    window.setTimeout(() => {
+      const el = usdInputRef.current;
+      if (el) {
+        el.focus();
+        try {
+          el.select();
+        } catch {
+          /* noop */
+        }
+      }
+    }, 0);
+  }, []);
+
   const openNewCustomerModal = useCallback(
     (presetCode?: string) => {
       if (!canCreateOrders) return;
-      const code = (presetCode ?? codeStr).trim();
+      if (customerCodeEnterBusyRef.current) return;
+      if (createCustomerRequestedRef.current || isWindowTypeOpen("createCustomer")) return;
+      const code = (presetCode ?? codeStrRef.current).trim();
       setErr(null);
+      createCustomerRequestedRef.current = true;
       prefetchNextCustomerCode();
       openCreateCustomerForOrder(applyCreatedCustomer, code ? { initialCustomerCode: code } : undefined);
     },
-    [canCreateOrders, codeStr, openCreateCustomerForOrder, applyCreatedCustomer],
+    [canCreateOrders, openCreateCustomerForOrder, applyCreatedCustomer, isWindowTypeOpen],
   );
+
+  const commitCustomerCodeFromEnter = useCallback(async () => {
+    const query = codeStrRef.current.trim();
+    if (!query) return;
+    if (customerCodeEnterBusyRef.current) return;
+    if (createCustomerRequestedRef.current || isWindowTypeOpen("createCustomer")) return;
+
+    const already = selectedCustomerRef.current;
+    const immediate = resolveOrderIntakeCustomerCodeEnter({
+      query,
+      rows: [],
+      alreadySelected: already ? { id: already.id, code: already.code } : null,
+    });
+    if (immediate.action === "advance") {
+      focusUsdAfterCustomer();
+      return;
+    }
+
+    customerCodeEnterBusyRef.current = true;
+    const enterGen = ++customerCodeEnterGenRef.current;
+    setIsSearching(true);
+    try {
+      const localRows = searchCustomerCaptureIndexLocal(query, "code");
+      const remoteRows = await searchCustomerSuggestionsClient(query, {
+        field: "code",
+        workCountry: previewWorkCountry,
+        limit: 10,
+      });
+      if (enterGen !== customerCodeEnterGenRef.current) return;
+      if (codeStrRef.current.trim() !== query) return;
+
+      const rows = prioritizeCustomerSearchRows([...localRows, ...remoteRows], query, 10);
+      const decision = resolveOrderIntakeCustomerCodeEnter({
+        query,
+        rows,
+        alreadySelected: selectedCustomerRef.current
+          ? { id: selectedCustomerRef.current.id, code: selectedCustomerRef.current.code }
+          : null,
+      });
+      if (decision.action === "pick") {
+        pickCustomer(decision.row);
+        return;
+      }
+      if (decision.action === "advance") {
+        focusUsdAfterCustomer();
+        return;
+      }
+      if (decision.action === "create") {
+        setHits([]);
+        setDropdownField(null);
+        setCustomerCodeMissing(true);
+        if (canCreateOrders) {
+          customerCodeEnterBusyRef.current = false;
+          openNewCustomerModal(decision.code);
+        }
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (enterGen === customerCodeEnterGenRef.current) {
+        setErr("טעינת נתונים נכשלה");
+      }
+    } finally {
+      if (enterGen === customerCodeEnterGenRef.current) {
+        customerCodeEnterBusyRef.current = false;
+        setIsSearching(false);
+      }
+    }
+  }, [
+    canCreateOrders,
+    focusUsdAfterCustomer,
+    isWindowTypeOpen,
+    openNewCustomerModal,
+    pickCustomer,
+    previewWorkCountry,
+  ]);
+
+  useEffect(() => {
+    const open = isWindowTypeOpen("createCustomer");
+    if (open) {
+      createCustomerWasOpenRef.current = true;
+      createCustomerRequestedRef.current = true;
+      return;
+    }
+    if (createCustomerWasOpenRef.current) {
+      createCustomerWasOpenRef.current = false;
+      createCustomerRequestedRef.current = false;
+    }
+  }, [isWindowTypeOpen]);
 
   /** חיפוש לקוח בלבד — לא טוען הזמנות / יתרות מחושבות / דוחות */
   useEffect(() => {
@@ -1111,20 +1253,21 @@ export function OrderCreatePanel({
     setActiveHitIndex(-1);
   }, [previewWorkCountry]);
 
-  const resetFormForNew = useCallback((keepCustomer: boolean) => {
+  const resetFormForNew = useCallback(() => {
     const nextDraft = `draft-${crypto.randomUUID()}`;
     docDraftKeyRef.current = nextDraft;
     setDocDraftKey(nextDraft);
     orderDocsLinkedRef.current = false;
+    draftDocCountRef.current = 0;
     skipSearchRef.current = true;
-    if (!keepCustomer) {
-      setSelectedCustomer(null);
-      setExtras(null);
-      setCodeStr("");
-      setNameArStr("");
-      setNameEnStr("");
-      setPhoneStr("");
-    }
+    customerExtrasReqRef.current += 1;
+    setSelectedCustomer(null);
+    setExtras(null);
+    setCodeStr("");
+    setNameArStr("");
+    setNameEnStr("");
+    setPhoneStr("");
+    setCustomerCodeMissing(false);
     setNotes("");
     setDealUsdStr("");
     setPaymentRows([]);
@@ -1134,6 +1277,7 @@ export function OrderCreatePanel({
     finalRateTouchedRef.current = false;
     setHits([]);
     setDropdownField(null);
+    setActiveHitIndex(-1);
     setIsSearching(false);
     setErr(null);
     setPaymentMethod(PM.CASH);
@@ -1154,19 +1298,34 @@ export function OrderCreatePanel({
       setExecutionDateErr(null);
       setIntakeDateErr(null);
     }
-    window.setTimeout(() => {
+    pendingCodeFocusRef.current = true;
+    const focusCode = () => {
       skipSearchRef.current = false;
-      const el = keepCustomer ? usdInputRef.current : customerCodeInputRef.current;
-      if (el) {
-        el.focus();
-        try {
-          el.select();
-        } catch {
-          /* noop */
-        }
+      const el = customerCodeInputRef.current;
+      if (!el || el.disabled) return;
+      el.focus();
+      try {
+        el.select();
+      } catch {
+        /* noop */
       }
-    }, 0);
+      if (document.activeElement === el) pendingCodeFocusRef.current = false;
+    };
+    queueMicrotask(focusCode);
+    window.setTimeout(focusCode, 0);
+    window.requestAnimationFrame(() => {
+      focusCode();
+      window.requestAnimationFrame(focusCode);
+    });
   }, [globalWeek, systemDefaultCommissionStr]);
+
+  const refreshNextOrderNumberPreview = useCallback(() => {
+    const gen = ++nextNumberGenRef.current;
+    void fetchNextOrderNumber(displayWeekCode, previewWorkCountry).then((payload) => {
+      if (gen !== nextNumberGenRef.current || !payload?.nextOrderNumber) return;
+      setOrderNumberPreview(payload.nextOrderNumber);
+    });
+  }, [displayWeekCode, previewWorkCountry]);
 
   // Latest state ref — read at save time only. Lets performSave stay stable
   // across renders so the global keydown listener (Ctrl+Enter / Ctrl+N) doesn't
@@ -1471,7 +1630,10 @@ export function OrderCreatePanel({
           const feeStr = s.commissionUsdCalc.toFixed(2);
           const res = await saveCaptureFast(savePayload(feeStr));
           if (!res.ok) throw new Error(res.error);
-          if (canAttachDraftDocuments(docDraftKeyRef.current, res.saved?.orderId)) {
+          if (
+            shouldAttachDraftDocumentsAfterSave(draftDocCountRef.current) &&
+            canAttachDraftDocuments(docDraftKeyRef.current, res.saved?.orderId)
+          ) {
             const linked = await attachDraftDocumentsAction(docDraftKeyRef.current, res.saved!.orderId, "ORDER");
             if (!linked.ok) throw new Error("ההזמנה נשמרה, אך שיוך המסמכים נכשל");
           }
@@ -1481,14 +1643,20 @@ export function OrderCreatePanel({
           if (res.notice) {
             onToast(res.notice);
           }
+          const workCountryForNext = workCountryFromOrderSourceCountry(countryForSave);
           if (res.nextOrderNumberPreview) {
+            rememberNextOrderNumber(s.displayWeekCode, workCountryForNext, res.nextOrderNumberPreview);
             setOrderNumberPreview(res.nextOrderNumberPreview);
           }
           if (keepOpen) {
-            resetFormForNew(true);
+            resetFormForNew();
             if (!res.nextOrderNumberPreview) {
-              void fetchNextOrderNumber(s.displayWeekCode, workCountryFromOrderSourceCountry(countryForSave)).then((payload) => {
-                if (payload?.nextOrderNumber) setOrderNumberPreview(payload.nextOrderNumber);
+              const cached = peekCachedNextOrderNumber(s.displayWeekCode, workCountryForNext);
+              if (cached) setOrderNumberPreview(cached);
+              const gen = ++nextNumberGenRef.current;
+              void fetchNextOrderNumber(s.displayWeekCode, workCountryForNext).then((payload) => {
+                if (gen !== nextNumberGenRef.current || !payload?.nextOrderNumber) return;
+                setOrderNumberPreview(payload.nextOrderNumber);
               });
             }
           } else {
@@ -1535,13 +1703,18 @@ export function OrderCreatePanel({
 
   const requestNewCapture = useCallback(() => {
     const state = performSaveStateRef.current;
-    if (state.isEdit || state.isSaving || saveLockRef.current) return;
+    if (state.isEdit || state.isSaving || saveLockRef.current || newCaptureLockRef.current) return;
+    newCaptureLockRef.current = true;
     if (!captureDirtyRef.current) {
-      resetFormForNew(Boolean(state.selectedCustomer));
+      resetFormForNew();
+      refreshNextOrderNumberPreview();
+      newCaptureLockRef.current = false;
       return;
     }
-    void performSave(true);
-  }, [performSave, resetFormForNew]);
+    void performSave(true).finally(() => {
+      newCaptureLockRef.current = false;
+    });
+  }, [performSave, resetFormForNew, refreshNextOrderNumberPreview]);
 
   const onSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -1559,6 +1732,25 @@ export function OrderCreatePanel({
     }, 30);
     return () => window.clearTimeout(t);
   }, [target.mode]);
+
+  useEffect(() => {
+    if (isSaving || !pendingCodeFocusRef.current) return;
+    const focusCode = () => {
+      const el = customerCodeInputRef.current;
+      if (!el || el.disabled) return;
+      skipSearchRef.current = false;
+      el.focus();
+      try {
+        el.select();
+      } catch {
+        /* noop */
+      }
+      if (document.activeElement === el) pendingCodeFocusRef.current = false;
+    };
+    focusCode();
+    const t = window.setTimeout(focusCode, 0);
+    return () => window.clearTimeout(t);
+  }, [isSaving]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1630,21 +1822,21 @@ export function OrderCreatePanel({
       return;
     }
     if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (field === "code") {
+        void commitCustomerCodeFromEnter();
+        return;
+      }
       if (
         dropdownFieldRef.current === field &&
         activeHitIndexRef.current >= 0 &&
         hitsRef.current[activeHitIndexRef.current]
       ) {
-        e.preventDefault();
         pickCustomer(hitsRef.current[activeHitIndexRef.current]!);
-        return;
-      }
-      e.preventDefault();
-      if (field === "code" && codeStr.trim() && !selectedCustomer) {
-        setErr("יש לבחור לקוח מהרשימה");
       }
     }
-  }, [closeCustomerDropdown, codeStr, pickCustomer, selectedCustomer]);
+  }, [closeCustomerDropdown, commitCustomerCodeFromEnter, pickCustomer]);
 
   const handlePaymentMethodChange = useCallback(
     (method: string) => {
@@ -1699,7 +1891,14 @@ export function OrderCreatePanel({
               <span className="adm-order-update-req-badge adm-order-update-req-badge--rejected">נדחה</span>
             ) : null}
           </div>
-          <DocumentAttachActions entityType="ORDER" entityId={documentEntityId} disabled={fieldDisabled} />
+          <DocumentAttachActions
+            entityType="ORDER"
+            entityId={documentEntityId}
+            disabled={fieldDisabled}
+            onUploaded={(docs) => {
+              draftDocCountRef.current += docs.length;
+            }}
+          />
         </header>
 
         <div
@@ -2462,7 +2661,10 @@ export function OrderCreatePanel({
               >
                 <span className="adm-oc-money-label summary-total-label">יתרה $</span>
                 <AnimatedMoneyValue
-                  className="adm-oc-money-value adm-oc-money-value--usd summary-total-value"
+                  className={balanceAmountClass(
+                    balanceToneFromOpenRemaining(projectedRemainingUsd),
+                    "adm-oc-money-value adm-oc-money-value--usd summary-total-value",
+                  )}
                   dir="ltr"
                   value={`$${formatMoneyAmount(projectedRemainingUsd)}`}
                 />
@@ -2554,7 +2756,10 @@ export function OrderCreatePanel({
                   >
                     <span className="adm-oc-money-label">יתרה לתשלום בשקלים</span>
                     <AnimatedMoneyValue
-                      className="adm-oc-money-value adm-oc-money-value--ils"
+                      className={balanceAmountClass(
+                        balanceToneFromOpenRemaining(moneyBreakdown.remainingIls),
+                        "adm-oc-money-value adm-oc-money-value--ils",
+                      )}
                       dir="ltr"
                       value={`₪${formatMoneyAmount(moneyBreakdown.remainingIls)}`}
                     />
@@ -2583,7 +2788,7 @@ export function OrderCreatePanel({
                 type="button"
                 className="adm-oc-pro-new"
                 disabled={isSaving || !canCreateOrders || formLocked}
-                title="שמירת ההזמנה ופתיחת קליטה חדשה לאותו לקוח (Ctrl+N)"
+                title="שמירת ההזמנה ופתיחת קליטה חדשה (Ctrl+N)"
                 onClick={requestNewCapture}
               >
                 <Plus size={15} strokeWidth={2.4} aria-hidden />

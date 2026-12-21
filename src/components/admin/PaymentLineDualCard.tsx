@@ -3,10 +3,12 @@
 import type { Ref } from "react";
 import {
   calculatePaymentLine,
+  coercePaymentLineToIlsOnly,
   derivePaymentAmountSlots,
   effectiveVatModeForLine,
   linePaymentMethod,
   normalizePaymentLine,
+  paymentMethodRequiresIlsOnly,
   paymentMethodUsesCommissionCloaking,
   paymentSlotsToAmounts,
   roundMoney2,
@@ -218,6 +220,8 @@ export function PaymentLineDualCard({
   const { optionsForValue: paymentMethodOptionsForValue } = usePaymentMethodCatalog();
   const p = normalizePaymentLine(line);
   const payMethod = linePaymentMethod(p);
+  const usdEntered = typeof p.usdAmount === "number" && p.usdAmount > 0;
+  const ilsOnly = paymentMethodRequiresIlsOnly(payMethod) && !usdEntered;
   const usesCloaking = paymentMethodUsesCommissionCloaking(payMethod);
   const effectiveVatMode = effectiveVatModeForLine(p);
   const calc = calculatePaymentLine(p, rateN, DEFAULT_VAT_RATE);
@@ -270,14 +274,31 @@ export function PaymentLineDualCard({
       patch.usdChecks = undefined;
       patch.ilsChecks = undefined;
     }
-    onUpdate(patch);
+    const next = { ...p, ...patch };
+    if (!paymentMethodRequiresIlsOnly(m)) {
+      onUpdate(patch);
+      return;
+    }
+    const coerced = coercePaymentLineToIlsOnly(next, rateN);
+    const coercedIls = typeof coerced.ilsAmount === "number" && coerced.ilsAmount > 0;
+    if (paymentMethodRequiresIlsOnly(m) && String(m).toUpperCase().includes("CHECK") && coercedIls && !(coerced.ilsChecks?.length ?? 0)) {
+      coerced.ilsChecks = [{ id: `chk_${Date.now()}`, checkNumber: "", dueDateYmd: "", amount: "" }];
+    }
+    onUpdate(coerced);
   };
 
   const hasUsd = calc.usd.hasAmount;
   const hasIls = calc.ils.hasAmount;
   const hasCalc = hasUsd || hasIls;
-  const usdEntered = typeof p.usdAmount === "number" && p.usdAmount > 0;
   const ilsEntered = typeof p.ilsAmount === "number" && p.ilsAmount > 0;
+  const currencyOptions = ilsOnly ? (
+    <option value="ILS">₪ שקלים</option>
+  ) : (
+    <>
+      <option value="USD">$ דולרים</option>
+      <option value="ILS">₪ שקלים</option>
+    </>
+  );
 
   return (
     <div className={`payment-upd-linecard${isLatest ? " payment-upd-linecard--latest" : ""}`}>
@@ -296,7 +317,7 @@ export function PaymentLineDualCard({
 
       <div className="payment-upd-grid">
         <label className="payment-modal-lbl payment-upd-lbl">
-          סכום 1
+          {ilsOnly ? "סכום" : "סכום 1"}
           <MoneyInput
             ref={firstAmountInputRef}
             className="payment-modal-inp payment-modal-inp--num payment-modal-inp--amount"
@@ -313,33 +334,37 @@ export function PaymentLineDualCard({
           מטבע
           <select
             className="payment-modal-inp"
-            value={slot1.currency}
+            value={ilsOnly ? "ILS" : slot1.currency}
+            disabled={ilsOnly}
             onChange={(e) => updateSlot(1, { currency: e.target.value as PaymentLineCurrency })}
           >
-            <option value="USD">$ דולרים</option>
-            <option value="ILS">₪ שקלים</option>
+            {currencyOptions}
           </select>
         </label>
 
-        <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--slot2">
-          סכום 2
-          <MoneyInput
-            className="payment-modal-inp payment-modal-inp--num payment-modal-inp--amount"
-            value={slot2.amount === "" ? null : slot2.amount}
-            onChange={(n) => updateSlot(2, { amount: n == null ? "" : n })}
-          />
-        </label>
-        <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--slot2">
-          מטבע
-          <select
-            className="payment-modal-inp"
-            value={slot2.currency}
-            onChange={(e) => updateSlot(2, { currency: e.target.value as PaymentLineCurrency })}
-          >
-            <option value="USD">$ דולרים</option>
-            <option value="ILS">₪ שקלים</option>
-          </select>
-        </label>
+        {ilsOnly ? null : (
+          <>
+            <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--slot2">
+              סכום 2
+              <MoneyInput
+                className="payment-modal-inp payment-modal-inp--num payment-modal-inp--amount"
+                value={slot2.amount === "" ? null : slot2.amount}
+                onChange={(n) => updateSlot(2, { amount: n == null ? "" : n })}
+              />
+            </label>
+            <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--slot2">
+              מטבע
+              <select
+                className="payment-modal-inp"
+                value={slot2.currency}
+                onChange={(e) => updateSlot(2, { currency: e.target.value as PaymentLineCurrency })}
+              >
+                <option value="USD">$ דולרים</option>
+                <option value="ILS">₪ שקלים</option>
+              </select>
+            </label>
+          </>
+        )}
 
         <label className="payment-modal-lbl payment-upd-lbl">
           מע״מ

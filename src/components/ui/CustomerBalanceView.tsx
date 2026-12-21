@@ -7,6 +7,7 @@ import {
   type CustomerBalanceDisplayView,
 } from "@/lib/customer-balance";
 import { buildCustomerFinancialState } from "@/lib/customer-account-balances-shared";
+import { balanceAmountClass, balanceToneFromStatus } from "@/lib/balance-color";
 
 type Props =
   | { openDebtUsd: number; customerCreditUsd: number; currency?: "ILS" | "USD"; compact?: boolean }
@@ -49,16 +50,21 @@ export function CustomerBalanceView(props: Props) {
   const view = resolveView(props);
   const compact = "compact" in props && props.compact;
 
+  const toneClass = balanceAmountClass(
+    balanceToneFromStatus(view.kind),
+    view.className,
+  );
+
   if (compact) {
     return (
-      <span className={view.className} title={view.primaryText}>
+      <span className={toneClass} title={view.primaryText}>
         {view.badge} {view.label}
       </span>
     );
   }
 
   return (
-    <span className={view.className}>
+    <span className={toneClass}>
       <span aria-hidden>{view.badge}</span> {view.primaryText}
     </span>
   );

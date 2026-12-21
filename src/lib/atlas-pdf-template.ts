@@ -4,6 +4,7 @@ import { formatLedgerPaymentTotalUsd } from "@/lib/ledger-payment-display";
 import { ATLAS_BRAND_TITLE, getSafeAtlasPdfLogoDataUrl } from "@/lib/atlas-pdf-logo";
 import { ledgerPdfFontFamily } from "@/lib/pdfFonts";
 import { formatUsdDisplay, parseMoneyStringOrZero } from "@/lib/money-format";
+import { balanceColorFromDisplayedText } from "@/lib/balance-color";
 import { formatLocalYmd } from "@/lib/work-week";
 import type { Content, TDocumentDefinitions } from "pdfmake/interfaces";
 
@@ -261,7 +262,14 @@ export function buildAtlasPdfFooter(totals: AtlasPdfFooterTotals): Content {
     items.push(atlasFooterTotalBox('סה"כ עמלות', totals.commissionsTotalUsd, "#c2410c", "#fff7ed"));
   }
   if (totals.balanceUsd != null) {
-    items.push(atlasFooterTotalBox("יתרה נוכחית", totals.balanceUsd, "#1d4ed8", "#eff6ff"));
+    items.push(
+      atlasFooterTotalBox(
+        "יתרה נוכחית",
+        totals.balanceUsd,
+        balanceColorFromDisplayedText(totals.balanceUsd, "openRemaining"),
+        "#eff6ff",
+      ),
+    );
   }
   const boxes = [...items];
   while (boxes.length < 3) boxes.push({ text: "" });

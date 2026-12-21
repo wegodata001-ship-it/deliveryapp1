@@ -39,16 +39,22 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-.wego-balance--debt {
-  color: var(--wego-balance-debt);
+.wego-balance--debt,
+td.wego-balance--debt,
+.wego-balance--debt .adm-balances-hero-usd {
+  color: var(--wego-balance-debt) !important;
 }
 
-.wego-balance--credit {
-  color: var(--wego-balance-credit);
+.wego-balance--credit,
+td.wego-balance--credit,
+.wego-balance--credit .adm-balances-hero-usd {
+  color: var(--wego-balance-credit) !important;
 }
 
-.wego-balance--balanced {
-  color: var(--wego-balance-balanced);
+.wego-balance--balanced,
+td.wego-balance--balanced,
+.wego-balance--balanced .adm-balances-hero-usd {
+  color: var(--wego-balance-balanced) !important;
 }
 
 body {

@@ -6,6 +6,10 @@ import {
 } from "@/lib/customer-ledger-export";
 import type { ManualLedgerSelectionSummary } from "@/lib/customer-ledger-manual-pdf";
 import { formatUsdDisplay, parseMoneyStringOrZero } from "@/lib/money-format";
+import {
+  balanceColor,
+  balanceToneFromDisplayedText,
+} from "@/lib/balance-color";
 import { formatLocalYmd } from "@/lib/work-week";
 
 type HtmlFont = {
@@ -45,6 +49,11 @@ function formatDisplayDate(value: string | null | undefined): string {
 function moneyCell(value: string): string {
   if (!value || value === "—") return `<span class="cell-empty">—</span>`;
   return `<span class="cell-money num">${escapeHtml(value)}</span>`;
+}
+
+function coloredBalanceCell(value: string, tone: "debt" | "credit" | "balanced"): string {
+  if (!value || value === "—") return `<span class="cell-empty">—</span>`;
+  return `<span class="cell-money num" style="color:${balanceColor(tone)};font-weight:800">${escapeHtml(value)}</span>`;
 }
 
 function infoLine(
@@ -91,8 +100,15 @@ export function buildCustomerLedgerPdfHtml(params: {
         <td class="col-methods">${escapeHtml(r.paymentMethods)}</td>
         <td class="col-money">${moneyCell(r.chargeUsd)}</td>
         <td class="col-money">${moneyCell(r.paymentUsd)}</td>
-        <td class="col-money">${moneyCell(r.balance)}</td>
-        <td class="col-money">${moneyCell(r.orderRemainingUsd)}</td>
+        <td class="col-money">${coloredBalanceCell(r.balance, balanceToneFromDisplayedText(r.balance, "businessSigned"))}</td>
+        <td class="col-money">${
+          r.orderRemainingUsd === "—"
+            ? moneyCell(r.orderRemainingUsd)
+            : coloredBalanceCell(
+                r.orderRemainingUsd,
+                balanceToneFromDisplayedText(r.orderRemainingUsd, "openRemaining"),
+              )
+        }</td>
       </tr>`;
     })
     .join("");
@@ -339,11 +355,18 @@ export function buildCustomerLedgerPdfHtml(params: {
       </div>
       <div class="summary-card">
         <span class="summary-card__label">${isManual ? "יתרה לאחר התנועה האחרונה שנבחרה" : "יתרה סופית"}</span>
-        <strong class="summary-card__value">${escapeHtml(isManual ? formatLedgerRunningBalance(selection.lastSelectedBalanceUsd) : currentBalance)}</strong>
+        <strong class="summary-card__value" style="color:${balanceColor(
+          balanceToneFromDisplayedText(
+            isManual ? formatLedgerRunningBalance(selection.lastSelectedBalanceUsd) : currentBalance,
+            "businessSigned",
+          ),
+        )}">${escapeHtml(isManual ? formatLedgerRunningBalance(selection.lastSelectedBalanceUsd) : currentBalance)}</strong>
       </div>
       <div class="summary-card">
         <span class="summary-card__label">יתרת זכות</span>
-        <strong class="summary-card__value">${money(ledger.availableCreditUsd)}</strong>
+        <strong class="summary-card__value" style="color:${balanceColor(
+          balanceToneFromDisplayedText(money(ledger.availableCreditUsd), "net"),
+        )}">${money(ledger.availableCreditUsd)}</strong>
       </div>
       <div class="summary-card">
         <span class="summary-card__label">יתרת עמלות</span>

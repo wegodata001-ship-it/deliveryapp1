@@ -12,12 +12,20 @@ export async function writeOrderBreakdownInTx(
   db: Prisma.TransactionClient,
   orderId: string,
   rows: BreakdownWriteRow[],
-  opts?: { userId?: string | null; intakeWeekCode?: string | null },
+  opts?: {
+    userId?: string | null;
+    intakeWeekCode?: string | null;
+    freshOrder?: boolean;
+    customerId?: string | null;
+    totalUsd?: number;
+  },
 ): Promise<void> {
-  const existing = await db.orderPaymentBreakdown.findMany({
-    where: { orderId },
-    select: { paymentMethod: true, currency: true, paidAmount: true },
-  });
+  const existing = opts?.freshOrder
+    ? []
+    : await db.orderPaymentBreakdown.findMany({
+        where: { orderId },
+        select: { paymentMethod: true, currency: true, paidAmount: true },
+      });
   const paidByMethodCur = new Map<string, number>();
   for (const entry of existing) {
     const n = Number(entry.paidAmount?.toString?.() ?? entry.paidAmount ?? 0);
@@ -43,7 +51,9 @@ export async function writeOrderBreakdownInTx(
     throw new Error(plannedBelowPaidMessage(plannedBelowPaid[0]!));
   }
 
-  await db.orderPaymentBreakdown.deleteMany({ where: { orderId } });
+  if (!opts?.freshOrder) {
+    await db.orderPaymentBreakdown.deleteMany({ where: { orderId } });
+  }
   if (rows.length === 0) return;
 
   await db.orderPaymentBreakdown.createMany({
@@ -63,9 +73,19 @@ export async function writeOrderBreakdownInTx(
     }),
   });
 
+  let plannedUsd = 0;
+  for (const row of rows) {
+    plannedUsd += Number(row.amount.toString());
+  }
+
   await syncPaymentPlanAfterBreakdownWrite(db, {
     orderId,
     userId: opts?.userId,
     intakeWeekCode: opts?.intakeWeekCode,
+    freshOrder: opts?.freshOrder,
+    customerId: opts?.customerId,
+    orderWeekCode: opts?.intakeWeekCode,
+    totalUsd: opts?.totalUsd,
+    plannedUsd,
   });
 }

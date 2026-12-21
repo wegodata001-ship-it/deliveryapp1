@@ -73,14 +73,17 @@ export function AdminWindowProvider({ children }: { children: ReactNode }) {
       customerCreatedListenerRef.current = onCreated;
       const id = newWindowId();
       const code = opts?.initialCustomerCode?.trim();
-      setStack((s) => [
-        ...s,
-        {
-          id,
-          type: "createCustomer",
-          ...(code ? { props: { initialCustomerCode: code } } : {}),
-        },
-      ]);
+      setStack((s) => {
+        if (s.some((w) => w.type === "createCustomer")) return s;
+        return [
+          ...s,
+          {
+            id,
+            type: "createCustomer",
+            ...(code ? { props: { initialCustomerCode: code } } : {}),
+          },
+        ];
+      });
       return id;
     },
     [],

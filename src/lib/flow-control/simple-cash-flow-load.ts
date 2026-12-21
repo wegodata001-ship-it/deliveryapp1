@@ -15,40 +15,20 @@ import {
   signedMovementAmount,
 } from "@/lib/flow-control/turkey-transfer-balance-service";
 import type { TurkeyTransferMovementDto } from "@/lib/flow-control/turkey-transfer-balance-types";
-import { addDaysYmd, getAhWeekRange } from "@/lib/weeks/ah-week";
 import { listAhWeekCodesUpTo, parseAhWeekNumber } from "@/lib/weeks/ah-week-nav";
-import { parseLocalDate } from "@/lib/work-week";
+import {
+  assignPaymentWeek,
+  cashflowWeekPaymentsWhere,
+  rangesFor,
+  type CashflowWeekRange,
+} from "@/lib/flow-control/simple-cash-flow-week";
 
-export type WeekRange = { code: string; gte: number; lt: number };
+export type WeekRange = CashflowWeekRange;
+export { assignPaymentWeek, rangesFor };
 
 export type FlowDrillPaymentRow = FlowWeekPaymentRow & { weekCode: string | null; intakeDate: Date | null };
 
 type PaymentRow = FlowDrillPaymentRow;
-
-export function rangesFor(codes: string[]): WeekRange[] {
-  const ranges: WeekRange[] = [];
-  for (const code of codes) {
-    const range = getAhWeekRange(code);
-    if (!range) continue;
-    ranges.push({
-      code,
-      gte: parseLocalDate(range.from).getTime(),
-      lt: parseLocalDate(addDaysYmd(range.to, 1)).getTime(),
-    });
-  }
-  ranges.sort((a, b) => a.gte - b.gte);
-  return ranges;
-}
-
-export function assignPaymentWeek(row: PaymentRow, ranges: WeekRange[], codes: Set<string>): string | null {
-  if (row.intakeDate) {
-    const time = row.intakeDate.getTime();
-    const hit = ranges.find((range) => time >= range.gte && time < range.lt);
-    return hit?.code ?? null;
-  }
-  const code = row.weekCode?.trim() ?? "";
-  return codes.has(code) ? code : null;
-}
 
 export function intakeTotalsForFlowPayments(rows: PaymentRow[]): CashDailyIntakeTotals {
   const byDay = aggregateFlowIntakesByDay(rows, paymentDayKeyJerusalem);
@@ -126,19 +106,14 @@ export async function loadSimpleWeekFacts(
   const turkeyCodes = maxCode ? listAhWeekCodesUpTo(maxCode) : [];
 
   const [payments, flowRows, turkeyRows] = await Promise.all([
-    spanStart && spanEnd
+    codes.length
       ? prisma.payment.findMany({
           where: mergePaymentWhere(
             {
               AND: [
                 activePaidPaymentWhere,
                 cashControlExcludeInternalPaymentsWhere,
-                {
-                  OR: [
-                    { intakeDate: { gte: spanStart, lt: spanEnd } },
-                    { AND: [{ intakeDate: null }, { weekCode: { in: codes } }] },
-                  ],
-                },
+                cashflowWeekPaymentsWhere(codes, spanStart, spanEnd),
               ],
             },
             scope,

@@ -884,7 +884,11 @@ export function CustomerCardWindowBody({
         <div
           className={[
             "summary-card",
-            balanceSummaryView.kind === "debt" ? "red" : balanceSummaryView.kind === "credit" ? "green" : "blue",
+            balanceToneFromBusinessSigned(balanceNum) === "debt"
+              ? "red"
+              : balanceToneFromBusinessSigned(balanceNum) === "credit"
+                ? "green"
+                : "blue",
           ].join(" ")}
         >
           <button
@@ -901,7 +905,7 @@ export function CustomerCardWindowBody({
               })
             }
           >
-            <div className="summary-card-amount" dir="ltr">
+            <div className={balanceAmountClass(balanceToneFromBusinessSigned(balanceNum), "summary-card-amount")} dir="ltr">
               {customerFinancial.amountFormatted}
               <UsdBalanceIlsGrossText
                 usd={cardIlsUsd}

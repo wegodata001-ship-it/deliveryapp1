@@ -6,6 +6,7 @@ import {
   persistCustomerBalanceSnapshot,
 } from "@/lib/customer-open-debt";
 import { revalidateAllKpiCaches } from "@/lib/kpi-cache-revalidate";
+import { invalidateFlowWeekLoadCache } from "@/lib/flow-control/flow-week-load-cache";
 import { prisma } from "@/lib/prisma";
 import {
   ensurePaymentRecordStatusColumns,
@@ -318,10 +319,13 @@ export async function executePaymentCancellation(
   if (!cancelled.alreadyCancelled) {
     await persistCustomerBalanceSnapshot(cancelled.customerId, customerBalanceUsd);
     revalidateAllKpiCaches();
+    invalidateFlowWeekLoadCache();
     revalidatePath("/admin/orders");
     revalidatePath("/admin/balances");
     revalidatePath("/admin/source-tables/payments");
     revalidatePath("/admin/invoice-cancel-requests");
+    revalidatePath("/admin/cash-control");
+    revalidatePath("/admin/cash-flow");
   }
 
   return {

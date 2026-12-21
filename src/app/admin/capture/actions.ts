@@ -1,7 +1,7 @@
 "use server";
 
 import { randomUUID } from "crypto";
-import { OrderEditRequestStatus, Prisma } from "@prisma/client";
+import { OrderEditRequestStatus, PaymentPlanStatus, Prisma } from "@prisma/client";
 import { listOrderStatusTags } from "@/lib/order-status-registry";
 import { OS } from "@/lib/order-status-slugs";
 import { revalidatePath, revalidateTag } from "next/cache";
@@ -128,6 +128,8 @@ import { canUserEditCompletedOrder } from "@/lib/order-edit-lock";
 import { ensureOrderCompletionColumnOnce } from "@/lib/order-completion";
 import { searchCustomersPrisma } from "@/lib/customer-search-prisma";
 import { writeOrderBreakdownInTx } from "@/lib/order-breakdown-write";
+import { derivePaymentPlanStatus } from "@/lib/payment-plan-service";
+import { freshCapturePaymentPlanRemainingUsd } from "@/lib/order-intake-new-capture";
 import {
   clearExpiredOrderEditUnlockForOrder,
   markApprovedEditRequestUsedAndClearUnlock,
@@ -407,11 +409,21 @@ async function writeOrderBreakdown(
   db: CaptureDbClient,
   orderId: string,
   rows: ParsedBreakdownRow[],
-  opts?: { userId?: string | null; intakeWeekCode?: string | null; rateN?: number },
+  opts?: {
+    userId?: string | null;
+    intakeWeekCode?: string | null;
+    rateN?: number;
+    freshOrder?: boolean;
+    customerId?: string | null;
+    totalUsd?: number;
+  },
 ): Promise<void> {
   await writeOrderBreakdownInTx(db, orderId, rows, {
     userId: opts?.userId,
     intakeWeekCode: opts?.intakeWeekCode,
+    freshOrder: opts?.freshOrder,
+    customerId: opts?.customerId,
+    totalUsd: opts?.totalUsd,
   });
 }
 
@@ -1458,48 +1470,50 @@ async function captureOrderActionInner(
   capturePerfTimeEnd("capture.validation");
   perf.validateInputMs = Date.now() - validationT0;
   void getActiveOrderStatusIdsCached();
-  await ensureOrderCommissionPercentColumn();
 
   const wcEarly = deriveAhWeekCodeFromOrderDateYmd(orderDateYmdEarly) ?? DEFAULT_WEEK_CODE;
   const requestedOrderNumber = form.orderNumber?.trim() || "";
-  const ratesResult = await perf.time("exchangeRateMs", () => resolveCaptureRatesForSave(form));
-  if (!ratesResult.ok) return { ok: false, error: ratesResult.error };
-  const ratesResolved = ratesResult.rates;
-
   const countriesFromClient = parseEnabledCountriesFromForm(form.enabledCountries);
 
-  const [customerResolved, allowedCountriesPre, requestedExists] = await perf.time("phase1Ms", () =>
-    capturePerfTimed("capture.phase1", () =>
-      Promise.all([
-        loadCustomerForCapture(form.customerId, form.customerSnapshot, {
-          draftNameAr: form.draftNameAr,
-          draftNameEn: form.draftNameEn,
-        }, me.id),
-        countriesFromClient
-          ? Promise.resolve(countriesFromClient)
-          : loadCaptureSettingsCountries(),
-        requestedOrderNumber && requestedOrderNumber !== "—"
-          ? prisma.order.findUnique({
-              where: { orderNumber: requestedOrderNumber },
-              select: { id: true, isActive: true },
-            }).then((o) => (o?.isActive ? o : null))
-          : Promise.resolve(null),
-      ]),
+  const autoAllocateNumber = !requestedOrderNumber || requestedOrderNumber === "—";
+  const [ratesResult, phase1, resolvedLoc, , allocated] = await Promise.all([
+    perf.time("exchangeRateMs", () => resolveCaptureRatesForSave(form)),
+    perf.time("phase1Ms", () =>
+      capturePerfTimed("capture.phase1", () =>
+        Promise.all([
+          loadCustomerForCapture(form.customerId, form.customerSnapshot, {
+            draftNameAr: form.draftNameAr,
+            draftNameEn: form.draftNameEn,
+          }, me.id),
+          countriesFromClient
+            ? Promise.resolve(countriesFromClient)
+            : loadCaptureSettingsCountries(),
+          requestedOrderNumber && requestedOrderNumber !== "—"
+            ? prisma.order.findUnique({
+                where: { orderNumber: requestedOrderNumber },
+                select: { id: true, isActive: true },
+              }).then((o) => (o?.isActive ? o : null))
+            : Promise.resolve(null),
+        ]),
+      ),
     ),
-  );
-  const resolvedLoc = await resolveOrderIntakeLocationColumnValue({
-    fieldId: (form.paymentPointId?.trim() || form.locationId?.trim() || "") || undefined,
-    draftName: form.intakeLocationDraftName,
-  });
-  const allocated =
-    requestedOrderNumber && requestedOrderNumber !== "—"
-      ? null
-      : await capturePerfTimed("capture.generateOrderNumber", () =>
+    resolveOrderIntakeLocationColumnValue({
+      fieldId: (form.paymentPointId?.trim() || form.locationId?.trim() || "") || undefined,
+      draftName: form.intakeLocationDraftName,
+    }),
+    ensureOrderCommissionPercentColumn(),
+    autoAllocateNumber
+      ? capturePerfTimed("capture.generateOrderNumber", () =>
           generateNextOrderNumber(
             wcEarly,
             workCountryFromOrderSourceCountry(form.sourceCountry),
           ),
-        );
+        )
+      : Promise.resolve(null),
+  ]);
+  if (!ratesResult.ok) return { ok: false, error: ratesResult.error };
+  const ratesResolved = ratesResult.rates;
+  const [customerResolved, allowedCountriesPre, requestedExists] = phase1;
   if (!customerResolved) return { ok: false, error: "לקוח לא נמצא" };
   const customer = customerResolved.customer;
   if (customerResolved.created) {
@@ -1647,6 +1661,18 @@ async function captureOrderActionInner(
   const runCreateTransaction = () =>
     prisma.$transaction(async (tx) => {
       const tOrder = Date.now();
+      const writeFreshBreakdown =
+        breakdownRows.length > 0 && !isDebtWithdrawalOrderStatus(status);
+      let plannedUsd = 0;
+      if (writeFreshBreakdown) {
+        for (const row of breakdownRows) plannedUsd += Number(row.amount.toString());
+        plannedUsd = Math.round(plannedUsd * 100) / 100;
+      }
+      const planStatus = derivePaymentPlanStatus({
+        remainingUsd: freshCapturePaymentPlanRemainingUsd(Number(totalUsd)),
+        paidUsd: 0,
+        plannedUsd,
+      });
       const created = await tx.order.create({
         data: {
           orderNumber,
@@ -1683,8 +1709,38 @@ async function captureOrderActionInner(
           notes: form.notes?.trim() || null,
           locationId: resolvedLoc.locationId ?? null,
           createdById: me.id,
+          ...(writeFreshBreakdown
+            ? {
+                paymentBreakdown: {
+                  create: breakdownRows.map((row) => {
+                    const plannedNative = Number(row.amount.toString());
+                    const remainingAmount = Math.max(0, Math.round(plannedNative * 100) / 100);
+                    return {
+                      paymentMethod: row.paymentMethod,
+                      amount: row.amount,
+                      currency: row.currency,
+                      paidAmount: new Prisma.Decimal("0.0000"),
+                      remainingAmount: new Prisma.Decimal(remainingAmount.toFixed(4)),
+                    };
+                  }),
+                },
+                paymentPlan: {
+                  create: {
+                    customerId: customer.id,
+                    sourceWeekCode: weekCode,
+                    createdInWeekCode: weekCode,
+                    status: planStatus as PaymentPlanStatus,
+                    createdById: me.id,
+                  },
+                },
+              }
+            : {}),
         },
-        select: { id: true, orderNumber: true },
+        select: {
+          id: true,
+          orderNumber: true,
+          paymentPlan: { select: { id: true } },
+        },
       });
       console.log("[order.save]", {
         orderNumber,
@@ -1693,11 +1749,20 @@ async function captureOrderActionInner(
       });
       perf.add("createOrderMs", Date.now() - tOrder);
 
-      if (breakdownRows.length > 0 && !isDebtWithdrawalOrderStatus(status)) {
-        await writeOrderBreakdown(tx, created.id, breakdownRows, {
-          userId: me.id,
-          intakeWeekCode: weekCode,
-          rateN: Number(finalRate),
+      if (writeFreshBreakdown && created.paymentPlan?.id && me.id) {
+        await tx.auditLog.create({
+          data: {
+            userId: me.id,
+            actionType: "PAYMENT_PLAN_CREATED",
+            entityType: "PaymentPlan",
+            entityId: created.paymentPlan.id,
+            newValue: {
+              orderId: created.id,
+              sourceWeekCode: weekCode,
+              createdInWeekCode: weekCode,
+              status: planStatus,
+            },
+          },
         });
       }
 
@@ -1802,7 +1867,9 @@ async function captureOrderActionInner(
   capturePerfTimeEnd("capture.response");
   perf.logSummary({ mode: "create", orderId: order.id, orderNumber });
   invalidateOrdersListDataCache();
-  revalidatePath("/admin/orders");
+  void Promise.resolve().then(() => {
+    revalidatePath("/admin/orders");
+  });
   void (async () => {
     try {
       const { refreshCustomerBalanceSnapshotFromSsot, openDebtScopeForWorkCountry } = await import(

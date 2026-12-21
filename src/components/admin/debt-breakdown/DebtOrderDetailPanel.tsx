@@ -1,6 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
+import { balanceAmountClass, balanceToneFromOpenRemaining } from "@/lib/balance-color";
 import { formatUsdDisplay } from "@/lib/money-format";
 import type { DebtBreakdownOpenOrder, DebtBreakdownPaymentRow } from "@/lib/customer-debt-breakdown-types";
 
@@ -35,7 +36,7 @@ export function DebtOrderDetailPanel({
         <div><dt>עמלה</dt><dd dir="ltr">{money(order.commission)}</dd></div>
         <div><dt>סכום כולל</dt><dd dir="ltr">{money(order.totalDue)}</dd></div>
         <div><dt>שולם</dt><dd dir="ltr">{money(order.paidAmount)}</dd></div>
-        <div><dt>יתרה פתוחה</dt><dd dir="ltr" className="debt-order-detail__bal">{money(order.remainingBalance)}</dd></div>
+        <div><dt>יתרה פתוחה</dt><dd dir="ltr" className={balanceAmountClass(balanceToneFromOpenRemaining(order.remainingBalance), "debt-order-detail__bal")}>{money(order.remainingBalance)}</dd></div>
         <div><dt>סטטוס</dt><dd>{order.statusLabel}</dd></div>
       </dl>
       <p className="debt-order-detail__explain">
@@ -65,7 +66,7 @@ export function DebtOrderDetailPanel({
                 <td dir="ltr">{p.paymentCode ?? "—"}</td>
                 <td dir="ltr">{money(p.amountUsd)}</td>
                 <td>{p.paymentMethodLabel}</td>
-                <td dir="ltr">{p.balanceAfterUsd != null ? money(p.balanceAfterUsd) : "—"}</td>
+                <td dir="ltr" className={p.balanceAfterUsd != null ? balanceAmountClass(balanceToneFromOpenRemaining(p.balanceAfterUsd)) : undefined}>{p.balanceAfterUsd != null ? money(p.balanceAfterUsd) : "—"}</td>
               </tr>
             ))
           )}

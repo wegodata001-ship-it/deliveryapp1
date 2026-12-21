@@ -14,6 +14,7 @@ import {
   rangesFor,
   type FlowDrillPaymentRow,
 } from "@/lib/flow-control/simple-cash-flow-load";
+import { cashflowWeekPaymentsWhere } from "@/lib/flow-control/simple-cash-flow-week";
 import {
   buildCashflowDrill,
   formatDrillMoney,
@@ -228,19 +229,14 @@ export async function loadSimpleCashFlowDrillAction(
             orderBy: [{ orderExecutionDate: "asc" }, { createdAt: "asc" }],
           })
         : Promise.resolve([]),
-      needsPayments && spanStart && spanEnd
+      needsPayments && weeks.length
         ? prisma.payment.findMany({
             where: mergePaymentWhere(
               {
                 AND: [
                   activePaidPaymentWhere,
                   cashControlExcludeInternalPaymentsWhere,
-                  {
-                    OR: [
-                      { intakeDate: { gte: spanStart, lt: spanEnd } },
-                      { AND: [{ intakeDate: null }, { weekCode: { in: weeks } }] },
-                    ],
-                  },
+                  cashflowWeekPaymentsWhere(weeks, spanStart, spanEnd),
                 ],
               },
               scope,

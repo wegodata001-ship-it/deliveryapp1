@@ -85,18 +85,18 @@ export function PaymentShortfallAfterSaveModal({
 
         <div className="adm-payment-shortfall-ledger" aria-label="תצוגת עמלות לאיפוס">
           <div className="adm-payment-shortfall-ledger-row">
-            <span>יתרת עמלות לפני</span>
+            <span>יתרת עמלות לפני האיפוס</span>
             <strong dir="ltr">{money(commissionBalanceUsd)}</strong>
           </div>
           <div className="adm-payment-shortfall-ledger-row">
-            <span>איפוס יתרה</span>
+            <span>סכום החוב לאיפוס</span>
             <strong dir="ltr" className="adm-payment-fee-amt--debit">
-              {signedMoney(resetUsd)}
+              {money(remainingUsd)}
             </strong>
           </div>
           <div className="adm-payment-shortfall-ledger-divider" aria-hidden />
           <div className="adm-payment-shortfall-ledger-row adm-payment-shortfall-ledger-row--after">
-            <span>יתרת עמלות אחרי</span>
+            <span>יתרת עמלות לאחר האיפוס</span>
             <strong
               dir="ltr"
               className={
@@ -121,21 +121,15 @@ export function PaymentShortfallAfterSaveModal({
             disabled={busy}
             onClick={() => onResolve("reset_commission")}
           >
-            {busy
-              ? "מבצע…"
-              : previewMode
-                ? saveIntent
-                  ? "אישור איפוס ושמירת תשלום"
-                  : `שמור תשלום ואפס ${money(remainingUsd)}`
-                : `אפס ${money(remainingUsd)} דרך עמלות`}
+            {busy ? "מבצע…" : "אישור איפוס ושמירת התשלום"}
           </button>
           <button
             type="button"
             className="adm-btn adm-btn--ghost"
             disabled={busy}
-            onClick={() => onResolve("leave_open")}
+            onClick={onDismiss}
           >
-            {previewMode ? (saveIntent ? "השאר כחוב פתוח" : "חזרה לקליטה") : "השאר כחוב"}
+            ביטול
           </button>
         </div>
       </div>

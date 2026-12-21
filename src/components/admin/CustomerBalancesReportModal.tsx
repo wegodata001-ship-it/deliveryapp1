@@ -15,6 +15,7 @@ import type { OrderPhaseUi } from "@/lib/customer-balance-order-status";
 import { CustomerBalanceView } from "@/components/ui/CustomerBalanceView";
 import { internalSignedToBusiness, parseBalanceAmountString } from "@/lib/customer-balance";
 import { DEFAULT_WEEK_CODE, WORK_WEEK_CODES_SORTED, getAhWeekRange, normalizeAhWeekCode } from "@/lib/work-week";
+import { balanceClassFromDisplayedText } from "@/lib/balance-color";
 
 const PAGE_SIZE = 15;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -538,7 +539,7 @@ export function CustomerBalancesReportModal({
             </div>
             <div className="adm-cbr-erp-footer__cell adm-cbr-erp-footer__cell--left">
               <span className="adm-cbr-erp-footer__k">סה״כ יתרה ($)</span>
-              <strong className="adm-cbr-erp-footer__v">{footerTotals.usd}</strong>
+              <strong className={footerTotals.usd === "—" ? "adm-cbr-erp-footer__v" : balanceClassFromDisplayedText(footerTotals.usd, "openRemaining", "adm-cbr-erp-footer__v")}>{footerTotals.usd}</strong>
             </div>
           </div>
           <div className="adm-cbr-erp-footer__page">
