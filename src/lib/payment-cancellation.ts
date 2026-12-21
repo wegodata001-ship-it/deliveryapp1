@@ -27,7 +27,6 @@ type CancellationTx = {
   auditLog: Prisma.TransactionClient["auditLog"];
   paymentAdjustmentFee: Prisma.TransactionClient["paymentAdjustmentFee"];
   orderPaymentBreakdown: Prisma.TransactionClient["orderPaymentBreakdown"];
-  payment: Prisma.TransactionClient["payment"];
   $queryRaw?: Prisma.TransactionClient["$queryRaw"];
 };
 

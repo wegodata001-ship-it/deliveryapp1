@@ -840,8 +840,8 @@ export async function savePaymentUpdatedAction(
             const paid = Math.min(amount, paidByOrder.get(line.orderId) ?? 0);
             return {
               ...line,
-              paidAmount: paid,
-              remainingAmount: Math.max(0, roundMoney2(amount - paid)),
+              paidAmount: new Prisma.Decimal(paid.toFixed(4)),
+              remainingAmount: new Prisma.Decimal(Math.max(0, roundMoney2(amount - paid)).toFixed(4)),
             };
           });
         }
