@@ -35,6 +35,7 @@ export type PaymentCaptureEntryData = {
     phone: string;
   };
   lines: PaymentLine[];
+  orderAllocations?: Array<{ orderId: string; amountUsd: number; method: string | null }>;
 };
 
 /** Snapshot מלא לניווט מיידי — טופס + טבלת הזמנות + יתרות */

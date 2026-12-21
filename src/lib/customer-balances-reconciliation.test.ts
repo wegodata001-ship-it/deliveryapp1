@@ -122,6 +122,28 @@ describe("customer balances KPI reconciliation", () => {
     assert.equal(row.expectedBalanceUsd, 300);
   });
 
+  it("no-order credit receipt is counted once in payments", () => {
+    const row = reconcileCustomerBalanceRow({
+      afterFeesUsd: 0,
+      debtPaymentsUsd: 25,
+      availableCreditUsd: 25,
+      creditOnlyReceiptUsd: 25,
+    });
+    assert.equal(row.actualPaymentsUsd, 25);
+    assert.equal(row.expectedBalanceUsd, -25);
+  });
+
+  it("overpayment after closing debt still adds the credit surplus", () => {
+    const row = reconcileCustomerBalanceRow({
+      afterFeesUsd: 400.19,
+      debtPaymentsUsd: 400.19,
+      availableCreditUsd: 23.54,
+      creditOnlyReceiptUsd: 0,
+    });
+    assert.equal(row.actualPaymentsUsd, 423.73);
+    assert.equal(row.expectedBalanceUsd, -23.54);
+  });
+
   it("section 10 — net KPI is debt minus credit across customers", () => {
     const total = sumCustomerBalanceReconciliations([
       reconcileCustomerBalanceRow({

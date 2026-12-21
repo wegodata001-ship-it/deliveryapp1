@@ -1111,18 +1111,20 @@ export function OrderCreatePanel({
     setActiveHitIndex(-1);
   }, [previewWorkCountry]);
 
-  const resetFormForNew = useCallback(() => {
+  const resetFormForNew = useCallback((keepCustomer: boolean) => {
     const nextDraft = `draft-${crypto.randomUUID()}`;
     docDraftKeyRef.current = nextDraft;
     setDocDraftKey(nextDraft);
     orderDocsLinkedRef.current = false;
     skipSearchRef.current = true;
-    setSelectedCustomer(null);
-    setExtras(null);
-    setCodeStr("");
-    setNameArStr("");
-    setNameEnStr("");
-    setPhoneStr("");
+    if (!keepCustomer) {
+      setSelectedCustomer(null);
+      setExtras(null);
+      setCodeStr("");
+      setNameArStr("");
+      setNameEnStr("");
+      setPhoneStr("");
+    }
     setNotes("");
     setDealUsdStr("");
     setPaymentRows([]);
@@ -1138,6 +1140,8 @@ export function OrderCreatePanel({
     setPaymentBreakdown([]);
     setBreakdownModalOpen(false);
     setOrderStatus(OS.OPEN);
+    setPaymentPointId("");
+    setPaymentPointQuery("");
     {
       const code = globalWeek || DEFAULT_WEEK_CODE;
       const range = getAhWeekRange(code);
@@ -1152,7 +1156,7 @@ export function OrderCreatePanel({
     }
     window.setTimeout(() => {
       skipSearchRef.current = false;
-      const el = customerCodeInputRef.current;
+      const el = keepCustomer ? usdInputRef.current : customerCodeInputRef.current;
       if (el) {
         el.focus();
         try {
@@ -1162,7 +1166,7 @@ export function OrderCreatePanel({
         }
       }
     }, 0);
-  }, [systemDefaultCommissionStr]);
+  }, [globalWeek, systemDefaultCommissionStr]);
 
   // Latest state ref — read at save time only. Lets performSave stay stable
   // across renders so the global keydown listener (Ctrl+Enter / Ctrl+N) doesn't
@@ -1481,7 +1485,12 @@ export function OrderCreatePanel({
             setOrderNumberPreview(res.nextOrderNumberPreview);
           }
           if (keepOpen) {
-            resetFormForNew();
+            resetFormForNew(true);
+            if (!res.nextOrderNumberPreview) {
+              void fetchNextOrderNumber(s.displayWeekCode, workCountryFromOrderSourceCountry(countryForSave)).then((payload) => {
+                if (payload?.nextOrderNumber) setOrderNumberPreview(payload.nextOrderNumber);
+              });
+            }
           } else {
             onClose();
           }
@@ -1526,15 +1535,13 @@ export function OrderCreatePanel({
 
   const requestNewCapture = useCallback(() => {
     const state = performSaveStateRef.current;
-    if (state.isEdit || state.isSaving) return;
-    if (
-      captureDirtyRef.current &&
-      !window.confirm("יש שינויים שלא נשמרו. לשמור את ההזמנה ולפתוח קליטה חדשה?")
-    ) {
+    if (state.isEdit || state.isSaving || saveLockRef.current) return;
+    if (!captureDirtyRef.current) {
+      resetFormForNew(Boolean(state.selectedCustomer));
       return;
     }
     void performSave(true);
-  }, [performSave]);
+  }, [performSave, resetFormForNew]);
 
   const onSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -2576,7 +2583,7 @@ export function OrderCreatePanel({
                 type="button"
                 className="adm-oc-pro-new"
                 disabled={isSaving || !canCreateOrders || formLocked}
-                title="שמירה ופתיחת קליטה חדשה (Ctrl+N)"
+                title="שמירת ההזמנה ופתיחת קליטה חדשה לאותו לקוח (Ctrl+N)"
                 onClick={requestNewCapture}
               >
                 <Plus size={15} strokeWidth={2.4} aria-hidden />

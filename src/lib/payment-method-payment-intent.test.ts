@@ -199,12 +199,12 @@ describe("תשלום מעל/מתחת/שווה לחוב — allocation + credit S
     assert.equal(bank.amountNative, 6000);
     assert.equal(cash.grossIls, 5000);
     assert.equal(bank.grossIls, 6000);
-    assert.equal(cash.amountUsd, 1412.43);
+    assert.equal(cash.amountUsd, 1666.67);
     assert.equal(bank.amountUsd, 1694.92);
-    assert.equal(plan.totalPayUsd, 3107.35);
+    assert.equal(plan.totalPayUsd, 3361.59);
     assert.equal(plan.hasOverpayment, true);
     assert.equal(plan.closesDebtUsd, DEBT);
-    assert.equal(plan.overpaymentUsd, 381.18);
+    assert.equal(plan.overpaymentUsd, 635.42);
     assert.notEqual(cash.amountNative, bank.amountNative);
   });
 

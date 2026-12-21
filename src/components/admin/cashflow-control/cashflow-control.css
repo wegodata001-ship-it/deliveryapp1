@@ -303,7 +303,7 @@
 }
 
 .cfc-summary-amount--debt {
-  color: #b91c1c;
+  color: var(--wego-balance-debt);
   font-weight: 800;
 }
 

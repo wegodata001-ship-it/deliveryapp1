@@ -41,6 +41,12 @@ import {
 import { validatePaymentCheckLines } from "@/lib/payment-checks";
 import { prisma } from "@/lib/prisma";
 import { allocateNextPaymentCapture, resolvePaymentWorkCountry } from "@/lib/payment-capture-code";
+import {
+  loadExistingCaptureForEdit,
+  removeCaptureForReplacement,
+  restoreIntakeOrdersForExistingCapture,
+  type ExistingCaptureForEdit,
+} from "@/lib/payment-capture-edit";
 import { DEFAULT_WORK_COUNTRY, normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
 import {
   getCustomerInternalBalanceUsd,
@@ -286,6 +292,8 @@ export type PaymentUpdatedSaveInput = {
     currency: "USD" | "ILS";
     amountNative: number;
   }> | null;
+  /** עריכת קליטה קיימת — מחליפים את אותה קליטה בלי ליצור קוד חדש */
+  existingPaymentId?: string | null;
 };
 
 const ALLOC_EPS = 0.02;
@@ -493,6 +501,16 @@ export async function savePaymentUpdatedAction(
     paymentWorkCountryRaw: form.workCountry,
   });
   if (!intakeOrdersResult.ok) return intakeOrdersResult;
+  let existingCapture: ExistingCaptureForEdit | null = null;
+  const existingPaymentId = form.existingPaymentId?.trim() || "";
+  if (existingPaymentId) {
+    existingCapture = await loadExistingCaptureForEdit(existingPaymentId, cid);
+    if (!existingCapture) return { ok: false, error: "התשלום לעריכה לא נמצא" };
+    intakeOrdersResult.orders = restoreIntakeOrdersForExistingCapture(
+      intakeOrdersResult.orders,
+      existingCapture.allocations,
+    );
+  }
   let plannedMethods = buildIntakeBreakdownPlan(
     intakeOrdersResult.orders,
     form.includedOrderIds,
@@ -529,10 +547,13 @@ export async function savePaymentUpdatedAction(
     (order) => selectedOrderIds == null || selectedOrderIds.has(order.id),
   );
   /** חוב SSOT של הלקוח — לא סכום יתרות הזמנה בטבלה (משיכה מחוב / זכות) */
-  const customerOpenDebtUsd = await getCustomerOpenDebtUsdNumber(
+  let customerOpenDebtUsd = await getCustomerOpenDebtUsdNumber(
     cid,
     openDebtScopeForWorkCountry(form.workCountry),
   );
+  if (existingCapture) {
+    customerOpenDebtUsd = roundMoney2(customerOpenDebtUsd + existingCapture.allocatedUsd);
+  }
   let pendingAutoAdjustChanges: PaymentIntentOrderChange[] = [];
   let autoAdjustMethodAllocation: PaymentIntentMethodAllocation[] = [];
   let intakeOrdersForPlan = intakeOrdersResult.orders;
@@ -555,7 +576,7 @@ export async function savePaymentUpdatedAction(
     }
   }
   const totalDebtUsd = customerOpenDebtUsd;
-  const availableCreditUsd = Math.max(
+  let availableCreditUsd = Math.max(
     0,
     Number(
       await getCustomerInternalBalanceUsd(
@@ -564,6 +585,9 @@ export async function savePaymentUpdatedAction(
       ),
     ),
   );
+  if (existingCapture) {
+    availableCreditUsd = Math.max(0, roundMoney2(availableCreditUsd - existingCapture.creditUsd));
+  }
   const availableCommissionUsd = roundMoney2(
     selectedIntakeOrders.reduce(
       (sum, order) => sum + Math.max(0, Number(order.commissionUsd) || 0),
@@ -720,10 +744,17 @@ export async function savePaymentUpdatedAction(
   /** ויתור על עודף → הוספה לעמלות (PaymentAdjustmentFee) — בלי שינוי Order.commissionUsd */
   let forfeitToCommissionUsd = 0;
   let forfeitCommissionOrderId: string | null = null;
-  const surplusAsCredit =
-    form.saveSurplusAsCredit || form.surplusDisposition === "credit";
   const surplusToCommission = form.surplusDisposition === "commission";
   const surplusForfeit = form.surplusDisposition === "forfeit";
+  const noOpenDebtCreditIntake =
+    customerOpenDebtUsd <= ALLOC_EPS &&
+    totals.totalUsd > ALLOC_EPS &&
+    !surplusToCommission &&
+    !surplusForfeit;
+  const surplusAsCredit =
+    form.saveSurplusAsCredit ||
+    form.surplusDisposition === "credit" ||
+    noOpenDebtCreditIntake;
   const deferSurplus =
     Boolean(form.deferSurplusDisposition ?? true) &&
     !surplusAsCredit &&
@@ -771,7 +802,7 @@ export async function savePaymentUpdatedAction(
 
       if (candidateIds.length > 0) {
         usedMethodMatching = true;
-        const dbLines = await prisma.orderPaymentBreakdown.findMany({
+        const dbLinesRaw = await prisma.orderPaymentBreakdown.findMany({
           where: { orderId: { in: candidateIds } },
           orderBy: [{ orderId: "asc" }, { createdAt: "asc" }],
           select: {
@@ -784,6 +815,36 @@ export async function savePaymentUpdatedAction(
             remainingAmount: true,
           },
         });
+        let dbLines = dbLinesRaw;
+        if (existingCapture) {
+          const otherPays = await prisma.payment.findMany({
+            where: {
+              orderId: { in: candidateIds },
+              status: "ACTIVE",
+              amountUsd: { not: null },
+              businessType: { not: "CUSTOMER_CREDIT" },
+              paymentNumber: { not: existingCapture.paymentNumber },
+            },
+            select: { orderId: true, amountUsd: true },
+          });
+          const paidByOrder = new Map<string, number>();
+          for (const payment of otherPays) {
+            if (!payment.orderId) continue;
+            paidByOrder.set(
+              payment.orderId,
+              roundMoney2((paidByOrder.get(payment.orderId) ?? 0) + Number(payment.amountUsd ?? 0)),
+            );
+          }
+          dbLines = dbLinesRaw.map((line) => {
+            const amount = Number(line.amount.toString());
+            const paid = Math.min(amount, paidByOrder.get(line.orderId) ?? 0);
+            return {
+              ...line,
+              paidAmount: paid,
+              remainingAmount: Math.max(0, roundMoney2(amount - paid)),
+            };
+          });
+        }
         const orderRate = new Map(
           candidateOrders.map((o) => {
             const r = Number((o.rate || "").replace(",", "."));
@@ -811,31 +872,31 @@ export async function savePaymentUpdatedAction(
               orderId: { in: candidateIds },
               status: "ACTIVE",
               amountUsd: { not: null },
+              businessType: { not: "CUSTOMER_CREDIT" },
+              ...(existingCapture ? { paymentNumber: { not: existingCapture.paymentNumber } } : {}),
             },
             select: {
               id: true,
               orderId: true,
-              methodAllocations: {
-                select: { method: true, currency: true, sourceAmount: true, amountUsd: true },
-              },
+              amountUsd: true,
+              paymentMethod: true,
+              usdPaymentMethod: true,
             },
           });
           const paidByOrderKey = new Map<string, Map<string, number>>();
           for (const p of priorPays) {
             if (!p.orderId) continue;
-            for (const a of p.methodAllocations) {
-              const bucket = paymentMethodBucketKey(a.method);
-              // חוב breakdown ב-USD — גם קליטת ILS מקטינה paid ב-USD (amountUsd)
-              const appliedUsd = Number(a.amountUsd.toString());
-              if (!Number.isFinite(appliedUsd) || appliedUsd <= 0) continue;
-              let m = paidByOrderKey.get(p.orderId);
-              if (!m) {
-                m = new Map();
-                paidByOrderKey.set(p.orderId, m);
-              }
-              const key = `USD:${bucket}`;
-              m.set(key, roundMoney2((m.get(key) ?? 0) + appliedUsd));
+            const bucket = paymentMethodBucketKey(p.usdPaymentMethod ?? p.paymentMethod);
+            // יתרת ההזמנה היא סכום שורות התשלום שלה, לא סכום הקליטה המלא על השורה הראשית
+            const appliedUsd = Number(p.amountUsd?.toString?.() ?? p.amountUsd ?? 0);
+            if (!Number.isFinite(appliedUsd) || appliedUsd <= 0) continue;
+            let m = paidByOrderKey.get(p.orderId);
+            if (!m) {
+              m = new Map();
+              paidByOrderKey.set(p.orderId, m);
             }
+            const key = `USD:${bucket}`;
+            m.set(key, roundMoney2((m.get(key) ?? 0) + appliedUsd));
           }
           if (paidByOrderKey.size > 0) {
             for (const bal of balances) {
@@ -1035,6 +1096,9 @@ export async function savePaymentUpdatedAction(
 
     // יתרת זכות/עמלה על עודף מותרת בלי הזמנה רק כשאין חוב פתוח שדורש הקצאה.
     // כשיש חוב + עודף: חייבות להיות שורות הקצאה לחוב; העודף ב-unallocated בנפרד.
+    if (allocationEntries.length === 0 && customerOpenDebtUsd <= ALLOC_EPS) {
+      unallocatedUsd = roundMoney2(Math.max(unallocatedUsd, totals.totalUsd));
+    }
     const canSaveWithoutAllocTarget = canSaveSurplusWithoutOrderAllocation({
       surplusAsCredit,
       surplusToCommission,
@@ -1042,7 +1106,9 @@ export async function savePaymentUpdatedAction(
       unallocatedUsd,
       customerOpenDebtUsd,
     });
-    if (allocationEntries.length === 0 && !canSaveWithoutAllocTarget) {
+    const canSaveCreditWithoutOrders =
+      surplusAsCredit && customerOpenDebtUsd <= ALLOC_EPS && unallocatedUsd > ALLOC_EPS;
+    if (allocationEntries.length === 0 && !canSaveWithoutAllocTarget && !canSaveCreditWithoutOrders) {
       const ledgerOpenUsd = roundMoney2(
         bases.reduce((s, b) => s + paymentIntakeOrderRemainingUsd(b), 0),
       );
@@ -1063,9 +1129,6 @@ export async function savePaymentUpdatedAction(
         usedMethodMatching,
         matchingSurplusUsd: matchingResult?.surplusUsd ?? null,
       });
-      if (orders.length === 0) {
-        return { ok: false, error: "לא נמצאו הזמנות ללקוח זה — לא ניתן לבצע הקצאה" };
-      }
       if (ledgerOpenUsd > ALLOC_EPS || customerOpenDebtUsd > ALLOC_EPS) {
         return {
           ok: false,
@@ -1229,7 +1292,9 @@ export async function savePaymentUpdatedAction(
   const payWorkCountry =
     normalizeWorkCountryCode(form.workCountry) ??
     (await resolvePaymentWorkCountry({ orderId: firstOrderId, customerId: cid }));
-  const allocated = await allocateNextPaymentCapture(payWorkCountry);
+  const allocated = existingCapture
+    ? { code: existingCapture.paymentCode, paymentNumber: existingCapture.paymentNumber }
+    : await allocateNextPaymentCapture(payWorkCountry);
   const primaryCode = allocated.code;
   let savedCount = 0;
 
@@ -1332,6 +1397,9 @@ export async function savePaymentUpdatedAction(
 
   try {
     await prisma.$transaction(async (tx) => {
+      if (existingCapture) {
+        await removeCaptureForReplacement(tx, existingCapture);
+      }
       if (pendingAutoAdjustChanges.length > 0) {
         for (const affected of pendingAutoAdjustChanges) {
           const rows = affected.afterBreakdown.map((line) => ({
@@ -1371,6 +1439,56 @@ export async function savePaymentUpdatedAction(
       }
 
       let allocIndex = 0;
+      if (allocationEntries.length === 0 && surplusAsCredit && unallocatedUsd > ALLOC_EPS) {
+        const receiptUsd = new Prisma.Decimal(totals.totalUsd.toFixed(4));
+        const receiptTotals = computeFromUsdAmount(receiptUsd, {
+          baseDollarRate: base,
+          dollarFee: fee,
+          finalDollarRate: finalUse,
+          vatRate,
+        });
+        const createdReceipt = await tx.payment.create({
+          data: {
+            countryCode: payWorkCountry,
+            paymentCode: primaryCode,
+            paymentNumber: allocated.paymentNumber,
+            orderId: null,
+            customerId: cid,
+            weekCode,
+            paymentDate,
+            intakeDate,
+            paymentPlace: null,
+            currency: totalIlsDec && totalIlsEntered > ALLOC_EPS ? "MIXED" : "USD",
+            amountUsd: receiptUsd,
+            amountIls: totalIlsDec,
+            sourceCurrency: totalIlsDec && totalIlsEntered > ALLOC_EPS ? "MIXED" : "USD",
+            sourceAmount:
+              totalIlsDec && totalIlsEntered > ALLOC_EPS ? totalIlsDec : receiptUsd,
+            exchangeRate: finalUse,
+            vatRate,
+            commissionPercent: commissionPctDec,
+            amountWithoutVat: totalIlsDec ?? receiptTotals.totalIlsWithoutVat,
+            snapshotBaseDollarRate: receiptTotals.snapshotBaseDollarRate,
+            snapshotDollarFee: receiptTotals.snapshotDollarFee,
+            snapshotFinalDollarRate: receiptTotals.snapshotFinalDollarRate,
+            totalIlsWithVat: totalIlsDec ?? receiptTotals.totalIlsWithVat,
+            totalIlsWithoutVat: totalIlsDec ?? receiptTotals.totalIlsWithoutVat,
+            vatAmount: totalIlsDec ? null : receiptTotals.vatAmount,
+            manualDateChanged,
+            paymentMethod: payMethodDb,
+            usdPaymentMethod: usdMethod,
+            ilsPaymentMethod: ilsMethod,
+            usdNote: null,
+            ilsNote: null,
+            isPaid: true,
+            notes: combinedNotes,
+            createdById: me.id,
+          },
+        });
+        primaryPaymentId = createdReceipt.id;
+        savedCount += 1;
+        allocIndex = 1;
+      }
       for (const [orderId, allocUsd] of allocationEntries) {
         const amt = new Prisma.Decimal(allocUsd.toFixed(4));
         if (amt.lte(0)) continue;
@@ -1466,10 +1584,10 @@ export async function savePaymentUpdatedAction(
         ]
           .filter(Boolean)
           .join("\n");
-        await tx.payment.create({
+        const createdCredit = await tx.payment.create({
           data: {
             countryCode: payWorkCountry,
-            paymentCode: null,
+            paymentCode: primaryPaymentId ? null : primaryCode,
             paymentNumber: allocated.paymentNumber,
             orderId: null,
             customerId: cid,
@@ -1504,6 +1622,7 @@ export async function savePaymentUpdatedAction(
             createdById: me.id,
           },
         });
+        if (!primaryPaymentId) primaryPaymentId = createdCredit.id;
         savedCount += 1;
       }
 
@@ -1797,8 +1916,10 @@ export async function savePaymentUpdatedAction(
       // Matching Engine → Persist SSOT במטבע המקורי של כל שורה
       if (matchingResult) {
         for (const bal of matchingResult.balances) {
-          const paidDec = new Prisma.Decimal(bal.paid.toFixed(4));
-          const remDec = new Prisma.Decimal(Math.max(0, bal.remaining).toFixed(4));
+          const plannedUsd = Math.max(0, Number(bal.planned) || 0);
+          const paidUsd = Math.min(plannedUsd, Math.max(0, Number(bal.paid) || 0));
+          const paidDec = new Prisma.Decimal(paidUsd.toFixed(4));
+          const remDec = new Prisma.Decimal(Math.max(0, plannedUsd - paidUsd).toFixed(4));
           if (bal.breakdownId) {
             await tx.orderPaymentBreakdown.update({
               where: { id: bal.breakdownId },

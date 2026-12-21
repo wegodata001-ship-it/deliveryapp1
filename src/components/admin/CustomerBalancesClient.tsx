@@ -27,10 +27,8 @@ import { formatUsdDisplay, parseMoneyString, parseMoneyStringOrZero } from "@/li
 import { currentSearchHref, withQuery } from "@/lib/admin-url-query";
 import { CustomerBalancesInsightsBar } from "@/components/admin/CustomerBalancesInsightsBar";
 import { rowNetBalanceUsd, rowOrdersUsdSplit } from "@/lib/customer-balances-display";
-import {
-  customerNetBalanceTone,
-  formatCustomerNetBalanceUsd,
-} from "@/lib/customer-account-balances-shared";
+import { formatCustomerNetBalanceUsd } from "@/lib/customer-account-balances-shared";
+import { balanceAmountClass, balanceToneFromNetBalance } from "@/lib/balance-color";
 import { ReportWeekNav } from "@/components/admin/ReportWeekNav";
 import { ORDER_COUNTRY_CODES, orderCountryLabel, type OrderCountryCode } from "@/lib/order-countries";
 import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
@@ -112,7 +110,7 @@ function balanceUiFromRow(row: CustomerBalanceRow): {
 } {
   const usd = rowNetBalanceUsd(row);
   return {
-    tone: customerNetBalanceTone(usd),
+    tone: balanceToneFromNetBalance(usd),
     amount: formatCustomerNetBalanceUsd(usd),
     usd,
   };
@@ -123,9 +121,7 @@ function usdStatDisplay(value: string): string {
 }
 
 function netBalanceClass(tone: BalanceUiTone): string {
-  if (tone === "debt") return "adm-bal-amt--debt";
-  if (tone === "credit") return "adm-bal-amt--credit";
-  return "adm-bal-amt--balanced";
+  return balanceAmountClass(tone, `adm-bal-amt adm-bal-amt--${tone}`);
 }
 
 function balanceRowClass(tone: BalanceUiTone): string {
@@ -1179,10 +1175,10 @@ export function CustomerBalancesClient({
           </strong>
         </article>
         <article
-          className={`adm-balances-fcc-kpi__card adm-balances-fcc-kpi__card--balance adm-balances-fcc-kpi__card--net-${customerNetBalanceTone(parseMoneyStringOrZero(stats?.totalNetBalanceUsd ?? "0"))}`}
+          className={`adm-balances-fcc-kpi__card adm-balances-fcc-kpi__card--balance adm-balances-fcc-kpi__card--net-${balanceToneFromNetBalance(parseMoneyStringOrZero(stats?.totalNetBalanceUsd ?? "0"))}`}
         >
           <span className="adm-balances-fcc-kpi__label">סה״כ יתרות</span>
-          <strong className={`adm-balances-fcc-kpi__value ${netBalanceClass(customerNetBalanceTone(parseMoneyStringOrZero(stats?.totalNetBalanceUsd ?? "0")))}`} dir="ltr">
+          <strong className={`adm-balances-fcc-kpi__value ${netBalanceClass(balanceToneFromNetBalance(parseMoneyStringOrZero(stats?.totalNetBalanceUsd ?? "0")))}`} dir="ltr">
             {formatCustomerNetBalanceUsd(parseMoneyStringOrZero(stats?.totalNetBalanceUsd ?? "0"))}
           </strong>
         </article>

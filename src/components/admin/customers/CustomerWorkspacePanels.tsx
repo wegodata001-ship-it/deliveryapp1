@@ -8,6 +8,7 @@ import type {
   CustomerWorkspaceShipmentRow,
 } from "@/lib/customers-module-types";
 import { CUSTOMER_WORKSPACE_ROW_LIMIT } from "@/lib/customers-module-types";
+import { balanceAmountClass, balanceToneFromOpenRemaining } from "@/lib/balance-color";
 import { formatIlsDisplay } from "@/lib/money-format";
 import {
   balanceClass,
@@ -606,7 +607,7 @@ export function ShipmentsWorkspacePanel({
                 <td dir="ltr" className="adm-ws-td-amt">
                   {formatIlsDisplay(Number(s.paidAmountIls))}
                 </td>
-                <td dir="ltr" className={Number(s.remainingFeeIls) > 0 ? "adm-ws-amt adm-ws-amt--debt" : "adm-ws-td-amt"}>
+                <td dir="ltr" className={balanceAmountClass(balanceToneFromOpenRemaining(Number(s.remainingFeeIls)), "adm-ws-amt")}>
                   {formatIlsDisplay(Number(s.remainingFeeIls))}
                 </td>
               </tr>

@@ -11,6 +11,7 @@ const TTL_MS = 45_000;
 export const FLOW_WEEK_PAYMENT_SELECT = {
   id: true,
   paymentCode: true,
+  paymentNumber: true,
   amountIls: true,
   amountUsd: true,
   paymentMethod: true,
@@ -31,6 +32,7 @@ export const FLOW_WEEK_PAYMENT_SELECT = {
 export type FlowWeekPaymentRow = {
   id: string;
   paymentCode: string | null;
+  paymentNumber: number | null;
   amountIls: import("@prisma/client").Prisma.Decimal | null;
   amountUsd: import("@prisma/client").Prisma.Decimal | null;
   paymentMethod: string | null;

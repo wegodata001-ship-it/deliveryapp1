@@ -19,7 +19,7 @@ type Props = {
 };
 
 function money(value: number): string {
-  return `$${formatUsdDisplay(value)}`;
+  return formatUsdDisplay(value);
 }
 
 function signedMoney(value: number): string {

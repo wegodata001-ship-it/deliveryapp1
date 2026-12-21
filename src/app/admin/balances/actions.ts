@@ -1204,6 +1204,7 @@ async function listCustomerBalancesActionImpl(
     orderRows,
     paymentRows,
     generalCreditRows,
+    creditOnlyReceiptRows,
     overrides,
   ] = await Promise.all([
     perfPrismaQuery("orders.lifetimeGroupBy", (ms) => {
@@ -1263,6 +1264,29 @@ async function listCustomerBalancesActionImpl(
             totalIlsWithVat: true,
             amountIls: true,
             amountUsd: true,
+            exchangeRate: true,
+          },
+        }),
+      ),
+    ),
+    findManyInChunks(scopedCustomerIds, (chunk) =>
+      perfPrismaQuery("payments.creditOnlyReceiptFindMany", (ms) => {
+        fetchPaymentsMs += ms;
+        paymentsQueryMs += ms;
+      }, () =>
+        prisma.payment.findMany({
+          where: {
+            ...activePaidPaymentWhere,
+            orderId: null,
+            businessType: "STANDARD",
+            customerId: { in: chunk },
+            countryCode: countryScope.workCountry,
+            ...(paymentDateFilter ? { paymentDate: paymentDateFilter } : {}),
+          },
+          select: {
+            customerId: true,
+            amountUsd: true,
+            amountIls: true,
             exchangeRate: true,
           },
         }),
@@ -1368,6 +1392,13 @@ async function listCustomerBalancesActionImpl(
     const curUsd = creditUsdByCustomer.get(cid) ?? new Prisma.Decimal(0);
     creditUsdByCustomer.set(cid, curUsd.add(p.amountUsd ?? new Prisma.Decimal(0)));
   }
+  const creditOnlyReceiptUsdByCustomer = new Map<string, number>();
+  for (const p of creditOnlyReceiptRows) {
+    const cid = p.customerId ?? "";
+    if (!cid) continue;
+    const prev = creditOnlyReceiptUsdByCustomer.get(cid) ?? 0;
+    creditOnlyReceiptUsdByCustomer.set(cid, prev + Number(p.amountUsd ?? 0));
+  }
   paymentsTransformMs += Date.now() - paymentRowsTransformT0;
 
   const overrideTransformT0 = Date.now();
@@ -1389,6 +1420,7 @@ async function listCustomerBalancesActionImpl(
     const commissionsIls = commissionIlsByCustomer.get(c.id) ?? new Prisma.Decimal(0);
     const receiptsIls = receivedIls.add(creditsIls);
     const creditsUsd = creditUsdByCustomer.get(c.id) ?? new Prisma.Decimal(0);
+    const creditOnlyReceiptUsd = creditOnlyReceiptUsdByCustomer.get(c.id) ?? 0;
     const expectedUsd = new Prisma.Decimal((accounts?.totalOrdersUsd ?? 0).toFixed(2));
     const paymentsUsdOnly = new Prisma.Decimal((accounts?.totalPaymentsUsd ?? 0).toFixed(2));
     const receivedUsd = paymentsUsdOnly.add(new Prisma.Decimal((accounts?.totalWithdrawalsUsd ?? 0).toFixed(2)));
@@ -1407,6 +1439,7 @@ async function listCustomerBalancesActionImpl(
       debtPaymentsUsd: Number(paymentsUsdOnly.toFixed(4)),
       availableCreditUsd,
       openDebtUsd,
+      creditOnlyReceiptUsd,
     });
     const signedUsdN = customerAccountSignedUsd({
       openDebtUsd,

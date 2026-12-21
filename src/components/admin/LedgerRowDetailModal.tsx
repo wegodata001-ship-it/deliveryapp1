@@ -2,6 +2,7 @@
 
 import type { CustomerLedgerRow } from "@/app/admin/capture/actions";
 import { buildLedgerRowDetailView } from "@/lib/ledger-row-detail";
+import { LedgerPaymentDetailBlock } from "@/components/admin/LedgerPaymentDetailBlock";
 
 type Props = {
   row: CustomerLedgerRow | null;
@@ -13,24 +14,27 @@ type Props = {
 export function LedgerRowDetailModal({ row, onClose, onOpenPayment, onOpenOrder }: Props) {
   if (!row) return null;
   const view = buildLedgerRowDetailView(row);
+  const paymentDetail = row.kind === "PAYMENT" ? row.paymentDetail : undefined;
 
   return (
     <div className="adm-mini-modal-layer" role="presentation" onClick={onClose}>
       <div
-        className="adm-mini-modal ledger-row-detail-modal"
+        className={`adm-mini-modal ledger-row-detail-modal${paymentDetail ? " ledger-row-detail-modal--payment" : ""}`}
         role="dialog"
         aria-modal="true"
-        aria-label={view.title}
+        aria-label={paymentDetail ? "פרטי תשלום" : view.title}
         onClick={(e) => e.stopPropagation()}
         dir="rtl"
       >
         <div className="ledger-row-detail-modal__head">
-          <h3 className="adm-mini-modal-title">{view.title}</h3>
+          <h3 className="adm-mini-modal-title">{paymentDetail ? "פרטי תשלום" : view.title}</h3>
           <button type="button" className="adm-btn adm-btn--ghost adm-btn--dense" onClick={onClose}>
             סגור
           </button>
         </div>
-        {view.fields.length === 0 ? (
+        {paymentDetail ? (
+          <LedgerPaymentDetailBlock detail={paymentDetail} dateYmd={row.dateYmd} />
+        ) : view.fields.length === 0 ? (
           <p className="adm-win-meta">אין פירוט נוסף לתנועה זו.</p>
         ) : (
           <dl className="ledger-row-detail-modal__list">

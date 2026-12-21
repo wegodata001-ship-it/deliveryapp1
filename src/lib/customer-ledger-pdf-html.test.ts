@@ -64,6 +64,7 @@ describe("customer ledger PDF HTML", () => {
     assert.match(html, /<th class="col-money">נשאר להזמנה<\/th>/);
     assert.match(html, /<th class="col-money">חיוב<\/th>/);
     assert.match(html, /תשלום \/ זיכוי/);
+    assert.match(html, /אמצעי תשלום/);
     assert.match(html, /סה״כ הזמנות/);
     assert.match(html, /סה״כ תשלומים/);
     assert.match(html, /סה״כ משיכות מחוב/);

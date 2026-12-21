@@ -5,16 +5,15 @@ import { useCallback, useEffect, useState } from "react";
 import { listCustomersModuleAction } from "@/app/admin/customers/actions";
 import type { CustomersModuleListRow } from "@/lib/customers-module-types";
 import { formatCustomerBalanceDisplay } from "@/lib/customer-balance";
+import { balanceAmountClass, balanceToneFromBusinessSigned } from "@/lib/balance-color";
 import { parseMoneyStringOrZero } from "@/lib/money-format";
 
 const LIMIT = 25;
 
 function balanceClass(balanceUsd: string): string {
-  const n = parseMoneyStringOrZero(balanceUsd);
-  const view = formatCustomerBalanceDisplay(n, "USD");
-  if (view.kind === "debt") return "adm-cust-module-amt adm-cust-module-amt--debt";
-  if (view.kind === "credit") return "adm-cust-module-amt adm-cust-module-amt--credit";
-  return "adm-cust-module-amt adm-cust-module-amt--even";
+  const tone = balanceToneFromBusinessSigned(parseMoneyStringOrZero(balanceUsd));
+  const legacy = tone === "balanced" ? "even" : tone;
+  return balanceAmountClass(tone, `adm-cust-module-amt adm-cust-module-amt--${legacy}`);
 }
 
 function balanceText(balanceUsd: string): string {

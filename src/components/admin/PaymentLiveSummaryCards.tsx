@@ -5,9 +5,6 @@ import { X } from "lucide-react";
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
 import { RemainingToPayCard } from "@/components/admin/RemainingToPayCard";
 import {
-  type PaymentBalanceDisplay,
-} from "@/lib/order-remaining-debt";
-import {
   LIVE_PAYMENT_KPI_CARDS,
   liveKpiBucket,
   type LivePaymentFormKpis,
@@ -30,10 +27,8 @@ type Props = {
   creditUsd?: number;
   commissionUsd?: number;
   onOpenDebtClick?: () => void;
-  /**
-   * כרטיס יתרה — תמיד «נשאר לתשלום» מ-buildPaymentPreview.
-   */
-  paymentBalanceDisplay?: PaymentBalanceDisplay | null;
+  /** יתרת לקוח נטו אחרי התשלום — מ-projectCustomerNetBalanceUsd */
+  customerNetBalanceUsd?: number;
   /** עודף מהטיוטה — מעל הגריד, לא כרטיס נוסף */
   overpaymentUsd?: number;
   historicalPaymentView?: boolean;
@@ -112,7 +107,7 @@ export function PaymentLiveSummaryCards({
   creditUsd: _creditUsd = 0,
   commissionUsd = 0,
   onOpenDebtClick,
-  paymentBalanceDisplay = null,
+  customerNetBalanceUsd = 0,
   overpaymentUsd = 0,
   historicalPaymentView = false,
   lines,
@@ -124,14 +119,6 @@ export function PaymentLiveSummaryCards({
   void onOpenDebtClick;
   const methodCards = LIVE_PAYMENT_KPI_CARDS.filter((c) => !c.isTotal);
   const canDrill = Array.isArray(lines) && lines.length > 0;
-  const remainingDisplay: PaymentBalanceDisplay = paymentBalanceDisplay ?? {
-    state: "cleared",
-    title: "נשאר לתשלום",
-    balanceUsdSigned: 0,
-    displayUsd: 0,
-    displayIls: 0,
-  };
-
   const [drill, setDrill] = useState<{ title: string; method: PaymentLineMethod | null } | null>(
     null,
   );
@@ -161,7 +148,7 @@ export function PaymentLiveSummaryCards({
 
       {overpaymentUsd > 0.01 ? (
         <p className="payment-modal-live-overpay" role="status">
-          עודף מהתשלום הנוכחי: +{formatUsdDisplay(overpaymentUsd)} — לא נשאר לתשלום שלילי
+          עודף מהתשלום הנוכחי: +{formatUsdDisplay(overpaymentUsd)}
         </p>
       ) : null}
 
@@ -215,7 +202,7 @@ export function PaymentLiveSummaryCards({
           );
         })}
 
-        <RemainingToPayCard display={{ ...remainingDisplay, title: "נשאר לתשלום", state: remainingDisplay.displayUsd > 0.01 ? "debt" : "cleared" }} />
+        <RemainingToPayCard netBalanceUsd={customerNetBalanceUsd} exchangeRate={rate} />
 
         {drill && canDrill ? (
           <PaymentSummaryDrillModal

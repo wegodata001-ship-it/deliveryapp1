@@ -42,6 +42,7 @@ import { paymentRecordUsdEquivalent as paymentUsdEquivalent } from "@/lib/paymen
 import { bindSkippedBalanceResetReceipts } from "@/lib/ledger-running-balance";
 import {
   buildLedgerPaymentDetail,
+  ledgerCaptureRunningPaymentUsd,
   paymentBatchGroupKey,
   type LedgerPaymentBatchRow,
   type LedgerPaymentCheckLine,
@@ -1141,10 +1142,7 @@ export async function buildCustomerAccountLedger(params: {
     })),
     ...[...paymentBatches.entries()].map(([batchKey, batchRows]) => {
       const primary = batchRows.find((r) => r.paymentCode?.trim()) ?? batchRows[0];
-      const payUsd = batchRows.reduce((sum, row) => {
-        if (row.status === PAYMENT_RECORD_STATUS_CANCELLED) return sum;
-        return sum.add(paymentUsdEquivalent(row));
-      }, new Prisma.Decimal(0));
+      const payUsd = new Prisma.Decimal(ledgerCaptureRunningPaymentUsd(batchRows).toFixed(2));
       const isCancelled = batchRows.every((r) => r.status === PAYMENT_RECORD_STATUS_CANCELLED);
       const isFeeCapture = batchRows.every(
         (r) => r.businessType === "ADJUSTMENT_FEE" || !r.paymentCode?.trim(),

@@ -9,6 +9,10 @@ import {
   paymentDayKeyJerusalem,
   paymentMatchesDailyColumn,
 } from "@/lib/cash-control-daily";
+import {
+  captureKeysWithMethodAllocations,
+  shouldContributePaymentToFlowIntake,
+} from "@/lib/payment-intake-capture-key";
 import type {
   FxPurchaseIntakeAllocation,
   FxPurchaseRecord,
@@ -71,6 +75,7 @@ export function buildIntakeReceipts(
   payments: Array<{
     id: string;
     paymentCode: string | null;
+    paymentNumber?: number | null;
     orderId: string | null;
     intakeDate: Date | null;
     paymentDate: Date | null;
@@ -95,8 +100,10 @@ export function buildIntakeReceipts(
   const consumed = consumedIlsByPayment(snapshot.fxPurchases, track);
   const columns = columnsForTrack(track);
   const receipts: FxIntakeReceipt[] = [];
+  const withAlloc = captureKeysWithMethodAllocations(payments);
 
   for (const payment of payments) {
+    if (!shouldContributePaymentToFlowIntake(payment, withAlloc)) continue;
     if (!columns.some((column) => paymentMatchesDailyColumn(payment, column))) continue;
     const gross = columns.reduce(
       (sum, column) => sum + paymentAmountForDailyColumn(payment, column),
@@ -225,6 +232,7 @@ export function allocateFxIntakeReceipts(
 const paymentSelect = {
   id: true,
   paymentCode: true,
+  paymentNumber: true,
   orderId: true,
   intakeDate: true,
   paymentDate: true,

@@ -9,6 +9,8 @@ import {
 
 const paymentSelect = {
   id: true,
+  paymentCode: true,
+  paymentNumber: true,
   paymentPlace: true,
   ilsNote: true,
   notes: true,

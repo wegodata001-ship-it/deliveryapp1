@@ -6,8 +6,10 @@ import {
 } from "@/lib/ledger-payment-display";
 import {
   buildLedgerPaymentDetail,
+  formatLedgerPaymentMethodAmount,
   ledgerPaymentExpandLines,
   ledgerPaymentMethodDisplayLines,
+  ledgerPaymentMethodsSummary,
   shouldShowLedgerPaymentMethodSubrows,
   type LedgerPaymentBatchRow,
 } from "@/lib/ledger-payment-detail";
@@ -271,5 +273,36 @@ describe("buildLedgerPaymentDetail", () => {
     const expand = ledgerPaymentExpandLines(detail);
     assert.ok(expand.some((l) => l.label === "סגירת חוב" && l.display.includes("1,529.38")));
     assert.ok(expand.some((l) => l.tone === "commission" && l.display.includes("0.62")));
+  });
+
+  it("summarizes combined methods on one capture and keeps original currency plus USD", () => {
+    const rows: LedgerPaymentBatchRow[] = [
+      batchRow({
+        id: "p-combo",
+        paymentCode: "TR-P-000005",
+        paymentNumber: 5,
+        exchangeRate: { toString: () => "3.6", toNumber: () => 3.6 } as never,
+        methodAllocations: [
+          { method: "CASH", currency: "ILS", sourceAmount: 300, amountUsd: 83.33 },
+          { method: "BANK_TRANSFER", currency: "ILS", sourceAmount: 400, amountUsd: 94.16 },
+          { method: "CREDIT", currency: "ILS", sourceAmount: 100, amountUsd: 27.78 },
+          { method: "CHECK", currency: "ILS", sourceAmount: 200, amountUsd: 55.56 },
+        ],
+      }),
+    ];
+    const detail = buildLedgerPaymentDetail({
+      batchRows: rows,
+      orderNumberById: new Map(),
+    });
+    assert.ok(detail);
+    assert.equal(detail.totalUsd, "260.83");
+    assert.equal(detail.exchangeRate, "3.6000");
+    assert.equal(ledgerPaymentMethodsSummary(detail), "מזומן + צ׳ק + העברה בנקאית + אשראי");
+    const cash = ledgerPaymentMethodDisplayLines(detail).find((m) => m.method === "CASH");
+    assert.ok(cash);
+    const cashAmount = formatLedgerPaymentMethodAmount(cash!, detail.exchangeRate);
+    assert.ok(cashAmount.native.includes("300"));
+    assert.ok(cashAmount.usdEquivalent?.includes("83.33"));
+    assert.equal(cashAmount.rateLabel, "3.6000");
   });
 });

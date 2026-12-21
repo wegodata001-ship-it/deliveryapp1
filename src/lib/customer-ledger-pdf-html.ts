@@ -88,6 +88,7 @@ export function buildCustomerLedgerPdfHtml(params: {
         <td class="col-date"><span class="num">${escapeHtml(formatDisplayDate(r.dateYmd))}</span></td>
         <td class="col-document"><span class="doc-text">${escapeHtml(r.document)}</span></td>
         <td class="col-type">${escapeHtml(r.typeLabel)}</td>
+        <td class="col-methods">${escapeHtml(r.paymentMethods)}</td>
         <td class="col-money">${moneyCell(r.chargeUsd)}</td>
         <td class="col-money">${moneyCell(r.paymentUsd)}</td>
         <td class="col-money">${moneyCell(r.balance)}</td>
@@ -244,10 +245,13 @@ export function buildCustomerLedgerPdfHtml(params: {
       width: 20%;
     }
     .ledger-table .col-type {
-      width: 20%;
+      width: 14%;
+    }
+    .ledger-table .col-methods {
+      width: 16%;
     }
     .ledger-table .col-money {
-      width: 16%;
+      width: 13%;
     }
     .row-zebra td {
       background: #f8fafc;
@@ -310,13 +314,14 @@ export function buildCustomerLedgerPdfHtml(params: {
           <th class="col-date">תאריך</th>
           <th class="col-document">מסמך</th>
           <th class="col-type">סוג</th>
+          <th class="col-methods">אמצעי תשלום</th>
           <th class="col-money">חיוב</th>
           <th class="col-money">תשלום / זיכוי</th>
           <th class="col-money">יתרה לאחר תנועה</th>
           <th class="col-money">נשאר להזמנה</th>
         </tr>
       </thead>
-      <tbody>${tableRows || `<tr><td colspan="7" class="empty-state">אין תנועות בכרטסת</td></tr>`}</tbody>
+      <tbody>${tableRows || `<tr><td colspan="8" class="empty-state">אין תנועות בכרטסת</td></tr>`}</tbody>
     </table>
 
     <section class="summary-row">

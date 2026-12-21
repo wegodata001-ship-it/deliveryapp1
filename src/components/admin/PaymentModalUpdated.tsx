@@ -47,7 +47,6 @@ import { usePaymentIntakePlanningViews } from "@/hooks/usePaymentIntakePlanningV
 import {
   computeOrderOpenDebtUsd,
   derivePaymentBalanceDisplay,
-  formatPaymentBalanceIlsLine,
   formatPaymentBalanceUsdLine,
   type PaymentBalanceDisplay,
 } from "@/lib/order-remaining-debt";
@@ -59,7 +58,14 @@ import {
   paymentIntakeDebtAfterPaymentUsd,
   paymentIntakeDebtBeforePaymentUsd,
 } from "@/lib/payment-intake-customer-debt";
-import { buildCustomerFinancialState } from "@/lib/customer-account-balances-shared";
+import { restoreIntakeOrdersForExistingCapture } from "@/lib/payment-capture-edit-shared";
+import {
+  buildCustomerFinancialState,
+  customerNetBalanceTone,
+  formatCustomerNetBalanceUsd,
+  projectCustomerNetBalanceUsd,
+} from "@/lib/customer-account-balances-shared";
+import { balanceToneFromOpenRemaining, balanceToneFromStatus } from "@/lib/balance-color";
 import {
   buildPaymentPreview,
   computePendingCreditApplyUsd,
@@ -392,17 +398,28 @@ function paymentLinesFromAutoAdjustIntents(
     currency: "USD" | "ILS";
     amountNative: number;
   }>,
+  draftLines: PaymentLine[] = [],
 ): PaymentLine[] {
   return intents
     .filter((intent) => intent.amountNative > 0)
-    .map((intent) => ({
-      ...createDefaultPaymentLine(newLineId()),
-      usdAmount: intent.currency === "USD" ? intent.amountNative : "",
-      ilsAmount: intent.currency === "ILS" ? intent.amountNative : "",
-      paymentMethod: intent.method,
-      usdPaymentMethod: intent.method,
-      ilsPaymentMethod: intent.method,
-    }));
+    .map((intent) => {
+      const match = draftLines.find((line) => {
+        const method = (line.paymentMethod ?? line.usdPaymentMethod ?? line.ilsPaymentMethod ?? "").trim();
+        if (method !== intent.method) return false;
+        if (intent.currency === "USD") return typeof line.usdAmount === "number" && line.usdAmount > 0;
+        return typeof line.ilsAmount === "number" && line.ilsAmount > 0;
+      });
+      return {
+        ...createDefaultPaymentLine(newLineId()),
+        ...(match ?? {}),
+        id: newLineId(),
+        usdAmount: intent.currency === "USD" ? intent.amountNative : "",
+        ilsAmount: intent.currency === "ILS" ? intent.amountNative : "",
+        paymentMethod: intent.method,
+        usdPaymentMethod: intent.method,
+        ilsPaymentMethod: intent.method,
+      };
+    });
 }
 
 type Props = {
@@ -442,6 +459,7 @@ type PaymentEntryResponse = {
     phone: string;
   };
   lines: PaymentLine[];
+  orderAllocations?: Array<{ orderId: string; amountUsd: number; method: string | null }>;
 };
 
 /** קליטה חדשה — עדיין אין שורת DB; השרת מקצה קוד מספרי לפני שמירה */
@@ -1274,14 +1292,29 @@ export function PaymentModalUpdated({
   /** בדיקות חריגה/יתרה חיות — לתצוגה בלבד (לא רק בזמן שמירה) */
   const liveIntakeDevRows = useMemo(() => {
     if (!customer || (isHistoricalPaymentView ? false : paymentApplyUsd <= 0.005)) return [];
+    const deviationOrders =
+      isExistingPayment && (loadedPayment.orderAllocations?.length ?? 0) > 0
+        ? restoreIntakeOrdersForExistingCapture(orders, loadedPayment.orderAllocations ?? [])
+        : orders;
     return computeIntakeSaveDeviations({
-      orders,
+      orders: deviationOrders,
       includedOrderIds: includedIds,
       enteredByBucket: buildEnteredByBucket(liveFormKpis),
       formRateN: rateN,
-      totalPaymentUsd: paymentApplyUsd,
+      totalPaymentUsd: isExistingPayment ? totals.totalUsd : paymentApplyUsd,
     });
-  }, [customer, orders, includedIds, liveFormKpis, rateN, paymentApplyUsd, isHistoricalPaymentView]);
+  }, [
+    customer,
+    orders,
+    includedIds,
+    liveFormKpis,
+    rateN,
+    paymentApplyUsd,
+    isHistoricalPaymentView,
+    isExistingPayment,
+    loadedPayment.orderAllocations,
+    totals.totalUsd,
+  ]);
 
   const hasMethodMismatchLive = useMemo(
     () => intakeHasMethodMismatch(liveIntakeDevRows),
@@ -1373,17 +1406,35 @@ export function PaymentModalUpdated({
     ],
   );
 
-  const accountStatusDisplay = useMemo((): PaymentBalanceDisplay => {
-    const remaining = remainderAfterCreditApplyUsd;
-    return {
-      state: remaining > 0.01 ? "debt" : "cleared",
-      title: "נשאר לתשלום",
-      statusHint: remaining > 0.01 ? undefined : "אין יתרה פתוחה",
-      balanceUsdSigned: remaining,
-      displayUsd: remaining,
-      displayIls: convertDebtUsdToIlsIncludingVat(remaining, rateN),
-    };
-  }, [remainderAfterCreditApplyUsd, rateN]);
+  /** יתרת לקוח נטו אחרי התשלום — SSOT, כולל זכות קודמת וקיזוז */
+  const customerNetBalanceUsd = useMemo(() => {
+    const applyUsd = isHistoricalPaymentView
+      ? 0
+      : isExistingPayment
+        ? paymentApplyUsd
+        : totals.totalUsd;
+    return projectCustomerNetBalanceUsd({
+      openDebtUsd: customerBalanceResetPending ? 0 : Number(customerOpenDebtSignedUsd) || 0,
+      availableCreditUsd: displayCreditBalanceUsd,
+      applyUsd,
+    });
+  }, [
+    isHistoricalPaymentView,
+    isExistingPayment,
+    paymentApplyUsd,
+    totals.totalUsd,
+    customerBalanceResetPending,
+    customerOpenDebtSignedUsd,
+    displayCreditBalanceUsd,
+  ]);
+
+  const customerNetBalanceToneValue = customerNetBalanceTone(customerNetBalanceUsd);
+  const customerNetBalanceUsdText = formatCustomerNetBalanceUsd(customerNetBalanceUsd);
+  const customerNetBalanceIls = convertDebtUsdToIlsIncludingVat(Math.abs(customerNetBalanceUsd), rateN);
+  const customerNetBalanceIlsText =
+    Math.abs(customerNetBalanceUsd) <= 0.01
+      ? formatIlsDisplay(0)
+      : `${customerNetBalanceUsd > 0 ? "+" : "-"}${formatIlsDisplay(customerNetBalanceIls)} כולל מע״מ`;
 
   /** תצוגה חיה — יתרה לאחר הקצאת התשלום (חתום: שלילי = עודף) */
   const openDebtAfterPaymentPreview = useMemo(() => {
@@ -1410,7 +1461,7 @@ export function PaymentModalUpdated({
       currentOpenBalance,
       enteredPaymentAmount,
       remainingAfterPayment,
-      paymentBalanceDisplay: accountStatusDisplay,
+      customerNetBalanceUsd,
       openCommissionUsd,
       afterCommissionUsd,
     };
@@ -1421,12 +1472,23 @@ export function PaymentModalUpdated({
     isExistingPayment,
     isHistoricalPaymentView,
     paymentBalanceSignedUsd,
-    paymentBalanceDisplay,
-    accountStatusDisplay,
+    customerNetBalanceUsd,
     orders,
   ]);
 
-  const intakeStripOpenDebtUsd = customerOpenDebtDisplayUsd;
+  const intakeStripOpenDebtUsd = isHistoricalPaymentView
+    ? customerOpenDebtDisplayUsd
+    : customerNetBalanceUsd < -0.01
+      ? roundMoney2(-customerNetBalanceUsd)
+      : 0;
+  const headerProjectedCreditUsd = isHistoricalPaymentView
+    ? displayCreditBalanceUsd
+    : customerNetBalanceUsd > 0.01
+      ? roundMoney2(customerNetBalanceUsd)
+      : displayCreditBalanceAfterApplyUsd;
+  const headerProjectedTone = isHistoricalPaymentView
+    ? customerFinancial.tone
+    : customerNetBalanceToneValue;
 
   /**
    * שורות חוסמות לתצוגה — אמצעי / שער.
@@ -2998,11 +3060,20 @@ export function PaymentModalUpdated({
     // חוק עסקי ראשון — אמצעי התשלום המתוכננים מחייבים.
     // אין העברת חוב בין אמצעים; שינוי אמצעי — רק במסך אמצעי מתוכננים.
     // עודף אמיתי לאחר סגירת כל החוב — חלון ייעודי.
+    let existingAllocations = loadedPayment.orderAllocations ?? [];
+    if (isExistingPayment && existingAllocations.length === 0 && savedCapturePaymentId) {
+      const freshEntry = await fetchPaymentEntryClient(savedCapturePaymentId, { forceNetwork: true });
+      existingAllocations = freshEntry?.orderAllocations ?? [];
+    }
+    const methodGateOrders =
+      isExistingPayment && existingAllocations.length > 0
+        ? restoreIntakeOrdersForExistingCapture(orders, existingAllocations)
+        : orders;
     const methodGate = classifyMethodIntakeGate({
-      orders,
+      orders: methodGateOrders,
       includedOrderIds: includedIds,
       enteredByBucket: buildEnteredByBucket(liveFormKpis),
-      totalPaymentUsd: paymentApplyUsd,
+      totalPaymentUsd: isExistingPayment ? saveTotals.totalUsd : paymentApplyUsd,
     });
     // תשלום יתר שאושר (commission/credit) + כיסוי מלא של החוב:
     // excess על אמצעי נספג כעודף ולא כחריגת חלוקה. DEBT_TRANSFER עדיין נחסם.
@@ -3057,8 +3128,11 @@ export function PaymentModalUpdated({
     // let the server attempt allocation rather than blocking here with a misleading error.
     // מסלול יתרת זכות / עמלות לעודף — לא חוסמים כאן: השרת מקצה לחוב ושומר עודף בנפרד.
     const hasOpenOrders = bases.some((b) => orderLedgerBalanceUsd(b) > 0.02);
+    const noOpenDebt = (customerOpenDebtDisplayUsd ?? 0) <= 0.02;
     const surplusPath =
-      surplusDisposition === "credit" || surplusDisposition === "commission";
+      surplusDisposition === "credit" ||
+      surplusDisposition === "commission" ||
+      noOpenDebt;
     if (!hasAlloc && !hasOpenOrders && !surplusPath) {
       setSaveErr("לא נמצאו הזמנות עם יתרת חוב פתוחה — ייתכן שהמסמך כבר שולם במלואו");
       return { ok: false };
@@ -3089,10 +3163,15 @@ export function PaymentModalUpdated({
       draftNameAr: draftCustomer.nameAr.trim() || null,
       draftNameEn: draftCustomer.nameEn.trim() || null,
       draftPhone: draftCustomer.phone.trim() || null,
-      deferSurplusDisposition: !surplusDisposition,
-      saveSurplusAsCredit: surplusDisposition === "credit",
-      surplusDisposition: surplusDisposition ?? null,
+      deferSurplusDisposition: !surplusDisposition && (customerOpenDebtDisplayUsd ?? 0) > 0.02,
+      saveSurplusAsCredit:
+        surplusDisposition === "credit" ||
+        (!surplusDisposition && (customerOpenDebtDisplayUsd ?? 0) <= 0.02),
+      surplusDisposition:
+        surplusDisposition ??
+        ((customerOpenDebtDisplayUsd ?? 0) <= 0.02 ? "credit" : null),
       autoAdjustIntents: options?.autoAdjustIntents ?? null,
+      existingPaymentId: isExistingPayment ? savedCapturePaymentId : null,
     });
     } catch (error) {
       saveLockRef.current = false;
@@ -3245,6 +3324,8 @@ export function PaymentModalUpdated({
         paymentCode: primaryPaymentCode,
       }));
       setPreviewPaymentCode(primaryPaymentCode);
+      // הספרים כבר כוללים את השמירה. בלי baseline הסכום בטופס מוחל שוב ויתרת הזכות מוכפלת.
+      setSavedBaselinePaymentTotalUsd(roundMoney2(saveTotals.totalUsd));
     }
     syncBaselineSoon();
 
@@ -3278,6 +3359,7 @@ export function PaymentModalUpdated({
     setCommissionResetIds([]);
     setSaveErr(null);
     setLoadedPayment(createNewCaptureLoadedPayment(savedCode, intakeWeekCode));
+    setSavedBaselinePaymentTotalUsd(0);
     setDocDraftKey(makeDocDraftKey());
     syncBaselineSoon();
     focusFirstAmountInput();
@@ -3581,6 +3663,14 @@ export function PaymentModalUpdated({
   }
 
   async function onSaveAndNew() {
+    if ((customerOpenDebtDisplayUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
+      saveAfterOverageRef.current = "new";
+      const creditSave = await performSave("credit");
+      if (!creditSave.ok) return;
+      saveAfterOverageRef.current = null;
+      await finishAfterSuccessfulSave("new", creditSave);
+      return;
+    }
     const overagePreview = buildInlineOveragePreview();
     if (overagePreview) {
       if (!openInlineOverageModal("new")) {
@@ -3604,6 +3694,14 @@ export function PaymentModalUpdated({
    * זהו ה־flow הסופי / רגיל.
    */
   async function onSaveAndClose() {
+    if ((customerOpenDebtDisplayUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
+      saveAfterOverageRef.current = "close";
+      const creditSave = await performSave("credit");
+      if (!creditSave.ok) return;
+      saveAfterOverageRef.current = null;
+      await finishAfterSuccessfulSave("close", creditSave);
+      return;
+    }
     const overagePreview = buildInlineOveragePreview();
     if (overagePreview) {
       if (!openInlineOverageModal("close")) {
@@ -3643,7 +3741,7 @@ export function PaymentModalUpdated({
       onToast(
         disposition === "credit"
           ? `${formatOverpaymentUsdSigned(overagePreview?.surplusUsd ?? 0)} נשמרו כיתרת זכות`
-          : `${formatPaymentBalanceUsdLine(openDebtAfterPaymentPreview.paymentBalanceDisplay)} נוספו לעמלות`,
+          : `${formatPaymentBalanceUsdLine(paymentBalanceDisplay)} נוספו לעמלות`,
       );
       await loadPayment(res.primaryPaymentId, { forceNetwork: true });
       await loadCustomerWorkspaceInBackground(customer.id, undefined, {
@@ -4263,11 +4361,9 @@ export function PaymentModalUpdated({
                           className={[
                             "payment-modal-cust-summary__total",
                             "payment-modal-cust-summary__total--balance",
-                            customerFinancial.tone === "credit"
-                              ? "payment-modal-cust-summary__total--balance-credit"
-                              : customerFinancial.tone === "debt"
-                                ? "payment-modal-cust-summary__total--balance-debt"
-                                : "payment-modal-cust-summary__total--balance-zero",
+                            balanceToneFromOpenRemaining(intakeStripOpenDebtUsd) === "debt"
+                              ? "payment-modal-cust-summary__total--balance-debt"
+                              : "payment-modal-cust-summary__total--balance-zero",
                           ].join(" ")}
                         >
                           <Scale size={16} strokeWidth={1.75} aria-hidden />
@@ -4278,7 +4374,7 @@ export function PaymentModalUpdated({
                             {fmtUsdDisplay(intakeStripOpenDebtUsd)}
                           </strong>
                         </div>
-                        <div className="payment-modal-cust-summary__total payment-modal-cust-summary__total--credit">
+                        <div className={headerProjectedCreditUsd > 0.01 ? "payment-modal-cust-summary__total payment-modal-cust-summary__total--credit" : "payment-modal-cust-summary__total payment-modal-cust-summary__total--credit-zero"}>
                           <Wallet size={16} strokeWidth={1.75} aria-hidden />
                           <span className="payment-modal-cust-summary__total-k">יתרת זכות:</span>
                           <button
@@ -4289,7 +4385,7 @@ export function PaymentModalUpdated({
                             aria-label="פירוט יתרת זכות"
                             disabled={!customer?.id}
                           >
-                            +{fmtUsdDisplay(displayCreditBalanceAfterApplyUsd)}
+                            +{fmtUsdDisplay(headerProjectedCreditUsd)}
                           </button>
                           {customerHasCredit && !isHistoricalPaymentView ? (
                             <button
@@ -4310,7 +4406,7 @@ export function PaymentModalUpdated({
                                 pendingCreditApplyUsd > 0.01
                                   ? "בטל שימוש ביתרת זכות"
                                   : canUseExistingCredit
-                                    ? `השתמש ביתרת זכות $${fmtUsdDisplay(creditAvailableForResetUsd)}`
+                                    ? `השתמש ביתרת זכות ${fmtUsdDisplay(creditAvailableForResetUsd)}`
                                     : "אין סכום לכיסוי ביתרת זכות"
                               }
                             >
@@ -4318,20 +4414,22 @@ export function PaymentModalUpdated({
                             </button>
                           ) : null}
                         </div>
-                        {customerFinancial.tone !== "credit" ? (
                         <div
                           className={[
                             "payment-modal-cust-summary__total",
                             "payment-modal-cust-summary__total--status",
-                            `payment-modal-cust-summary__total--status-${customerFinancial.tone}`,
+                            `payment-modal-cust-summary__total--status-${balanceToneFromStatus(headerProjectedTone)}`,
                           ].join(" ")}
                         >
                           <span className="payment-modal-cust-summary__total-k">מצב:</span>
                           <strong className="payment-modal-cust-summary__total-v" dir="ltr">
-                            {customerFinancial.headline}
+                            {headerProjectedTone === "credit"
+                              ? `יתרת זכות ${formatCustomerNetBalanceUsd(Math.max(0, customerNetBalanceUsd))}`
+                              : headerProjectedTone === "debt"
+                                ? `חוב ${formatCustomerNetBalanceUsd(customerNetBalanceUsd).replace("-", "")}`
+                                : "מאוזן"}
                           </strong>
                         </div>
-                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -4627,17 +4725,21 @@ export function PaymentModalUpdated({
                       סה״כ שמור <strong dir="ltr">{fmtUsdDisplay(totals.totalUsd)}</strong>
                       {" · "}
                       סטטוס: בוצע
-                      {customerOpenDebtDisplayUsd > 0.01 ? (
+                      {customerNetBalanceUsd < -0.01 ? (
                         <>
                           {" · "}
-                          חוב נוכחי <strong dir="ltr">{fmtUsdDisplay(customerOpenDebtDisplayUsd)}</strong>
+                          חוב נוכחי{" "}
+                          <strong dir="ltr">{formatCustomerNetBalanceUsd(customerNetBalanceUsd)}</strong>
+                        </>
+                      ) : customerNetBalanceUsd > 0.01 ? (
+                        <>
+                          {" · "}
+                          יתרת זכות{" "}
+                          <strong dir="ltr">{formatCustomerNetBalanceUsd(customerNetBalanceUsd)}</strong>
                         </>
                       ) : (
-                        <> · אין חוב פתוח</>
+                        <> · מאוזן $0.00</>
                       )}
-                      {" · "}
-                      יתרת זכות{" "}
-                      <strong dir="ltr">+{fmtUsdDisplay(displayCreditBalanceUsd)}</strong>
                     </span>
                   </div>
                 ) : (
@@ -4667,7 +4769,7 @@ export function PaymentModalUpdated({
                     <AnimatedMoneyValue
                       className="payment-balance-summary__v payment-balance-summary__v--current"
                       dir="ltr"
-                      value={`$${fmtUsdDisplay(openDebtAfterPaymentPreview.currentOpenBalance)}`}
+                      value={fmtUsdDisplay(openDebtAfterPaymentPreview.currentOpenBalance)}
                     />
                     <button
                       type="button"
@@ -4686,23 +4788,21 @@ export function PaymentModalUpdated({
                     <AnimatedMoneyValue
                       className="payment-balance-summary__v payment-balance-summary__v--entered"
                       dir="ltr"
-                      value={`$${fmtUsdDisplay(openDebtAfterPaymentPreview.enteredPaymentAmount)}`}
+                      value={fmtUsdDisplay(openDebtAfterPaymentPreview.enteredPaymentAmount)}
                     />
                   </span>
                   <span className="payment-balance-summary__sep" aria-hidden>
                     •
                   </span>
                   <span className="payment-balance-summary__item">
-                    <span className="payment-balance-summary__k">
-                      {openDebtAfterPaymentPreview.paymentBalanceDisplay.title}:
-                    </span>
+                    <span className="payment-balance-summary__k">יתרת לקוח:</span>
                     <span
                       className={[
                         "payment-balance-summary__balance-duo",
-                        openDebtAfterPaymentPreview.paymentBalanceDisplay.state === "debt"
+                        customerNetBalanceToneValue === "debt"
                           ? "payment-balance-summary__balance-duo--debt"
-                          : openDebtAfterPaymentPreview.paymentBalanceDisplay.state === "credit"
-                            ? "payment-balance-summary__balance-duo--cleared"
+                          : customerNetBalanceToneValue === "credit"
+                            ? "payment-balance-summary__balance-duo--credit"
                             : "payment-balance-summary__balance-duo--cleared",
                       ].join(" ")}
                       dir="ltr"
@@ -4710,23 +4810,14 @@ export function PaymentModalUpdated({
                       <AnimatedMoneyValue
                         className="payment-balance-summary__v payment-balance-summary__v--hero"
                         dir="ltr"
-                        value={formatPaymentBalanceUsdLine(
-                          openDebtAfterPaymentPreview.paymentBalanceDisplay,
-                        )}
+                        value={customerNetBalanceUsdText}
                       />
                       <AnimatedMoneyValue
                         className="payment-balance-summary__v payment-balance-summary__v--ils"
                         dir="ltr"
-                        value={formatPaymentBalanceIlsLine(
-                          openDebtAfterPaymentPreview.paymentBalanceDisplay,
-                        )}
+                        value={customerNetBalanceIlsText}
                       />
                     </span>
-                    {openDebtAfterPaymentPreview.paymentBalanceDisplay.statusHint ? (
-                      <span className="payment-balance-summary__status-hint">
-                        {openDebtAfterPaymentPreview.paymentBalanceDisplay.statusHint}
-                      </span>
-                    ) : null}
                     {showInlineOverpaymentBtn ? (
                       <button
                         type="button"
@@ -4993,7 +5084,7 @@ export function PaymentModalUpdated({
                     openDebtUsd={customerOpenDebtDisplayUsd}
                     commissionUsd={displayCommissionBalanceUsd}
                     onOpenDebtClick={() => setDebtBreakdownOpen(true)}
-                    paymentBalanceDisplay={accountStatusDisplay}
+                    customerNetBalanceUsd={customerNetBalanceUsd}
                     overpaymentUsd={paymentPreview.projectedOverpayment}
                     historicalPaymentView={isHistoricalPaymentView}
                     lines={payments}
@@ -5109,7 +5200,7 @@ export function PaymentModalUpdated({
                     draftPaymentLines={payments}
                     onClose={() => setAutoAdjustOpen(false)}
                     onApplied={async (result) => {
-                      const nextLines = paymentLinesFromAutoAdjustIntents(result.intents);
+                      const nextLines = paymentLinesFromAutoAdjustIntents(result.intents, payments);
                       if (nextLines.length > 0) setPayments(nextLines);
                       if (result.hasOverpayment && result.surplusDisposition) {
                         const saved = await performSave(result.surplusDisposition, {

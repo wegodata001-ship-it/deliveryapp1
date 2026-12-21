@@ -2,6 +2,7 @@ import type { CustomerLedgerPayload, CustomerLedgerRow } from "@/app/admin/captu
 import { parseBalanceAmountString } from "@/lib/customer-balance";
 import {
   ledgerPaymentExpandLines,
+  ledgerPaymentMethodsSummary,
   shouldShowLedgerPaymentMethodSubrows,
 } from "@/lib/ledger-payment-detail";
 import { formatLedgerPaymentTotalUsd } from "@/lib/ledger-payment-display";
@@ -34,6 +35,7 @@ export type LedgerExportTableRow = {
   dateYmd: string;
   document: string;
   typeLabel: string;
+  paymentMethods: string;
   chargeUsd: string;
   paymentUsd: string;
   balance: string;
@@ -44,11 +46,12 @@ export type LedgerExportTableRow = {
   isPaymentDetailSection?: boolean;
 };
 
-/** סדר עמודות בגיליון Excel: תאריך | מסמך | סוג | חיוב | תשלום | יתרה לאחר תנועה | נשאר להזמנה */
+/** סדר עמודות בגיליון Excel: תאריך | מסמך | סוג | אמצעי תשלום | חיוב | תשלום | יתרה לאחר תנועה | נשאר להזמנה */
 export const LEDGER_EXPORT_HEADERS = [
   "תאריך",
   "מסמך",
   "סוג",
+  "אמצעי תשלום",
   "חיוב לקוח ($)",
   "תשלום/זיכוי ($)",
   "יתרה לאחר תנועה ($)",
@@ -147,6 +150,7 @@ function pushPaymentDetailExportRows(out: LedgerExportTableRow[], row: CustomerL
       dateYmd: "",
       document: "",
       typeLabel: `${line.label}:`,
+      paymentMethods: "—",
       chargeUsd: "—",
       paymentUsd: line.display,
       balance: "—",
@@ -159,6 +163,7 @@ function pushPaymentDetailExportRows(out: LedgerExportTableRow[], row: CustomerL
     dateYmd: "",
     document: "",
     typeLabel: 'סה"כ תשלום:',
+    paymentMethods: "—",
     chargeUsd: "—",
     paymentUsd: formatLedgerPaymentTotalUsd(detail.totalUsd),
     balance: "—",
@@ -176,6 +181,7 @@ function pushOrderCancelDetailExportRows(out: LedgerExportTableRow[], row: Custo
       dateYmd: "",
       document: target === "document" ? value : "",
       typeLabel: label,
+      paymentMethods: "—",
       chargeUsd: "—",
       paymentUsd: target === "payment" ? value : "—",
       balance: target === "balance" ? value : "—",
@@ -200,6 +206,7 @@ function pushBalanceResetDetailExportRows(out: LedgerExportTableRow[], row: Cust
       dateYmd: "",
       document: value,
       typeLabel: label,
+      paymentMethods: "—",
       chargeUsd: "—",
       paymentUsd: "—",
       balance: "—",
@@ -233,6 +240,7 @@ function pushOrderUpdateDetailExportRows(out: LedgerExportTableRow[], row: Custo
       dateYmd: "",
       document: value,
       typeLabel: label,
+      paymentMethods: "—",
       chargeUsd: "—",
       paymentUsd: "—",
       balance: "—",
@@ -277,6 +285,8 @@ export function buildLedgerExportTableRows(
       dateYmd: r.dateYmd,
       document: r.document,
       typeLabel: r.typeLabel,
+      paymentMethods:
+        r.kind === "PAYMENT" && r.paymentDetail ? ledgerPaymentMethodsSummary(r.paymentDetail) : "—",
       chargeUsd: formatChargeCell(r),
       paymentUsd: formatPaymentCell(r),
       balance: formatLedgerRunningBalance(r.balanceUsd),
@@ -481,6 +491,7 @@ export async function exportCustomerLedgerExcel(
       r.dateYmd,
       r.document,
       r.typeLabel,
+      r.paymentMethods,
       r.chargeUsd,
       r.paymentUsd,
       r.balance,
@@ -511,7 +522,7 @@ export async function exportCustomerLedgerExcel(
   setCellStyle(11, 0, { ...kpiLabelStyle, fill: { fgColor: { rgb: "EFF6FF" } } });
   setCellStyle(11, 1, { ...kpiValueStyle, font: { bold: true, sz: 11, color: { rgb: "1D4ED8" } } });
 
-  for (let c = 0; c < 7; c++) setCellStyle(headRow, c, tableHeadStyle);
+  for (let c = 0; c < LEDGER_EXPORT_HEADERS.length; c++) setCellStyle(headRow, c, tableHeadStyle);
   const detailSectionStyle = {
     ...tableCellStyle,
     font: { bold: true, sz: 9, color: { rgb: "475569" } },
@@ -534,13 +545,14 @@ export async function exportCustomerLedgerExcel(
           : i % 2 === 1
             ? zebraStyle
             : tableCellStyle;
-    for (let c = 0; c < 7; c++) setCellStyle(dataStart + i, c, style);
+    for (let c = 0; c < LEDGER_EXPORT_HEADERS.length; c++) setCellStyle(dataStart + i, c, style);
   }
 
   ws["!cols"] = [
     { wch: 12 },
     { wch: 24 },
     { wch: 14 },
+    { wch: 28 },
     { wch: 12 },
     { wch: 12 },
     { wch: 20 },

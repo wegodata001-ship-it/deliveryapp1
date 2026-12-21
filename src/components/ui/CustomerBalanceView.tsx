@@ -44,7 +44,7 @@ function resolveView(props: Props): CustomerBalanceDisplayView {
   return formatFromInternalSignedString(props.internalSignedRaw, props.currency ?? "ILS");
 }
 
-/** תצוגת יתרה אחידה: חוב פתוח (אדום) / יתרת זכות (ירוק) / מאוזן (אפור) */
+/** תצוגת יתרה אחידה: חוב פתוח (אדום) / יתרת זכות (ירוק) / מאוזן (כחול) */
 export function CustomerBalanceView(props: Props) {
   const view = resolveView(props);
   const compact = "compact" in props && props.compact;

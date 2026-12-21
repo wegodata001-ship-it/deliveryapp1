@@ -1,0 +1,20 @@
+---
+description: Payment intake must keep overpayment credit, all methods, and no-order receipts
+alwaysApply: true
+---
+
+# Payment intake
+
+- Overpayment is customer credit. Do not display `$0.00` or מאוזן when the payment exceeds the debt.
+- Use `projectCustomerNetBalanceUsd` for preview, save, reload, ledger, and balances.
+- Compare amounts in the same currency before conversion.
+- Auto-match must include cash, bank transfer, credit, checks, other methods, and combinations.
+- Allow payment intake with no orders or no open debt. Record credit. Do not create a fake order.
+- Do not drop credit, check, or combined methods from totals, save, reload, ledger, or cash-flow control. Reloading a saved capture must restore the saved method.
+- FIFO siblings share `paymentNumber`. Count the intake once from the primary method allocations.
+- Editing a saved payment replaces that same capture after restoring the debt it already closed.
+- Cancelling a payment restores order method remaining for that capture.
+- Order method paid follows that order's payment rows, not the full intake on the primary payment.
+- After save, treat the form as the saved capture and set the saved baseline to the saved total. Do not apply the same draft amount again on refreshed books.
+- Ledger running balance counts each capture once. A no-order STANDARD receipt already includes the credit; do not add the matching CUSTOMER_CREDIT row again. Overpayment after order allocation still adds the separate credit surplus.
+- Balances payment totals count a no-order STANDARD receipt once. Do not add the same amount again from available credit.

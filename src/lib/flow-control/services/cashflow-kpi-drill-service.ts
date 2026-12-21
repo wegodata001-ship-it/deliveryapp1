@@ -15,6 +15,10 @@ import {
   getFlowPaymentReceiptSummaryParts,
   type CashflowReceiptSummaryBucket,
 } from "@/lib/flow-control/flow-calculation-service";
+import {
+  captureKeysWithMethodAllocations,
+  shouldContributePaymentToFlowIntake,
+} from "@/lib/payment-intake-capture-key";
 import { loadTurkeyBalanceForWeek } from "@/lib/flow-control/turkey-transfer-balance-service";
 import { buildTurkeyClosingWaterfall } from "@/lib/flow-control/services/net-available-breakdown.shared";
 import { TURKEY_MOVEMENT_TYPE_LABELS } from "@/lib/flow-control/turkey-transfer-balance-types";
@@ -128,7 +132,8 @@ async function loadPaymentIntakeDrill(weeks: string[]): Promise<CashflowKpiDrill
   });
 
   let total = 0;
-  const rows: CashflowKpiDrillRow[] = payments.map((p) => {
+  const intakeWithAlloc = captureKeysWithMethodAllocations(payments);
+  const rows: CashflowKpiDrillRow[] = payments.filter((p) => shouldContributePaymentToFlowIntake(p, intakeWithAlloc)).map((p) => {
     const ils = paymentRowReceivedIls(p);
     total += ils;
     const method =
@@ -299,6 +304,7 @@ async function loadReceiptSummaryBucketDrill(
     select: {
       id: true,
       paymentCode: true,
+      paymentNumber: true,
       weekCode: true,
       amountIls: true,
       amountUsd: true,
@@ -326,8 +332,10 @@ async function loadReceiptSummaryBucketDrill(
 
   let totalUsd = 0;
   const rows: CashflowKpiDrillRow[] = [];
+  const bucketWithAlloc = captureKeysWithMethodAllocations(payments);
 
   for (const p of payments) {
+    if (!shouldContributePaymentToFlowIntake(p, bucketWithAlloc)) continue;
     const parts = getFlowPaymentReceiptSummaryParts(p).filter((part) => part.bucket === bucket);
     if (parts.length === 0) continue;
 
@@ -490,6 +498,7 @@ async function loadReceipts(weeks: string[]): Promise<CashflowKpiDrillResult> {
     select: {
       id: true,
       paymentCode: true,
+      paymentNumber: true,
       weekCode: true,
       amountIls: true,
       amountUsd: true,
@@ -512,7 +521,8 @@ async function loadReceipts(weeks: string[]): Promise<CashflowKpiDrillResult> {
   });
 
   let total = 0;
-  const rows: CashflowKpiDrillRow[] = payments.map((p) => {
+  const receiptsWithAlloc = captureKeysWithMethodAllocations(payments);
+  const rows: CashflowKpiDrillRow[] = payments.filter((p) => shouldContributePaymentToFlowIntake(p, receiptsWithAlloc)).map((p) => {
     const ils = paymentRowReceivedIls(p);
     total += ils;
     const method =
@@ -570,6 +580,7 @@ async function loadOtherDrill(weeks: string[]): Promise<CashflowKpiDrillResult> 
     select: {
       id: true,
       paymentCode: true,
+      paymentNumber: true,
       weekCode: true,
       amountIls: true,
       amountUsd: true,
@@ -594,8 +605,10 @@ async function loadOtherDrill(weeks: string[]): Promise<CashflowKpiDrillResult> 
   let totalIls = 0;
   let totalUsd = 0;
   const rows: CashflowKpiDrillRow[] = [];
+  const otherWithAlloc = captureKeysWithMethodAllocations(payments);
 
   for (const p of payments) {
+    if (!shouldContributePaymentToFlowIntake(p, otherWithAlloc)) continue;
     const customer = p.customer
       ? primaryCustomerDisplayName({
           nameAr: p.customer.nameAr,
@@ -706,6 +719,9 @@ async function loadReceiptMethodDrill(
       OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w)),
     },
     select: {
+      id: true,
+      paymentCode: true,
+      paymentNumber: true,
       weekCode: true,
       amountIls: true,
       amountUsd: true,
@@ -721,7 +737,9 @@ async function loadReceiptMethodDrill(
   });
 
   const agg = new Map<string, { week: string; dateYmd: string; amount: number }>();
+  const withAlloc = captureKeysWithMethodAllocations(payments);
   for (const p of payments) {
+    if (!shouldContributePaymentToFlowIntake(p, withAlloc)) continue;
     const day = paymentDayKeyJerusalem(p);
     const week = (p.weekCode || "").trim();
     if (!week) continue;
@@ -797,6 +815,9 @@ async function loadTurkeyReceiptsDrill(weeks: string[]): Promise<CashflowKpiDril
       OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w)),
     },
     select: {
+      id: true,
+      paymentCode: true,
+      paymentNumber: true,
       weekCode: true,
       amountIls: true,
       amountUsd: true,
@@ -817,7 +838,9 @@ async function loadTurkeyReceiptsDrill(weeks: string[]): Promise<CashflowKpiDril
     { week: string; dateYmd: string; channel: CashControlChannel; amount: number }
   >();
 
+  const turkeyWithAlloc = captureKeysWithMethodAllocations(payments);
   for (const p of payments) {
+    if (!shouldContributePaymentToFlowIntake(p, turkeyWithAlloc)) continue;
     const day = paymentDayKeyJerusalem(p);
     const week = (p.weekCode || "").trim();
     if (!week) continue;

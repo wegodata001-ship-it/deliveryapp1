@@ -1,57 +1,60 @@
 "use client";
 
 /**
- * כרטיס יתרת חוב / שולם במלואו / עודף — תצוגה בלבד.
- * USD גדול; ₪ שווי קטן מתחת. מקבל display מוכן מ-derivePaymentBalanceDisplay.
+ * כרטיס יתרת לקוח בקליטת תשלום — תצוגה בלבד.
+ * המספר מגיע מ-projectCustomerNetBalanceUsd / formatCustomerNetBalanceUsd.
  */
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
 import {
-  formatPaymentBalanceIlsLine,
-  formatPaymentBalanceUsdLine,
-  type PaymentBalanceDisplay,
-} from "@/lib/order-remaining-debt";
+  customerNetBalanceTone,
+  formatCustomerNetBalanceUsd,
+} from "@/lib/customer-account-balances-shared";
+import { balanceAmountClass } from "@/lib/balance-color";
+import { convertDebtUsdToIlsIncludingVat } from "@/lib/usd-balance-ils-vat";
+import { formatIlsDisplay } from "@/lib/money-format";
 
 type Props = {
-  display: PaymentBalanceDisplay;
+  netBalanceUsd: number;
+  exchangeRate: number;
 };
 
-export function RemainingToPayCard({ display }: Props) {
-  const { state, title, statusHint } = display;
-  const usdLine = formatPaymentBalanceUsdLine(display);
-  const ilsLine = formatPaymentBalanceIlsLine(display);
+function formatSignedIls(netBalanceUsd: number, exchangeRate: number): string {
+  const net = Number(netBalanceUsd) || 0;
+  const ils = convertDebtUsdToIlsIncludingVat(Math.abs(net), exchangeRate);
+  if (Math.abs(net) <= 0.01) return formatIlsDisplay(0);
+  const body = `${formatIlsDisplay(ils)} כולל מע״מ`;
+  return net > 0 ? `+${body}` : `-${body}`;
+}
+
+export function RemainingToPayCard({ netBalanceUsd, exchangeRate }: Props) {
+  const tone = customerNetBalanceTone(netBalanceUsd);
+  const usdLine = formatCustomerNetBalanceUsd(netBalanceUsd);
+  const ilsLine = formatSignedIls(netBalanceUsd, exchangeRate);
+  const hint = tone === "credit" ? "יתרת זכות" : tone === "debt" ? "יתרת חוב" : "מאוזן";
 
   return (
     <div
       className={[
         "payment-modal-live-kpi",
         "payment-remaining-to-pay",
-        state === "debt" ? "payment-remaining-to-pay--due" : "payment-remaining-to-pay--ok",
-      ]
-        .filter(Boolean)
-        .join(" ")}
+        `payment-remaining-to-pay--${tone}`,
+      ].join(" ")}
       role="status"
-      aria-label={statusHint ? `${title} — ${statusHint}` : title}
+      aria-label={`יתרת לקוח — ${hint}`}
     >
-      <div className="payment-modal-live-kpi__lbl">{title}</div>
+      <div className="payment-modal-live-kpi__lbl">יתרת לקוח</div>
       <AnimatedMoneyValue
-        className={[
-          "payment-modal-live-kpi__hero-v",
-          state === "debt"
-            ? "payment-modal-live-kpi__hero-v--due"
-            : "payment-modal-live-kpi__hero-v--ok",
-        ].join(" ")}
+        className={balanceAmountClass(tone, "payment-modal-live-kpi__hero-v")}
         dir="ltr"
         value={usdLine}
       />
       <div className="payment-modal-live-kpi__sub" dir="ltr">
         <AnimatedMoneyValue
-          className="payment-modal-live-kpi__sub-ils"
+          className={balanceAmountClass(tone, "payment-modal-live-kpi__sub-ils")}
           dir="ltr"
           value={ilsLine}
         />
-        {statusHint ? (
-          <span className="payment-modal-live-kpi__status-hint">{statusHint}</span>
-        ) : null}
+        <span className="payment-modal-live-kpi__status-hint">{hint}</span>
       </div>
     </div>
   );

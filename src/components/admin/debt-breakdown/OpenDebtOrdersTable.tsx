@@ -1,6 +1,7 @@
 "use client";
 
 import { Eye } from "lucide-react";
+import { balanceAmountClass, balanceToneFromOpenRemaining } from "@/lib/balance-color";
 import { formatUsdDisplay } from "@/lib/money-format";
 import type { DebtBreakdownOpenOrder } from "@/lib/customer-debt-breakdown-types";
 
@@ -58,7 +59,7 @@ export function OpenDebtOrdersTable({
                 <td dir="ltr">{money(r.totalDue)}</td>
                 <td dir="ltr">{money(r.paidAmount)}</td>
                 <td dir="ltr">{r.creditedAmount > 0 ? money(r.creditedAmount) : "—"}</td>
-                <td dir="ltr" className="debt-breakdown-table__bal">
+                <td dir="ltr" className={balanceAmountClass(balanceToneFromOpenRemaining(r.remainingBalance), balanceToneFromOpenRemaining(r.remainingBalance) === "balanced" ? "debt-breakdown-table__bal debt-breakdown-table__bal--balanced" : "debt-breakdown-table__bal")}>
                   {money(r.remainingBalance)}
                 </td>
                 <td dir="ltr">{r.lastPaymentDate ?? "—"}</td>

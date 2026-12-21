@@ -94,6 +94,25 @@ export function formatCustomerNetBalanceUsd(netBalanceUsd: number): string {
   return n > 0 ? `+$${abs}` : `-$${abs}`;
 }
 
+/**
+ * יתרת לקוח נטו אחרי תשלום טיוטה.
+ * נשען על normalizeExclusiveCustomerBooks — קיזוז זכות קודמת קורה פעם אחת.
+ * applyUsd חיובי מקטין חוב / מגדיל זכות. applyUsd שלילי (הקטנת תשלום קיים) עושה את ההפך.
+ * אין Math.max(0) על היתרה הנטו: שלילי = חוב, חיובי = זכות.
+ */
+export function projectCustomerNetBalanceUsd(input: {
+  openDebtUsd: number;
+  availableCreditUsd: number;
+  applyUsd?: number;
+}): number {
+  const books = normalizeExclusiveCustomerBooks({
+    openDebtUsd: input.openDebtUsd,
+    availableCreditUsd: input.availableCreditUsd,
+  });
+  const apply = money2(Number(input.applyUsd) || 0);
+  return money2(books.netBalanceUsd + apply);
+}
+
 /** INVARIANT: לעולם לא חוב פתוח ויתרת זכות יחד. */
 export function assertExclusiveCustomerBooks(books: {
   openDebtUsd: number;

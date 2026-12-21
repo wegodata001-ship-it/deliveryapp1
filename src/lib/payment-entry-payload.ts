@@ -33,6 +33,7 @@ export type PaymentEntryPayload = {
     phone: string;
   };
   lines: PaymentLine[];
+  orderAllocations?: Array<{ orderId: string; amountUsd: number; method: string | null }>;
 };
 
 function mapPrismaMethod(m: string | null | undefined): PaymentLineMethod {
@@ -60,6 +61,7 @@ function lineFromDbRow(row: {
     ...line,
     usdAmount: Number.isFinite(usdN) && usdN > 0 ? usdN : "",
     ilsAmount: Number.isFinite(ilsN) && ilsN > 0 ? ilsN : "",
+    paymentMethod: mapPrismaMethod(row.usdPaymentMethod ?? row.ilsPaymentMethod ?? row.paymentMethod),
     usdPaymentMethod: mapPrismaMethod(row.usdPaymentMethod ?? row.paymentMethod),
     ilsPaymentMethod: mapPrismaMethod(row.ilsPaymentMethod ?? row.paymentMethod),
     usdNote: row.usdNote ?? "",
@@ -204,5 +206,29 @@ export async function loadPaymentEntryPayload(id: string): Promise<PaymentEntryP
   }
 
   if (!row) return null;
-  return transformPaymentEntryRow(row);
+  const payload = transformPaymentEntryRow(row);
+  if (!payload || row.paymentNumber == null || !row.customerId) return payload;
+  const siblings = await prisma.payment.findMany({
+    where: {
+      customerId: row.customerId,
+      paymentNumber: row.paymentNumber,
+      orderId: { not: null },
+      status: { not: "CANCELLED" },
+      businessType: { not: "CUSTOMER_CREDIT" },
+    },
+    select: {
+      orderId: true,
+      amountUsd: true,
+      paymentMethod: true,
+      usdPaymentMethod: true,
+    },
+  });
+  payload.orderAllocations = siblings
+    .filter((sibling) => sibling.orderId)
+    .map((sibling) => ({
+      orderId: sibling.orderId!,
+      amountUsd: Number(sibling.amountUsd ?? 0),
+      method: sibling.usdPaymentMethod ?? sibling.paymentMethod,
+    }));
+  return payload;
 }

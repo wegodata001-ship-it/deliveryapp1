@@ -64,6 +64,8 @@ export type LedgerPaymentCommissionFee = {
 export type LedgerPaymentDetail = {
   paymentCode: string;
   totalUsd: string;
+  /** שער שנשמר בקליטה — לתצוגת שווי דולרי בלבד */
+  exchangeRate?: string | null;
   /** סה״כ שקלים שנרשמו בקליטה */
   totalIls: string | null;
   /** רכיבי מטבע מקוריים — לא שווי דולרי מומר */
@@ -170,12 +172,15 @@ export function parsePaymentLinesFromNotes(notes: string | null | undefined): Pa
       const usdMethod = line.match(/USD\s+\$[\d.,]+\s·\s([A-Z0-9_]+)/i)?.[1];
       const ilsMethod = line.match(/ILS\s+₪[\d.,]+\s·\s([A-Z0-9_]+)/i)?.[1];
       const vatMatch = line.match(/vatMode=([A-Z_]+)/)?.[1];
+      const usdPaymentMethod = mapMethodToken(usdMethod ?? ilsMethod ?? "CASH") as PaymentLineMethod;
+      const ilsPaymentMethod = mapMethodToken(ilsMethod ?? usdMethod ?? "CASH") as PaymentLineMethod;
       parsed.push({
         ...createDefaultPaymentLine(`hist_${parsed.length + 1}`),
         usdAmount: dualUsd ? parseAmountToken(dualUsd[1] ?? "0") : "",
         ilsAmount: dualIls ? parseAmountToken(dualIls[1] ?? "0") : "",
-        usdPaymentMethod: mapMethodToken(usdMethod ?? "CASH") as PaymentLineMethod,
-        ilsPaymentMethod: mapMethodToken(ilsMethod ?? "CASH") as PaymentLineMethod,
+        paymentMethod: dualUsd ? usdPaymentMethod : ilsPaymentMethod,
+        usdPaymentMethod,
+        ilsPaymentMethod,
         vatMode:
           vatMatch === "EXEMPT" || vatMatch === "BEFORE_VAT" || vatMatch === "INCLUDING_VAT"
             ? vatMatch
@@ -190,19 +195,21 @@ export function parsePaymentLinesFromNotes(notes: string | null | undefined): Pa
     const cur = (m[1] ?? "$") === "$" ? "USD" : "ILS";
     const amt = parseAmountToken(m[2] ?? "0");
     const base = createDefaultPaymentLine(`hist_${parsed.length + 1}`);
+    const method = mapMethodToken(m[4] ?? "CASH") as PaymentLineMethod;
     parsed.push({
       ...base,
+      paymentMethod: method,
       vatMode:
         m[3] === "EXEMPT" || m[3] === "BEFORE_VAT" || m[3] === "INCLUDING_VAT" ? m[3] : "INCLUDING_VAT",
       ...(cur === "USD"
         ? {
             usdAmount: amt,
-            usdPaymentMethod: mapMethodToken(m[4] ?? "CASH") as PaymentLineMethod,
+            usdPaymentMethod: method,
             usdNote: noteMatch?.[1]?.trim() ?? "",
           }
         : {
             ilsAmount: amt,
-            ilsPaymentMethod: mapMethodToken(m[4] ?? "CASH") as PaymentLineMethod,
+            ilsPaymentMethod: method,
             ilsNote: noteMatch?.[1]?.trim() ?? "",
           }),
     });
@@ -367,6 +374,22 @@ function sortMethodKeys(keys: string[]): string[] {
   });
 }
 
+function bucketMapHasMethod(raw: Map<string, MethodAmountAcc>, method: string): boolean {
+  const wanted = methodKey(method);
+  for (const key of raw.keys()) {
+    if ((key.split("::")[0] ?? key) === wanted) return true;
+  }
+  return false;
+}
+
+function cloneMethodBuckets(raw: Map<string, MethodAmountAcc>): Map<string, MethodAmountAcc> {
+  const out = new Map<string, MethodAmountAcc>();
+  for (const [key, acc] of raw) {
+    out.set(key, { ils: acc.ils, usd: acc.usd });
+  }
+  return out;
+}
+
 function sortedMethodBuckets(raw: Map<string, MethodAmountAcc>): LedgerPaymentMethodBucket[] {
   const out: LedgerPaymentMethodBucket[] = [];
   const keys = [...raw.keys()].sort((a, b) => {
@@ -480,6 +503,25 @@ export function paymentBatchGroupKey(p: LedgerPaymentBatchRow): string {
   return `id:${p.id}`;
 }
 
+/**
+ * יתרה רצה בכרטסת: כסף שהתקבל פעם אחת.
+ * קליטה בלי הזמנה שומרת קבלה STANDARD במלוא הסכום וגם CUSTOMER_CREDIT באותו סכום.
+ * ספירת שניהם מכפילה את יתרת הזכות. עודף אחרי הקצאה להזמנה נשאר שורת זכות נפרדת.
+ */
+export function ledgerCaptureRunningPaymentUsd(batchRows: LedgerPaymentBatchRow[]): number {
+  const active = batchRows.filter((row) => row.status !== "CANCELLED");
+  const hasCreditOnlyReceipt = active.some((row) => {
+    if (isInternalLedgerPaymentRow(row) || row.orderId) return false;
+    return paymentRowUsdEquivalent(row) > 0.005;
+  });
+  let sum = 0;
+  for (const row of active) {
+    if (hasCreditOnlyReceipt && row.businessType === "CUSTOMER_CREDIT") continue;
+    sum += paymentRowUsdEquivalent(row);
+  }
+  return roundMoney2(sum);
+}
+
 function sumBatchIls(batchRows: LedgerPaymentBatchRow[]): number {
   let sum = 0;
   for (const row of batchRows) {
@@ -571,29 +613,26 @@ export function buildLedgerPaymentDetail(params: {
     );
   }
 
-  const bucketMap =
-    received?.methods ??
-    mergeBucketMaps(
-      fromNotes,
-      notesHaveMethodBreakdown(notes) ? new Map() : bucketsFromBatchRows(batchRows),
-    );
+  const bucketMap = received
+    ? cloneMethodBuckets(received.methods)
+    : mergeBucketMaps(
+        fromNotes,
+        notesHaveMethodBreakdown(notes) ? new Map() : bucketsFromBatchRows(batchRows),
+      );
 
   const checkUsd = checkAmountUsdByPaymentId?.get(primary.id) ?? 0;
-  if (checkUsd > 0.005) {
+  if (checkUsd > 0.005 && !bucketMapHasMethod(bucketMap, "CHECK")) {
     addBucket(bucketMap, "CHECK", { usd: checkUsd });
   }
 
-  let allocatedUsd = 0;
   let creditSurplusUsd = 0;
   for (const row of batchRows) {
     if (row.status === "CANCELLED") continue;
-    const rowUsd = paymentRowUsdEquivalent(row);
-    allocatedUsd += rowUsd;
     if (row.businessType === "CUSTOMER_CREDIT") {
-      creditSurplusUsd += rowUsd;
+      creditSurplusUsd += paymentRowUsdEquivalent(row);
     }
   }
-  allocatedUsd = roundMoney2(allocatedUsd);
+  const allocatedUsd = ledgerCaptureRunningPaymentUsd(batchRows);
   creditSurplusUsd = roundMoney2(creditSurplusUsd);
   // מלוא הקליטה — allocations; FIFO rows הם רק הקצאה לחוב/זכות.
   const totalUsd = received ? received.totalUsd : allocatedUsd;
@@ -651,6 +690,7 @@ export function buildLedgerPaymentDetail(params: {
   return {
     paymentCode,
     totalUsd: totalUsd.toFixed(2),
+    exchangeRate: rate > 0 ? rate.toFixed(4) : null,
     totalIls: totalIlsN > 0.005 ? totalIlsN.toFixed(2) : null,
     components,
     methods: sortedMethodBuckets(bucketMap),
@@ -663,24 +703,30 @@ export function buildLedgerPaymentDetail(params: {
   };
 }
 
-/** שורות תצוגה — כל אמצעי תשלום שנרשם */
+function checkDisplayLabel(checks: LedgerPaymentCheckLine[]): string {
+  const numbers = checks.map((c) => c.checkNumber.trim()).filter(Boolean);
+  const base = ledgerPaymentMethodLabel("CHECK");
+  return numbers.length > 0 ? `${base} ${numbers.join(", ")}` : base;
+}
+
+/** שורות תצוגה — כל אמצעי תשלום שנרשם, בסכום ובמטבע שנשמרו בקליטה */
 export function ledgerPaymentMethodDisplayLines(
   detail: LedgerPaymentDetail | undefined | null,
 ): LedgerPaymentMethodDisplayLine[] {
   if (!detail) return [];
   const out: LedgerPaymentMethodDisplayLine[] = [];
   const hasChecks = detail.checks.length > 0;
+  let checkLabelAttached = false;
 
   for (const m of detail.methods) {
-    if (m.method === "CHECK" && hasChecks) {
-      for (const c of detail.checks) {
-        out.push({
-          method: "CHECK",
-          label: `צ'ק ${c.checkNumber}`,
-          amountIls: null,
-          amountUsd: c.amountUsd,
-        });
-      }
+    if (m.method === "CHECK" && hasChecks && !checkLabelAttached) {
+      out.push({
+        method: "CHECK",
+        label: checkDisplayLabel(detail.checks),
+        amountIls: m.amountIls,
+        amountUsd: m.amountUsd,
+      });
+      checkLabelAttached = true;
       continue;
     }
     out.push({
@@ -695,7 +741,7 @@ export function ledgerPaymentMethodDisplayLines(
     for (const c of detail.checks) {
       out.push({
         method: "CHECK",
-        label: `צ'ק ${c.checkNumber}`,
+        label: `${ledgerPaymentMethodLabel("CHECK")} ${c.checkNumber}`,
         amountIls: null,
         amountUsd: c.amountUsd,
       });
@@ -791,6 +837,51 @@ export function shouldShowLedgerPaymentMethodSubrows(
   detail: LedgerPaymentDetail | undefined | null,
 ): boolean {
   return ledgerPaymentExpandLines(detail).length > 0;
+}
+
+/** תווית עמודה: כל אמצעי הקליטה בשורה אחת, בלי לפצל את התשלום */
+export function ledgerPaymentMethodsSummary(
+  detail: LedgerPaymentDetail | undefined | null,
+): string {
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  for (const line of ledgerPaymentMethodDisplayLines(detail)) {
+    const method = line.method.trim().toUpperCase() || "OTHER";
+    if (seen.has(method)) continue;
+    seen.add(method);
+    labels.push(ledgerPaymentMethodLabel(method));
+  }
+  return labels.length > 0 ? labels.join(" + ") : "—";
+}
+
+export type LedgerPaymentMethodAmountDisplay = {
+  native: string;
+  usdEquivalent: string | null;
+  rateLabel: string | null;
+};
+
+/** סכום מקורי לכל אמצעי, ושווי דולרי רק כשהייתה המרה משקל */
+export function formatLedgerPaymentMethodAmount(
+  line: LedgerPaymentMethodDisplayLine,
+  exchangeRate?: string | null,
+): LedgerPaymentMethodAmountDisplay {
+  const ils = Number(line.amountIls ?? 0);
+  const usd = Number(line.amountUsd ?? 0);
+  if (Number.isFinite(ils) && ils > 0.005) {
+    const rate = Number(exchangeRate ?? 0);
+    return {
+      native: formatLedgerPaymentComponentDisplay("ILS", ils.toFixed(2)),
+      usdEquivalent: Number.isFinite(usd) && usd > 0.005
+        ? formatLedgerPaymentComponentDisplay("USD", usd.toFixed(2))
+        : null,
+      rateLabel: Number.isFinite(rate) && rate > 0 ? rate.toFixed(4) : null,
+    };
+  }
+  return {
+    native: formatLedgerPaymentComponentDisplay("USD", (Number.isFinite(usd) ? usd : 0).toFixed(2)),
+    usdEquivalent: null,
+    rateLabel: null,
+  };
 }
 
 export function formatLedgerPaymentDetailLines(detail: LedgerPaymentDetail | undefined | null): string[] {

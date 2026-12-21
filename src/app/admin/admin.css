@@ -5215,12 +5215,16 @@ html.adm-app-shell .adm-chrome-main:has(.adm-orders-excel-page) {
 }
 
 .orsb__value--zero {
-  color: #94a3b8;
+  color: var(--wego-balance-balanced);
   font-weight: 700;
 }
 
 .orsb__metric--balance .orsb__value:not(.orsb__value--zero) {
-  color: #0f172a;
+  color: var(--wego-balance-debt);
+}
+
+.orsb__metric--balance .orsb__value--credit {
+  color: var(--wego-balance-credit);
 }
 
 .orsb__metric--deal {
@@ -14744,7 +14748,12 @@ select.payment-modal-inline-input {
 
 .payment-modal-cust-summary__total--credit .payment-modal-cust-summary__total-v,
 .payment-modal-cust-summary__total--credit svg {
-  color: #15803d;
+  color: var(--wego-balance-credit);
+}
+
+.payment-modal-cust-summary__total--credit-zero .payment-modal-cust-summary__total-v,
+.payment-modal-cust-summary__total--credit-zero svg {
+  color: var(--wego-balance-balanced);
 }
 
 .payment-modal-cust-summary__credit-btn {
@@ -15007,17 +15016,17 @@ select.payment-modal-inline-input {
 
 .payment-modal-cust-summary__total--balance-zero .payment-modal-cust-summary__total-v,
 .payment-modal-cust-summary__total--balance-zero svg {
-  color: #15803d;
+  color: var(--wego-balance-balanced);
 }
 
 .payment-modal-cust-summary__total--balance-debt .payment-modal-cust-summary__total-v,
 .payment-modal-cust-summary__total--balance-debt svg {
-  color: #dc2626;
+  color: var(--wego-balance-debt);
 }
 
 .payment-modal-cust-summary__total--balance-credit .payment-modal-cust-summary__total-v,
 .payment-modal-cust-summary__total--balance-credit svg {
-  color: #7c3aed;
+  color: var(--wego-balance-credit);
 }
 
 @media (min-width: 1024px) {
@@ -15840,12 +15849,17 @@ select.payment-modal-inline-input {
 }
 
 .payment-balance-summary__balance-duo--debt .payment-balance-summary__v--hero {
-  color: #dc2626;
+  color: var(--wego-balance-debt);
+}
+
+.payment-balance-summary__balance-duo--credit .payment-balance-summary__v--hero,
+.payment-balance-summary__balance-duo--credit .payment-balance-summary__v--ils {
+  color: var(--wego-balance-credit);
 }
 
 .payment-balance-summary__balance-duo--cleared .payment-balance-summary__v--hero,
 .payment-balance-summary__balance-duo--cleared .payment-balance-summary__v--ils {
-  color: #15803d;
+  color: var(--wego-balance-balanced);
 }
 
 .payment-balance-summary__status-hint {
@@ -16111,7 +16125,11 @@ select.payment-modal-inline-input {
 
 .debt-breakdown-table__bal {
   font-weight: 800;
-  color: #dc2626;
+  color: var(--wego-balance-debt);
+}
+
+.debt-breakdown-table__bal--balanced {
+  color: var(--wego-balance-balanced);
 }
 
 .debt-breakdown-link {
@@ -17830,11 +17848,15 @@ select.payment-modal-inline-input {
 }
 
 .payment-modal-cust-summary__total--status-credit {
-  color: #0f766e;
+  color: var(--wego-balance-credit);
 }
 
 .payment-modal-cust-summary__total--status-debt {
-  color: #b45309;
+  color: var(--wego-balance-debt);
+}
+
+.payment-modal-cust-summary__total--status-balanced {
+  color: var(--wego-balance-balanced);
 }
 
 .payment-modal-live-kpi--open-debt:focus-visible {
@@ -17843,7 +17865,7 @@ select.payment-modal-inline-input {
 }
 
 .payment-modal-live-kpi__val--open-debt {
-  color: #c2410c !important;
+  color: var(--wego-balance-debt) !important;
 }
 
 .payment-modal-live-kpi__hint {
@@ -18158,24 +18180,34 @@ select.payment-modal-inline-input {
   margin-top: 2px;
 }
 .payment-modal-live-kpi__hero-v--due {
-  color: #b91c1c;
+  color: var(--wego-balance-debt);
 }
 .payment-modal-live-kpi__hero-v--ok {
-  color: #15803d;
+  color: var(--wego-balance-credit);
 }
 .payment-modal-live-kpi__hero-v--surplus {
-  color: #0369a1;
+  color: var(--wego-balance-credit);
 }
 .payment-remaining-to-pay {
   border-color: #fecaca;
   background: linear-gradient(180deg, #fff 0%, #fef2f2 100%);
 }
-.payment-remaining-to-pay--ok {
+.payment-remaining-to-pay--ok,
+.payment-remaining-to-pay--credit {
   border-color: #bbf7d0;
   background: linear-gradient(180deg, #fff 0%, #f0fdf4 100%);
 }
-.payment-remaining-to-pay--due {
+.payment-remaining-to-pay--due,
+.payment-remaining-to-pay--debt {
   border-color: #fecaca;
+  background: linear-gradient(180deg, #fff 0%, #fef2f2 100%);
+}
+.payment-remaining-to-pay--balanced {
+  border-color: #bfdbfe;
+  background: linear-gradient(180deg, #fff 0%, #eff6ff 100%);
+}
+.payment-remaining-to-pay .payment-modal-live-kpi__status-hint {
+  color: inherit;
 }
 .payment-modal-live-kpi--order-summary--surplus {
   border-color: #7dd3fc;
@@ -19106,6 +19138,10 @@ select.payment-modal-inline-input {
 .ledger-row-detail-modal.adm-mini-modal {
   width: min(420px, 94vw);
   padding: 16px 18px;
+}
+
+.ledger-row-detail-modal--payment.adm-mini-modal {
+  width: min(520px, 94vw);
 }
 
 .ledger-row-detail-modal__head {
@@ -23476,7 +23512,7 @@ html.adm-app-shell .adm-chrome-main:has(.adm-balances-excel-page) {
 }
 
 .adm-balances-stat-card--open-debt .adm-balances-stat-card__val {
-  color: #b91c1c;
+  color: var(--wego-balance-debt);
 }
 
 .adm-balances-stat-card--debt-customers {
@@ -23496,7 +23532,7 @@ html.adm-app-shell .adm-chrome-main:has(.adm-balances-excel-page) {
 }
 
 .adm-balances-stat-card--credit-customers .adm-balances-stat-card__val {
-  color: #15803d;
+  color: var(--wego-balance-credit);
 }
 
 .adm-balances-stat-card--balanced-customers {
@@ -23506,7 +23542,7 @@ html.adm-app-shell .adm-chrome-main:has(.adm-balances-excel-page) {
 }
 
 .adm-balances-stat-card--balanced-customers .adm-balances-stat-card__val {
-  color: #0284c7;
+  color: var(--wego-balance-balanced);
 }
 
 .adm-balances-stat-card--payments {
@@ -24298,18 +24334,18 @@ select.adm-balances-input {
 }
 
 .adm-bal-amt--debt {
-  color: #dc2626;
+  color: var(--wego-balance-debt);
   font-weight: 800;
 }
 
 .adm-bal-amt--credit {
-  color: #15803d;
+  color: var(--wego-balance-credit);
   font-weight: 800;
 }
 
 .adm-bal-amt--balanced,
 .adm-bal-amt--neutral {
-  color: #0284c7;
+  color: var(--wego-balance-balanced);
   font-weight: 700;
 }
 
@@ -24327,19 +24363,19 @@ select.adm-balances-input {
 }
 
 .adm-bal-chip--debt {
-  color: #b91c1c;
+  color: var(--wego-balance-debt);
   background: #fef2f2;
   border: 1px solid #fecaca;
 }
 
 .adm-bal-chip--credit {
-  color: #15803d;
+  color: var(--wego-balance-credit);
   background: #ecfdf5;
   border: 1px solid #bbf7d0;
 }
 
 .adm-bal-chip--balanced {
-  color: #0369a1;
+  color: var(--wego-balance-balanced);
   background: #f0f9ff;
   border: 1px solid #bae6fd;
 }
@@ -24773,15 +24809,15 @@ select.adm-balances-input {
 }
 
 .adm-balances-fcc-kpi__card--net-debt .adm-balances-fcc-kpi__value {
-  color: #dc2626;
+  color: var(--wego-balance-debt);
 }
 
 .adm-balances-fcc-kpi__card--net-credit .adm-balances-fcc-kpi__value {
-  color: #15803d;
+  color: var(--wego-balance-credit);
 }
 
 .adm-balances-fcc-kpi__card--net-balanced .adm-balances-fcc-kpi__value {
-  color: #475569;
+  color: var(--wego-balance-balanced);
 }
 
 .adm-balances-fcc-kpi__card--code-withdrawal {
@@ -25166,11 +25202,15 @@ select.adm-balances-input {
 }
 
 .adm-balances-excel-page .adm-balances-td-balance .adm-balance-kind--debt {
-  color: #dc2626;
+  color: var(--wego-balance-debt);
 }
 
 .adm-balances-excel-page .adm-balances-td-balance .adm-balance-kind--credit {
-  color: #0ea55b;
+  color: var(--wego-balance-credit);
+}
+
+.adm-balances-excel-page .adm-balances-td-balance .adm-balance-kind--even {
+  color: var(--wego-balance-balanced);
 }
 
 .adm-balances-excel-page .adm-balances-td-num {
@@ -25197,20 +25237,20 @@ select.adm-balances-input {
 
 .adm-balance-kind--debt {
   background: #fee2e2;
-  color: #991b1b;
+  color: var(--wego-balance-debt);
   border: 1px solid #fecaca;
 }
 
 .adm-balance-kind--credit {
   background: #dcfce7;
-  color: #166534;
+  color: var(--wego-balance-credit);
   border: 1px solid #bbf7d0;
 }
 
 .adm-balance-kind--even {
-  background: #e5e7eb;
-  color: #374151;
-  border: 1px solid #d1d5db;
+  background: #eff6ff;
+  color: var(--wego-balance-balanced);
+  border: 1px solid #bfdbfe;
 }
 
 /* Global loading (admin) */
@@ -26147,33 +26187,33 @@ select.adm-balances-input {
 }
 
 .adm-custbal--debt .adm-custbal__badge {
-  color: #b91c1c;
+  color: var(--wego-balance-debt);
   background: #fef2f2;
   border: 1px solid #fecaca;
 }
 
 .adm-custbal--debt .adm-custbal__amt {
-  color: #dc2626;
+  color: var(--wego-balance-debt);
 }
 
 .adm-custbal--credit .adm-custbal__badge {
-  color: #15803d;
+  color: var(--wego-balance-credit);
   background: #f0fdf4;
   border: 1px solid #86efac;
 }
 
 .adm-custbal--credit .adm-custbal__amt {
-  color: #15803d;
+  color: var(--wego-balance-credit);
 }
 
 .adm-custbal--zero .adm-custbal__badge {
-  color: #475569;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  color: var(--wego-balance-balanced);
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
 }
 
 .adm-custbal--zero .adm-custbal__amt {
-  color: #64748b;
+  color: var(--wego-balance-balanced);
 }
 
 .adm-customers-preview-popover {
@@ -33279,17 +33319,17 @@ select.adm-balances-input {
 }
 
 .adm-ws-amt--debt {
-  color: #dc2626;
+  color: var(--wego-balance-debt);
   font-weight: 800;
 }
 
 .adm-ws-amt--credit {
-  color: #059669;
+  color: var(--wego-balance-credit);
   font-weight: 800;
 }
 
 .adm-ws-amt--even {
-  color: #64748b;
+  color: var(--wego-balance-balanced);
 }
 
 .adm-ws-muted {
@@ -33578,17 +33618,17 @@ select.adm-balances-input {
 }
 
 .adm-cust-module-amt--debt {
-  color: #c2410c;
+  color: var(--wego-balance-debt);
   font-weight: 700;
 }
 
 .adm-cust-module-amt--credit {
-  color: #047857;
+  color: var(--wego-balance-credit);
   font-weight: 700;
 }
 
 .adm-cust-module-amt--even {
-  color: #475569;
+  color: var(--wego-balance-balanced);
 }
 
 .adm-cust-module-pager {
@@ -33660,11 +33700,15 @@ select.adm-balances-input {
 }
 
 .adm-cust-strip--debt {
-  color: #c2410c !important;
+  color: var(--wego-balance-debt) !important;
 }
 
 .adm-cust-strip--credit {
-  color: #047857 !important;
+  color: var(--wego-balance-credit) !important;
+}
+
+.adm-cust-strip--balanced {
+  color: var(--wego-balance-balanced) !important;
 }
 
 .adm-cust-module-work {

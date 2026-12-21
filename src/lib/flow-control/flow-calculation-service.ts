@@ -19,10 +19,21 @@ import type {
   TurkeyDebtResult,
   FlowWeekKpiCards,
 } from "@/app/admin/cash-flow/flow-types";
+import {
+  captureKeysWithMethodAllocations,
+  shouldContributePaymentToFlowIntake,
+} from "@/lib/payment-intake-capture-key";
+
+export {
+  captureKeysWithMethodAllocations,
+  paymentIntakeCaptureKey,
+  shouldContributePaymentToFlowIntake,
+} from "@/lib/payment-intake-capture-key";
 
 export type FlowPaymentVatFields = {
   id?: string;
   paymentCode?: string | null;
+  paymentNumber?: number | null;
   amountIls: { toString(): string } | null;
   amountUsd: { toString(): string } | null;
   paymentMethod: string | null;
@@ -38,38 +49,6 @@ export type FlowPaymentVatFields = {
   totalIlsWithoutVat?: { toString(): string } | null;
   totalIlsWithVat?: { toString(): string } | null;
 };
-
-/** מפתח קיבוץ קליטה — paymentCode משותף לשורות FIFO של אותה שמירה */
-export function paymentIntakeCaptureKey(p: {
-  id?: string;
-  paymentCode?: string | null;
-}): string {
-  const code = (p.paymentCode ?? "").trim();
-  if (code) return `code:${code}`;
-  if (p.id) return `id:${p.id}`;
-  return "row:unknown";
-}
-
-/** האם לרשום את השורה באגרגציית ערוצים (מדלג על אחים כשיש methodAllocations) */
-export function shouldContributePaymentToFlowIntake(
-  p: FlowPaymentVatFields,
-  captureKeysWithAllocations: Set<string>,
-): boolean {
-  const key = paymentIntakeCaptureKey(p);
-  const hasAlloc = (p.methodAllocations?.length ?? 0) > 0;
-  if (captureKeysWithAllocations.has(key) && !hasAlloc) return false;
-  return true;
-}
-
-export function captureKeysWithMethodAllocations(payments: FlowPaymentVatFields[]): Set<string> {
-  const keys = new Set<string>();
-  for (const p of payments) {
-    if ((p.methodAllocations?.length ?? 0) > 0) {
-      keys.add(paymentIntakeCaptureKey(p));
-    }
-  }
-  return keys;
-}
 
 /**
  * סה״כ התקבל ב₪ משורת קליטה בודדת (או מקבוצת methodAllocations).

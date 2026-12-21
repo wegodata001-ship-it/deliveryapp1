@@ -14,6 +14,7 @@ import {
   type SimpleCashFlowSnapshot,
 } from "@/app/admin/cash-flow/simple-cash-flow-action";
 import { ilBookBridges, ilFxRate, methodTotals, movementWithinBalance, psUsdTransferUsd, turkeySettlementTone, usdFromIls, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
+import { balanceToneFromTurkeyDue } from "@/lib/balance-color";
 import { CashflowClassicTable } from "@/components/admin/cashflow-control/CashflowClassicTable";
 import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
 import { getAhWeekRange } from "@/lib/weeks/ah-week";
@@ -672,7 +673,15 @@ export function CashflowControlScreen({
           <KpiCard tone="il" title="קופת IL דולר" value={showBook(closingRow?.books.IL_USD.closing, "USD")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "IL_USD", opening: closingRow.books.IL_USD.opening, expected: closingRow.books.IL_USD.closing }])} />
           <KpiCard tone="bank" title="יתרה בבנק" value={showBook(closingRow?.books.IL_ILS.closing, "ILS")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "IL_ILS", opening: closingRow.books.IL_ILS.opening, expected: closingRow.books.IL_ILS.closing }])} />
           <KpiCard
-            tone={ready && closingRow && turkeySettlementTone(closingRow.turkeySettlement.balanceUsd) === "credit" ? "credit" : "turkey"}
+            tone={
+              !ready || !closingRow
+                ? "turkey"
+                : balanceToneFromTurkeyDue(closingRow.turkeySettlement.balanceUsd) === "credit"
+                  ? "credit"
+                  : balanceToneFromTurkeyDue(closingRow.turkeySettlement.balanceUsd) === "balanced"
+                    ? "turkey-balanced"
+                    : "turkey"
+            }
             title="יתרה לטורקיה"
             value={!ready || !closingRow ? "לא זמין" : turkeyCardText(closingRow.turkeySettlement)}
             onOpen={() =>
@@ -1107,7 +1116,7 @@ function KpiCard({
   value,
   onOpen,
 }: {
-  tone: "orders" | "usd" | "ils" | "bank" | "ps" | "il" | "turkey" | "credit";
+  tone: "orders" | "usd" | "ils" | "bank" | "ps" | "il" | "turkey" | "credit" | "turkey-balanced";
   title: string;
   value: string;
   onOpen: () => void;
@@ -1233,7 +1242,7 @@ function ModernWeeks({
             <button type="button" className="scf-chip scf-chip--ps" onClick={() => onAmount(row.week, "bPsIls")}>PS {money(row.books.PS_ILS.closing, "ILS")}</button>
             <button type="button" className="scf-chip scf-chip--il" onClick={() => onAmount(row.week, "bIlUsd")}>IL {money(row.books.IL_USD.closing, "USD")}</button>
             <button type="button" className="scf-chip scf-chip--bal" onClick={() => onAmount(row.week, "bIlIls")}>בנק {money(row.books.IL_ILS.closing, "ILS")}</button>
-            <button type="button" className={turkeySettlementTone(row.turkeySettlement.balanceUsd) === "credit" ? "scf-chip scf-chip--credit" : "scf-chip scf-chip--bal"} onClick={() => onAmount(row.week, "turkeyDue")}>
+            <button type="button" className={`scf-chip scf-chip--${balanceToneFromTurkeyDue(row.turkeySettlement.balanceUsd)}`} onClick={() => onAmount(row.week, "turkeyDue")}>
               {turkeyChipText(row.turkeySettlement)}
             </button>
           </article>

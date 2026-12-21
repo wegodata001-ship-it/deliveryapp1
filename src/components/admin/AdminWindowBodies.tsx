@@ -43,6 +43,7 @@ import { primaryCustomerDisplayName } from "@/lib/customer-names";
 import { formatMoneyAmount, formatUsdDisplay, parseMoneyStringOrZero } from "@/lib/money-format";
 import { CustomerBalanceView } from "@/components/ui/CustomerBalanceView";
 import { formatCustomerBalanceDisplay, parseBalanceAmountString } from "@/lib/customer-balance";
+import { balanceAmountClass, balanceToneFromBusinessSigned, balanceToneFromOpenRemaining } from "@/lib/balance-color";
 import { buildCustomerFinancialState } from "@/lib/customer-account-balances-shared";
 import {
   LEDGER_PDF_FAILED_MESSAGE,
@@ -63,6 +64,8 @@ import {
   type CustomerLedgerQuickFilter,
 } from "@/lib/customer-ledger-display";
 import { formatLedgerPaymentTotalUsd } from "@/lib/ledger-payment-display";
+import { ledgerPaymentMethodDisplayLines } from "@/lib/ledger-payment-detail";
+import { LedgerPaymentMethodBadge } from "@/components/admin/LedgerPaymentMethodBadge";
 import { ledgerRowMatchesManualPick, type ManualLedgerPickKind } from "@/lib/customer-ledger-manual-pdf";
 import { hasLedgerRowDetail } from "@/lib/ledger-row-detail";
 import { LedgerRowDetailModal } from "@/components/admin/LedgerRowDetailModal";
@@ -1192,6 +1195,7 @@ export function CustomerCardWindowBody({
                     <th>תאריך</th>
                     <th>מסמך</th>
                     <th>סוג</th>
+                    <th>אמצעי תשלום</th>
                     <th>חיוב לקוח</th>
                     <th>תשלום/זיכוי</th>
                     <th
@@ -1207,15 +1211,15 @@ export function CustomerCardWindowBody({
                 <tbody>
                   {ledgerLoading ? (
                     <tr>
-                      <td colSpan={manualPdfMode ? 8 : 7}>טוען…</td>
+                      <td colSpan={manualPdfMode ? 9 : 8}>טוען…</td>
                     </tr>
                   ) : !ledger || (ledger.rows ?? []).length === 0 ? (
                     <tr>
-                      <td colSpan={manualPdfMode ? 8 : 7}>אין תנועות בטווח.</td>
+                      <td colSpan={manualPdfMode ? 9 : 8}>אין תנועות בטווח.</td>
                     </tr>
                   ) : displayLedgerRows.length === 0 ? (
                     <tr>
-                      <td colSpan={manualPdfMode ? 8 : 7}>אין תנועות בסינון הנוכחי.</td>
+                      <td colSpan={manualPdfMode ? 9 : 8}>אין תנועות בסינון הנוכחי.</td>
                     </tr>
                   ) : (
                     (displayLedgerRows ?? []).map((r) => {
@@ -1317,6 +1321,22 @@ export function CustomerCardWindowBody({
                               ) : null}
                             </span>
                           </td>
+                          <td className="adm-ledger-methods-cell">
+                            {r.kind === "PAYMENT" && r.paymentDetail ? (
+                              <span className="adm-ledger-methods-cell-inner">
+                                {ledgerPaymentMethodDisplayLines(r.paymentDetail)
+                                  .filter((line, idx, all) => all.findIndex((other) => other.method === line.method) === idx)
+                                  .map((line, idx) => (
+                                    <span key={`${r.id}-${line.method}`} className="adm-ledger-methods-pair">
+                                      {idx > 0 ? <span className="adm-ledger-methods-plus">+</span> : null}
+                                      <LedgerPaymentMethodBadge method={line.method} />
+                                    </span>
+                                  ))}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
                           <td
                             dir="ltr"
                             className={[
@@ -1365,8 +1385,8 @@ export function CustomerCardWindowBody({
                               "—"
                             )}
                           </td>
-                          <td dir="ltr">{formatLedgerRunningBalance(r.balanceUsd)}</td>
-                          <td dir="ltr">
+                          <td dir="ltr" className={balanceAmountClass(balanceToneFromBusinessSigned(rowBalanceNum(r.balanceUsd)))}>{formatLedgerRunningBalance(r.balanceUsd)}</td>
+                          <td dir="ltr" className={r.kind === "ORDER" && !r.isDebtWithdrawal && r.orderOpenRemainingUsd != null ? balanceAmountClass(balanceToneFromOpenRemaining(parseMoneyStringOrZero(r.orderOpenRemainingUsd))) : undefined}>
                             {r.kind === "ORDER" && !r.isDebtWithdrawal && r.orderOpenRemainingUsd != null
                               ? fmtUsd(r.orderOpenRemainingUsd)
                               : "—"}

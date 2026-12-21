@@ -4,10 +4,8 @@ import { useMemo, type ReactNode } from "react";
 import type { CustomerBalanceRow, CustomerBalancesPayload } from "@/app/admin/balances/actions";
 import { sumOrdersUsdSplit } from "@/lib/customer-balances-display";
 import { formatUsdDisplay, parseMoneyStringOrZero } from "@/lib/money-format";
-import {
-  customerNetBalanceTone,
-  formatCustomerNetBalanceUsd,
-} from "@/lib/customer-account-balances-shared";
+import { formatCustomerNetBalanceUsd } from "@/lib/customer-account-balances-shared";
+import { balanceToneFromNetBalance } from "@/lib/balance-color";
 
 type Props = {
   stats: CustomerBalancesPayload["stats"];
@@ -63,7 +61,7 @@ export function CustomerBalancesInsightsBar({ stats, rows, totalRows, totalPages
   const paginated = totalPages > 1;
   const splitTotals = useMemo(() => sumOrdersUsdSplit(rows), [rows]);
   const netUsd = parseMoneyStringOrZero(stats.totalNetBalanceUsd);
-  const netTone = customerNetBalanceTone(netUsd);
+  const netTone = balanceToneFromNetBalance(netUsd);
 
   if (!expanded) return null;
 
@@ -76,7 +74,7 @@ export function CustomerBalancesInsightsBar({ stats, rows, totalRows, totalPages
       ) : null}
       <div className="adm-balances-stat-cards" role="region" aria-label="סטטיסטיקת יתרות">
         <StatCard
-          variant={netTone === "credit" ? "credit-customers" : "open-debt"}
+          variant={netTone === "credit" ? "credit-customers" : netTone === "debt" ? "open-debt" : "balanced-customers"}
           label="סה״כ יתרות"
           value={formatCustomerNetBalanceUsd(netUsd)}
         />

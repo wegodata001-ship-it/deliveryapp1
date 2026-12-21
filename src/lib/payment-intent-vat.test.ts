@@ -65,4 +65,34 @@ describe("calculatePaymentIntentDeduction", () => {
       },
     );
   });
+
+  it("cash ILS uses intake conversion without VAT strip", () => {
+    assert.deepEqual(
+      calculatePaymentIntentDeduction({
+        amountNative: 1080,
+        currency: "ILS",
+        exchangeRate: 3.6,
+        method: "CASH",
+      }),
+      {
+        currency: "ILS",
+        grossNative: 1080,
+        vatIls: 0,
+        netNative: 1080,
+        amountUsd: 300,
+      },
+    );
+  });
+
+  it("bank transfer ILS still strips included VAT", () => {
+    const row = calculatePaymentIntentDeduction({
+      amountNative: 1180,
+      currency: "ILS",
+      exchangeRate: 3.6,
+      method: "BANK_TRANSFER",
+    });
+    assert.equal(row.vatIls, 180);
+    assert.equal(row.netNative, 1000);
+    assert.equal(row.amountUsd, 277.78);
+  });
 });

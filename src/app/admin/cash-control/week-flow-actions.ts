@@ -91,6 +91,9 @@ export async function getCashWeekFlowAction(week: string): Promise<CashWeekFlowP
     prisma.payment.findMany({
       where: cashControlWeekReconciliationPaymentsWhere(wk),
       select: {
+        id: true,
+        paymentCode: true,
+        paymentNumber: true,
         amountIls: true,
         amountUsd: true,
         paymentMethod: true,

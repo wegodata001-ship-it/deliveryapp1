@@ -18,6 +18,7 @@ import {
   linkedCommissionFeeWhere,
   linkedCreditPaymentWhere,
 } from "@/lib/payment-cancellation-fees";
+import { reverseCaptureBreakdownPaid } from "@/lib/payment-capture-edit";
 
 export { linkedCommissionFeeWhere, linkedCreditPaymentWhere } from "@/lib/payment-cancellation-fees";
 
@@ -25,6 +26,8 @@ type CancellationTx = {
   payment: Prisma.TransactionClient["payment"];
   auditLog: Prisma.TransactionClient["auditLog"];
   paymentAdjustmentFee: Prisma.TransactionClient["paymentAdjustmentFee"];
+  orderPaymentBreakdown: Prisma.TransactionClient["orderPaymentBreakdown"];
+  payment: Prisma.TransactionClient["payment"];
   $queryRaw?: Prisma.TransactionClient["$queryRaw"];
 };
 
@@ -130,6 +133,10 @@ export async function executePaymentCancellation(
         customerId: true,
         businessType: true,
         status: true,
+        orderId: true,
+        amountUsd: true,
+        paymentMethod: true,
+        usdPaymentMethod: true,
       },
     });
     const paymentIds = [...new Set(batchRows.map((p) => p.id))];
@@ -154,6 +161,22 @@ export async function executePaymentCancellation(
         cancelReason: reason,
       },
     });
+
+    await reverseCaptureBreakdownPaid(
+      tx,
+      batchRows
+        .filter(
+          (payment) =>
+            stillActiveIds.includes(payment.id) &&
+            payment.orderId &&
+            payment.businessType !== "CUSTOMER_CREDIT",
+        )
+        .map((payment) => ({
+          orderId: payment.orderId!,
+          amountUsd: Number(payment.amountUsd ?? 0),
+          method: payment.usdPaymentMethod ?? payment.paymentMethod,
+        })),
+    );
 
     if (params._testFailAfter === "payment-cancelled") {
       throw new Error("TEST_FAIL_AFTER_PAYMENT_CANCELLED");

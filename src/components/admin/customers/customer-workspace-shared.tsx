@@ -9,6 +9,7 @@ import {
   Maximize2,
 } from "lucide-react";
 import { formatCustomerBalanceDisplay } from "@/lib/customer-balance";
+import { balanceAmountClass, balanceToneFromBusinessSigned, balanceToneFromOpenRemaining } from "@/lib/balance-color";
 import { formatUsdDisplay, parseMoneyStringOrZero } from "@/lib/money-format";
 import { OS } from "@/lib/order-status-slugs";
 import { paymentMethodTone, type PaymentMethodTone } from "@/lib/payments-source-shared";
@@ -32,11 +33,9 @@ const ORDER_IN_PROGRESS: readonly string[] = [
 ];
 
 export function balanceClass(balanceUsd: string): string {
-  const n = parseMoneyStringOrZero(balanceUsd);
-  const view = formatCustomerBalanceDisplay(n, "USD");
-  if (view.kind === "debt") return "adm-ws-amt adm-ws-amt--debt";
-  if (view.kind === "credit") return "adm-ws-amt adm-ws-amt--credit";
-  return "adm-ws-amt adm-ws-amt--even";
+  const tone = balanceToneFromBusinessSigned(parseMoneyStringOrZero(balanceUsd));
+  const legacy = tone === "balanced" ? "even" : tone;
+  return balanceAmountClass(tone, `adm-ws-amt adm-ws-amt--${legacy}`);
 }
 
 export function balanceText(balanceUsd: string): string {
@@ -48,10 +47,9 @@ export function fmtUsd(s: string): string {
 }
 
 export function orderBalanceClass(balanceUsd: string): string {
-  const n = parseMoneyStringOrZero(balanceUsd);
-  if (n > 0.01) return "adm-ws-amt adm-ws-amt--debt";
-  if (n < -0.01) return "adm-ws-amt adm-ws-amt--credit";
-  return "adm-ws-amt adm-ws-amt--even";
+  const tone = balanceToneFromOpenRemaining(parseMoneyStringOrZero(balanceUsd));
+  const legacy = tone === "balanced" ? "even" : tone;
+  return balanceAmountClass(tone, `adm-ws-amt adm-ws-amt--${legacy}`);
 }
 
 export function orderStatusBadgeClass(status: string): string {

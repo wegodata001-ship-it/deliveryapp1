@@ -9,6 +9,7 @@ import { CommissionBalancePopover } from "@/components/admin/CommissionBalancePo
 import { OrderCommissionDetailModal } from "@/components/admin/OrderCommissionDetailModal";
 import type { CustomerProfilePayload } from "@/lib/customers-module-types";
 import { buildCustomerFinancialState } from "@/lib/customer-account-balances-shared";
+import { balanceAmountClass, balanceToneFromOpenRemaining } from "@/lib/balance-color";
 import { formatUsdDisplay, parseMoneyStringOrZero } from "@/lib/money-format";
 import { formatCommissionSignedCompact } from "@/lib/commission-lineage-view";
 import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
@@ -20,10 +21,9 @@ function fmtUsd(s: string): string {
 }
 
 function orderBalanceClass(balanceUsd: string): string {
-  const n = parseMoneyStringOrZero(balanceUsd);
-  if (n > 0.01) return "adm-cust-module-amt adm-cust-module-amt--debt";
-  if (n < -0.01) return "adm-cust-module-amt adm-cust-module-amt--credit";
-  return "adm-cust-module-amt adm-cust-module-amt--even";
+  const tone = balanceToneFromOpenRemaining(parseMoneyStringOrZero(balanceUsd));
+  const legacy = tone === "balanced" ? "even" : tone;
+  return balanceAmountClass(tone, `adm-cust-module-amt adm-cust-module-amt--${legacy}`);
 }
 
 type Props = { profile: CustomerProfilePayload };
@@ -65,13 +65,13 @@ export function CustomerProfileClient({ profile }: Props) {
         </span>
         <span className="adm-cust-module-strip__item">
           <span className="adm-cust-module-strip__k">חוב פתוח</span>
-          <strong dir="ltr" className={financial.tone === "debt" ? "adm-cust-strip--debt" : ""}>
+          <strong dir="ltr" className={balanceToneFromOpenRemaining(parseMoneyStringOrZero(kpis.openDebtUsd ?? "0")) === "debt" ? "adm-cust-strip--debt" : "adm-cust-strip--balanced"}>
             {fmtUsd(kpis.openDebtUsd ?? "0")}
           </strong>
         </span>
         <span className="adm-cust-module-strip__item">
           <span className="adm-cust-module-strip__k">יתרת זכות</span>
-          <strong dir="ltr" className={parseMoneyStringOrZero(kpis.availableCreditUsd ?? "0") > 0.01 ? "adm-cust-strip--credit" : ""}>
+          <strong dir="ltr" className={parseMoneyStringOrZero(kpis.availableCreditUsd ?? "0") > 0.01 ? "adm-cust-strip--credit" : "adm-cust-strip--balanced"}>
             {fmtUsd(kpis.availableCreditUsd ?? "0")}
           </strong>
         </span>

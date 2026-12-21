@@ -3,6 +3,10 @@ import {
   paymentAmountForDailyColumn,
   paymentMatchesDailyColumn,
 } from "@/lib/cash-control-daily";
+import {
+  captureKeysWithMethodAllocations,
+  shouldContributePaymentToFlowIntake,
+} from "@/lib/payment-intake-capture-key";
 
 export type FxRemainderBankTarget = {
   /** מפתח יציב לשמירה — PaymentLocation.id או מזהה מנורמל */
@@ -16,6 +20,8 @@ export type FxRemainderBankTarget = {
 
 export type IntakePaymentForBankResolution = {
   id: string;
+  paymentCode?: string | null;
+  paymentNumber?: number | null;
   paymentPlace: string | null;
   ilsNote: string | null;
   notes: string | null;
@@ -113,8 +119,10 @@ export function groupIntakePaymentsByBankTarget(
   track: FxPurchaseTrack,
 ): FxRemainderBankTarget[] {
   const map = new Map<string, FxRemainderBankTarget>();
+  const withAlloc = captureKeysWithMethodAllocations(payments);
 
   for (const payment of payments) {
+    if (!shouldContributePaymentToFlowIntake(payment, withAlloc)) continue;
     const ils = bankChannelIlsForTrack(payment, track);
     if (ils <= 0.005) continue;
 

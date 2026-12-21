@@ -9,6 +9,7 @@ import {
 function pay(partial: {
   id: string;
   paymentCode?: string | null;
+  paymentNumber?: number | null;
   amountIls?: number | null;
   amountUsd?: number | null;
   exchangeRate?: number | null;
@@ -21,6 +22,7 @@ function pay(partial: {
   return {
     id: partial.id,
     paymentCode: partial.paymentCode ?? null,
+    paymentNumber: partial.paymentNumber ?? null,
     amountIls: partial.amountIls != null ? { toString: () => String(partial.amountIls) } : null,
     amountUsd: partial.amountUsd != null ? { toString: () => String(partial.amountUsd) } : null,
     exchangeRate:
@@ -77,6 +79,7 @@ describe("סה״כ התקבל מקליטות תשלום בלבד", () => {
     const primary = pay({
       id: "1",
       paymentCode: "CAP-9",
+      paymentNumber: 9,
       amountUsd: 60,
       exchangeRate: 3.5,
       usdPaymentMethod: "CASH",
@@ -84,7 +87,8 @@ describe("סה״כ התקבל מקליטות תשלום בלבד", () => {
     });
     const sibling = pay({
       id: "2",
-      paymentCode: "CAP-9",
+      paymentCode: null,
+      paymentNumber: 9,
       amountUsd: 40,
       exchangeRate: 3.5,
       usdPaymentMethod: "CASH",

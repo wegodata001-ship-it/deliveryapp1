@@ -7,6 +7,10 @@ import {
   paymentMethodBucketKey,
   type PaymentBucketKey,
 } from "@/lib/payment-breakdown-shared";
+import {
+  captureKeysWithMethodAllocations,
+  shouldContributePaymentToFlowIntake,
+} from "@/lib/payment-intake-capture-key";
 
 export type CashReconciliationLineId =
   | "CASH_ILS"
@@ -50,6 +54,9 @@ export type CashReconciliationSummaryPayload = {
 };
 
 export type ReconciliationPaymentInput = {
+  id?: string;
+  paymentCode?: string | null;
+  paymentNumber?: number | null;
   amountIls: { toString(): string } | null;
   amountUsd: { toString(): string } | null;
   paymentMethod: string | null;
@@ -148,7 +155,9 @@ export function buildCashReconciliationSummary(
     totals.set(line.id, { amount: 0, count: 0 });
   }
 
+  const withAlloc = captureKeysWithMethodAllocations(payments);
   for (const p of payments) {
+    if (!shouldContributePaymentToFlowIntake(p, withAlloc)) continue;
     const contribs = getPaymentReconciliationContributions(p);
     const seenLines = new Set<CashReconciliationLineId>();
     for (const c of contribs) {

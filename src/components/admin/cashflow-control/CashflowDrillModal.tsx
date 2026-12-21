@@ -13,6 +13,7 @@ import {
   type DrillRow,
 } from "@/lib/flow-control/simple-cash-flow-drill";
 import { turkeySettlementTone } from "@/lib/flow-control/simple-cash-flow";
+import { balanceToneFromTurkeyDue } from "@/lib/balance-color";
 
 export type DrillStackItem = { mode: "week"; week: string } | ({ mode: "detail" } & DrillActionRequest);
 
@@ -211,7 +212,7 @@ export function CashflowDrillModal({
             <h2 id={titleId}>{current.mode === "week" ? `שבוע ${current.week}` : (data?.title ?? "פירוט")}</h2>
             <p>{current.mode === "week" ? "בחירת סכום לפירוט" : (data?.weekLabel ?? "")}</p>
           </div>
-          <strong>{current.mode === "detail" ? (data?.headline ?? "") : ""}</strong>
+          <strong className={current.mode === "detail" && current.kind === "turkeySettlement" ? `scf-drill__balance--${balanceToneFromTurkeyDue(current.expected ?? 0)}` : undefined}>{current.mode === "detail" ? (data?.headline ?? "") : ""}</strong>
           <button type="button" className="scf-btn" onClick={close} aria-label="סגירה">
             סגירה
           </button>
@@ -240,6 +241,7 @@ export function CashflowDrillModal({
           ) : data ? (
             <DetailTable
               data={data}
+              balanceTone={current.kind === "turkeySettlement" ? balanceToneFromTurkeyDue(current.expected ?? 0) : null}
               rows={visible}
               query={query}
               week={week}
@@ -259,7 +261,7 @@ export function CashflowDrillModal({
           {data && current.mode === "detail" ? (
             <>
               <span>{data.totalRows} רשומות</span>
-              <span>סה״כ {data.footerTotal}</span>
+              <span className={current.mode === "detail" && current.kind === "turkeySettlement" ? `scf-drill__balance--${balanceToneFromTurkeyDue(current.expected ?? 0)}` : undefined}>סה״כ {data.footerTotal}</span>
               {data.gapLabel ? <span className="scf-drill__gap">{data.gapLabel}</span> : null}
             </>
           ) : (
@@ -287,6 +289,7 @@ export function CashflowDrillModal({
 
 function DetailTable({
   data,
+  balanceTone,
   rows,
   query,
   week,
@@ -301,6 +304,7 @@ function DetailTable({
   onOpenPayment,
 }: {
   data: DrillResult;
+  balanceTone: "debt" | "credit" | "balanced" | null;
   rows: DrillRow[];
   query: string;
   week: string;
@@ -351,7 +355,7 @@ function DetailTable({
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.id}>
+              <tr key={row.id} className={balanceTone && row.id === "balance" ? `scf-drill__balance--${balanceTone}` : undefined}>
                 {data.columns.map((column) => {
                   const value = row.cells[column.key] ?? "—";
                   const clickable = column.key === "order" && row.orderId ? row.orderId : column.key === "payment" && row.paymentId ? row.paymentId : "";

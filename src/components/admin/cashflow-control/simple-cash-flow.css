@@ -567,10 +567,19 @@
 .scf-kpi--ps { background: #fef9c3; }
 .scf-kpi--il { background: #ccfbf1; }
 .scf-kpi--turkey { background: #dcfce7; }
+.scf-kpi--turkey strong { color: var(--wego-balance-debt); }
 .scf-kpi--credit { background: #dcfce7; }
-.scf-kpi--credit strong { color: #15803d; }
+.scf-kpi--credit strong { color: var(--wego-balance-credit); }
+.scf-kpi--turkey-balanced strong { color: var(--wego-balance-balanced); }
 .scf-cell-btn.is-credit,
-.scf-chip--credit { color: #15803d; font-weight: 700; }
+.scf-chip--credit { color: var(--wego-balance-credit); font-weight: 700; }
+.scf-cell-btn.is-debt,
+.scf-chip--debt { color: var(--wego-balance-debt); font-weight: 700; }
+.scf-cell-btn.is-balanced,
+.scf-chip--balanced { color: var(--wego-balance-balanced); font-weight: 700; }
+.scf-drill__balance--debt { color: var(--wego-balance-debt); font-weight: 800; }
+.scf-drill__balance--credit { color: var(--wego-balance-credit); font-weight: 800; }
+.scf-drill__balance--balanced { color: var(--wego-balance-balanced); font-weight: 800; }
 
 .scf-work {
   width: min(1000px, 100%);

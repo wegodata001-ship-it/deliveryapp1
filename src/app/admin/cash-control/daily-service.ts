@@ -245,6 +245,9 @@ async function loadCashControlWeekPayments(weekCode: string) {
   return prisma.payment.findMany({
     where: cashControlWeekReconciliationPaymentsWhere(weekCode),
     select: {
+      id: true,
+      paymentCode: true,
+      paymentNumber: true,
       amountIls: true,
       amountUsd: true,
       paymentMethod: true,
@@ -435,6 +438,9 @@ export async function loadCashControlDayDetail(input: {
     prisma.payment.findMany({
       where: cashControlWeekReconciliationPaymentsWhere(wk),
       select: {
+        id: true,
+        paymentCode: true,
+        paymentNumber: true,
         amountIls: true,
         amountUsd: true,
         paymentMethod: true,

@@ -543,6 +543,9 @@ export async function getPaymentsControlAction(week: string): Promise<PaymentsCo
   const reconPayRows = await prisma.payment.findMany({
     where: cashControlWeekReconciliationPaymentsWhere(wk),
     select: {
+      id: true,
+      paymentCode: true,
+      paymentNumber: true,
       amountIls: true,
       amountUsd: true,
       paymentMethod: true,

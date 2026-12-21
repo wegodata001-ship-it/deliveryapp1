@@ -23,6 +23,10 @@ import {
 } from "@/lib/payment-breakdown-shared";
 import type { ReconciliationPaymentInput } from "@/lib/cash-control-reconciliation";
 import { formatYmdJerusalem, getJerusalemDayOfWeek, isValidYmd } from "@/lib/weeks/ah-week";
+import {
+  captureKeysWithMethodAllocations,
+  shouldContributePaymentToFlowIntake,
+} from "@/lib/payment-intake-capture-key";
 
 export type {
   CashControlChannel,
@@ -195,7 +199,9 @@ export function aggregateDailyIntakes(
   payments: Array<ReconciliationPaymentInput & { paymentDate: Date | string | null; createdAt: Date | string }>,
 ): Map<string, CashDailyIntakeTotals> {
   const map = new Map<string, CashDailyIntakeTotals>();
+  const withAlloc = captureKeysWithMethodAllocations(payments);
   for (const p of payments) {
+    if (!shouldContributePaymentToFlowIntake(p, withAlloc)) continue;
     const day = paymentDayKeyJerusalem(p);
     let totals = map.get(day);
     if (!totals) {

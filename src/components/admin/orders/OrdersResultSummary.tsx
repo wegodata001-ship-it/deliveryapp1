@@ -1,6 +1,7 @@
 "use client";
 
 import { Check } from "lucide-react";
+import { balanceAmountClass, balanceToneFromOpenRemaining } from "@/lib/balance-color";
 import { formatMoneyAmount } from "@/lib/money-format";
 import { formatSignedUsdDisplay } from "@/lib/debt-withdrawal-order";
 import type { OrdersResultSummary, OrdersResultSummaryLine } from "@/lib/orders-list-result-summary";
@@ -31,7 +32,8 @@ function SummaryBar({
 }) {
   const tone = isTotal || line.key === "total" ? "orsb--grand" : TONE[line.key];
   const countLabel = `${line.count.toLocaleString("he-IL")} הזמנות`;
-  const balanceZero = Math.abs(line.balanceUsd) <= 0.01;
+  const balanceTone = balanceToneFromOpenRemaining(line.balanceUsd);
+  const balanceZero = balanceTone === "balanced";
 
   return (
     <article
@@ -62,7 +64,7 @@ function SummaryBar({
       </div>
       <div className="orsb__metric orsb__metric--balance">
         <span className="orsb__label">יתרה</span>
-        <strong className={["orsb__value", balanceZero ? "orsb__value--zero" : ""].filter(Boolean).join(" ")} dir="ltr">
+        <strong className={[balanceAmountClass(balanceTone, "orsb__value"), balanceZero ? "orsb__value--zero" : "", balanceTone === "credit" ? "orsb__value--credit" : ""].filter(Boolean).join(" ")} dir="ltr">
           {moneyCell(line.balanceUsd)}
         </strong>
       </div>

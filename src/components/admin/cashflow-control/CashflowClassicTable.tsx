@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { SimpleCashFlowSnapshot } from "@/app/admin/cash-flow/simple-cash-flow-action";
 import { turkeySettlementTone, weekSortKey, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
+import { balanceToneFromTurkeyDue } from "@/lib/balance-color";
 
 type Tone = "meta" | "auto" | "ps" | "il" | "bal";
 
@@ -226,7 +227,7 @@ export function CashflowClassicTable({
                     type="button"
                     className={[
                       column.fx ? "scf-fx-btn" : column.key === "week" ? "scf-cell-btn scf-week-link" : "scf-cell-btn",
-                      column.key === "turkeyDue" && turkeySettlementTone(item.turkeySettlement.balanceUsd) === "credit" ? "is-credit" : "",
+                      column.key === "turkeyDue" ? `is-${balanceToneFromTurkeyDue(item.turkeySettlement.balanceUsd)}` : "",
                     ].join(" ")}
                     title={column.title}
                     onClick={() => activate(item, column)}

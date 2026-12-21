@@ -1,0 +1,19 @@
+---
+description: Customer net balance on payment intake must keep credit visible
+alwaysApply: true
+---
+
+# Customer net balance
+
+The payment-intake balance card is **יתרת לקוח**, not a clamped remaining-to-pay amount.
+
+Use only `projectCustomerNetBalanceUsd` and `formatCustomerNetBalanceUsd`.
+
+- Debt $1,000 paid $800 → `-$200.00` (debt, red)
+- Debt $1,000 paid $1,000 → `$0.00` (balanced, blue)
+- Debt $1,000 paid $1,200 → `+$200.00` (credit, green)
+- Debt $0 paid $500 → `+$500.00` (credit, green)
+
+Do not use `Math.max(0, balance)` for this net display. Do not replace it with collectible debt. Do not add a local fallback that turns credit into `$0.00`.
+
+Order remaining-to-pay columns stay separate and may remain non-negative.

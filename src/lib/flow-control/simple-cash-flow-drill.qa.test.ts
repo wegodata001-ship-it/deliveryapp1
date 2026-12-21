@@ -73,6 +73,7 @@ describe("cash flow drill", () => {
       pay({
         id: "alloc",
         paymentCode: "P-9",
+        paymentNumber: 9,
         methodAllocations: [
           { method: "CASH", currency: "USD", sourceAmount: money(40) },
           { method: "CHECK", currency: "USD", sourceAmount: money(60) },
@@ -80,7 +81,8 @@ describe("cash flow drill", () => {
       }),
       pay({
         id: "sibling",
-        paymentCode: "P-9",
+        paymentCode: null,
+        paymentNumber: 9,
         amountUsd: money(100),
         usdPaymentMethod: "CASH",
         paymentMethod: "CASH",

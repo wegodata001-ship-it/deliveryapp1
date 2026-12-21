@@ -20,6 +20,8 @@ export type CustomerBalanceReconciliationInput = {
   availableCreditUsd: number;
   /** חוב פתוח מה-SSOT. אם יש חוב — יתרת זכות נשארת בספר נפרד ולא נכנסת ל-KPI תשלומים. */
   openDebtUsd?: number;
+  /** קבלות STANDARD בלי הזמנה — כבר כלולות ב-debtPaymentsUsd וגם ביתרת הזכות. */
+  creditOnlyReceiptUsd?: number;
 };
 
 export type CustomerBalanceReconciliation = {
@@ -39,12 +41,15 @@ export function customerActualPaymentsReceivedUsd(input: {
   debtPaymentsUsd: number;
   availableCreditUsd: number;
   openDebtUsd?: number;
+  creditOnlyReceiptUsd?: number;
 }): number {
   const debtPaymentsUsd = Number(input.debtPaymentsUsd) || 0;
   const creditUsd = Math.max(0, Number(input.availableCreditUsd) || 0);
   const openDebtUsd = Math.max(0, Number(input.openDebtUsd) || 0);
   if (openDebtUsd > DEBT_EPS) return money2(debtPaymentsUsd);
-  return money2(debtPaymentsUsd + creditUsd);
+  const creditOnlyReceiptUsd = Math.max(0, Number(input.creditOnlyReceiptUsd) || 0);
+  const creditAlreadyCounted = Math.min(creditUsd, creditOnlyReceiptUsd);
+  return money2(debtPaymentsUsd + creditUsd - creditAlreadyCounted);
 }
 
 export function customerExpectedSignedBalanceUsd(input: {
@@ -71,6 +76,7 @@ export function reconcileCustomerBalanceRow(
     debtPaymentsUsd,
     availableCreditUsd,
     openDebtUsd,
+    creditOnlyReceiptUsd: input.creditOnlyReceiptUsd,
   });
   const expectedBalanceUsd = customerExpectedSignedBalanceUsd({
     afterFeesUsd,

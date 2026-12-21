@@ -26,6 +26,7 @@ export type SharedPaymentEntry = {
     phone: string;
   };
   lines: Array<Record<string, unknown> & { id: string }>;
+  orderAllocations?: Array<{ orderId: string; amountUsd: number; method: string | null }>;
 };
 
 function cloneSharedPaymentEntry(e: SharedPaymentEntry): SharedPaymentEntry {

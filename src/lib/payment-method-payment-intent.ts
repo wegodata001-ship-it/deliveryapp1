@@ -10,6 +10,7 @@ import type { PaymentMethodKpiKey } from "@/lib/payment-intake-customer-kpi";
 import { PAYMENT_METHOD_KPI_META } from "@/lib/payment-intake-customer-kpi";
 import { calculatePaymentIntentDeduction } from "@/lib/payment-intent-vat";
 import { computePaymentOverpayment, type PaymentOverpaymentPreview } from "@/lib/payment-overpayment";
+import { detectSameCurrencyOverpayment } from "@/lib/payment-intake-same-currency";
 
 const EPS = 0.02;
 
@@ -110,6 +111,7 @@ function intentToUsd(
   amountNative: number,
   currency: PaymentBalanceCurrency,
   rate: number | null,
+  method?: string | null,
 ):
   | {
       ok: true;
@@ -126,6 +128,7 @@ function intentToUsd(
     amountNative,
     currency,
     exchangeRate: rate,
+    method,
   });
   if (deduction.amountUsd == null) {
     return { ok: false, error: "נדרש שער דולר להזנת סכום בשקלים" };
@@ -248,7 +251,7 @@ export function planPaymentIntentAdjustments(params: {
     if (!(amountNative > EPS)) continue;
     const method = intent.method.trim();
     if (!method) return { ok: false, error: "יש לבחור אמצעי תשלום לכל סכום" };
-    const usd = intentToUsd(amountNative, intent.currency, rate);
+    const usd = intentToUsd(amountNative, intent.currency, rate, method);
     if (!usd.ok) return usd;
     if (!(usd.amountUsd > EPS)) continue;
     normalized.push({
@@ -267,10 +270,23 @@ export function planPaymentIntentAdjustments(params: {
   }
 
   const totalPayUsd = roundMoney2(normalized.reduce((sum, row) => sum + row.amountUsd, 0));
-  const allocation = computePaymentOverpayment(openDebtUsd, totalPayUsd, EPS);
-  const closesDebtUsd = allocation.closesDebtUsd;
-  const overpaymentUsd = allocation.overpaymentUsd;
-  const hasOverpayment = allocation.hasOverpayment;
+  const sameCurrency = detectSameCurrencyOverpayment({
+    openDebtUsd,
+    intents: normalized,
+    exchangeRate: rate,
+  });
+  const allocation = computePaymentOverpayment(
+    openDebtUsd,
+    sameCurrency.hasOverpayment
+      ? roundMoney2(openDebtUsd + sameCurrency.overpaymentUsd)
+      : totalPayUsd,
+    EPS,
+  );
+  const closesDebtUsd = sameCurrency.hasOverpayment ? openDebtUsd : allocation.closesDebtUsd;
+  const overpaymentUsd = sameCurrency.hasOverpayment
+    ? sameCurrency.overpaymentUsd
+    : allocation.overpaymentUsd;
+  const hasOverpayment = sameCurrency.hasOverpayment || allocation.hasOverpayment;
   const methodAllocation = allocatePaymentIntentsAgainstDebt(normalized, openDebtUsd);
 
   const needByTo = new Map<string, number>();

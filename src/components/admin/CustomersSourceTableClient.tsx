@@ -11,6 +11,7 @@ import type { CustomersSourcePreview } from "@/lib/customers-source-table";
 import { WEGO_CUSTOMER_CREATED_EVENT } from "@/lib/customer-created-bus";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
 import { TableEmpty, TableError, TableSkeleton } from "@/components/ui/data-table";
+import { balanceToneFromBusinessSigned } from "@/lib/balance-color";
 import { formatMoneyAmount } from "@/lib/money-format";
 import { FileSpreadsheet, FileText, Search } from "lucide-react";
 
@@ -49,9 +50,10 @@ function parseNumber(raw: string | null | undefined): number {
 function balanceUi(balanceUsd: string): { cls: string; badge: string; text: string } {
   const n = parseNumber(balanceUsd);
   const abs = formatMoneyAmount(Math.abs(n), 2);
-  if (n > 0.005) return { cls: "adm-custbal adm-custbal--debt", badge: "חייב", text: `$${abs}` };
-  if (n < -0.005) return { cls: "adm-custbal adm-custbal--credit", badge: "זכות", text: `-$${abs}` };
-  return { cls: "adm-custbal adm-custbal--zero", badge: "אפס", text: "$0.00" };
+  const tone = balanceToneFromBusinessSigned(n);
+  if (tone === "debt") return { cls: "adm-custbal adm-custbal--debt wego-balance wego-balance--debt", badge: "חייב", text: `$${abs}` };
+  if (tone === "credit") return { cls: "adm-custbal adm-custbal--credit wego-balance wego-balance--credit", badge: "זכות", text: `-$${abs}` };
+  return { cls: "adm-custbal adm-custbal--zero wego-balance wego-balance--balanced", badge: "אפס", text: "$0.00" };
 }
 
 import { downloadBase64File, handleSourceTableExportResult } from "@/lib/pdf-export-client";
