@@ -456,6 +456,7 @@ export type PeriodSummary = {
   turkeyOutUsd: { PS: number; IL: number };
   turkeyOutIls: { PS: number; IL: number };
   psToIlUsd: number;
+  fxDifferenceIls: number;
   closingWeek: string;
   closing: BookBalances;
 };
@@ -629,6 +630,7 @@ export function summarizeCashFlowWeeks(
     books: Record<BookId, BookRollup>;
     fxPurchasedUsd: { PS: number; IL: number };
     activity: WeekActivityView;
+    fxDifferenceIls?: number;
   }>,
 ): PeriodSummary {
   const summary: PeriodSummary = {
@@ -648,6 +650,7 @@ export function summarizeCashFlowWeeks(
     turkeyOutUsd: { PS: 0, IL: 0 },
     turkeyOutIls: { PS: 0, IL: 0 },
     psToIlUsd: 0,
+    fxDifferenceIls: 0,
     closingWeek: weeks[weeks.length - 1]?.week ?? "",
     closing: emptyBooks(),
   };
@@ -670,6 +673,7 @@ export function summarizeCashFlowWeeks(
     summary.turkeyOutIls.PS = roundMoney(summary.turkeyOutIls.PS + week.activity.turkeyOutIls.PS);
     summary.turkeyOutIls.IL = roundMoney(summary.turkeyOutIls.IL + week.activity.turkeyOutIls.IL);
     summary.psToIlUsd = roundMoney(summary.psToIlUsd + week.activity.psToIlUsd);
+    summary.fxDifferenceIls = roundMoney(summary.fxDifferenceIls + (week.fxDifferenceIls ?? 0));
   }
   const last = weeks[weeks.length - 1];
   if (last) {

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { SimpleCashFlowSnapshot } from "@/app/admin/cash-flow/simple-cash-flow-action";
 import { turkeySettlementTone, weekSortKey, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
 import { balanceToneFromTurkeyDue } from "@/lib/balance-color";
+import { fxDifferenceTone } from "@/lib/payment-fx-difference";
 
 type Tone = "meta" | "auto" | "ps" | "il" | "bal";
 
@@ -63,6 +64,7 @@ function columns(): Column[] {
     row({ key: "crUsd", label: "אשראי $", title: "התקבל באשראי בדולר", tone: "auto", value: (item) => activity(item, money(item.receipts.credit.usd, "USD")) }),
     row({ key: "ckIls", label: "צ׳קים ₪", title: "התקבל בצ׳קים בשקלים", tone: "auto", value: (item) => activity(item, money(item.receipts.checks.ils, "ILS")) }),
     row({ key: "ckUsd", label: "צ׳קים $", title: "התקבל בצ׳קים בדולר", tone: "auto", value: (item) => activity(item, money(item.receipts.checks.usd, "USD")) }),
+    row({ key: "fxDiff", label: "הפרשי שער", title: "הפרשי שער מט״ח", tone: "auto", value: (item) => activity(item, money(item.fxDifferenceIls, "ILS")) }),
     row({ key: "psUsd", label: "דולר PS", title: "תנועת דולר בקופת PS", tone: "ps", edit: "PS", value: (item) => activity(item, money(item.activity.psUsdOut, "USD")) }),
     row({ key: "psIls", label: "שקל PS", title: "תנועת שקל בקופת PS", tone: "ps", edit: "PS", value: (item) => activity(item, money(item.activity.psIlsOut, "ILS")) }),
     row({ key: "psFx", label: "רכישת מט״ח", title: "רכישת מט״ח PS", tone: "ps", fx: "PS", value: () => "רכישת מט״ח PS" }),
@@ -230,6 +232,7 @@ export function CashflowClassicTable({
                     className={[
                       column.fx ? "scf-fx-btn" : column.key === "week" ? "scf-cell-btn scf-week-link" : "scf-cell-btn",
                       column.key === "turkeyDue" ? `is-${balanceToneFromTurkeyDue(item.turkeySettlement.balanceUsd)}` : "",
+                      column.key === "fxDiff" ? `is-${fxDifferenceTone(item.fxDifferenceIls) === "credit" ? "credit" : fxDifferenceTone(item.fxDifferenceIls) === "debt" ? "debt" : "balanced"}` : "",
                     ].join(" ")}
                     title={column.title}
                     onClick={() => activate(item, column)}

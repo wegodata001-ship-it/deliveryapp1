@@ -23,7 +23,8 @@ export type CommissionMovementType =
   | "DEBT_RESET_FROM_COMMISSION"
   | "MANUAL_COMMISSION_ADJUSTMENT"
   | "BALANCE_RESET_OVERPAYMENT_TO_COMMISSION"
-  | "CREDIT_RESET_TO_COMMISSION";
+  | "CREDIT_RESET_TO_COMMISSION"
+  | "FX_DIFFERENCE";
 
 export type CommissionMovementDirection = "CREDIT" | "DEBIT";
 
@@ -50,6 +51,12 @@ export type CommissionMovementRow = {
   createdByName: string | null;
   /** מבוטל — בהיסטוריה, לא ב-running הפעיל */
   isCancelled?: boolean;
+  /** הפרש שער מוצג בהיסטוריה ואינו נספר ביתרת העמלות */
+  countsTowardBalance?: boolean;
+  differenceIls?: number;
+  orderRate?: number;
+  paymentRate?: number;
+  paidIlsUsd?: number;
 };
 
 export type CommissionOrderSource = {
@@ -108,6 +115,7 @@ export function sumActiveCommissionMovementUsd(movements: CommissionMovementRow[
   let sum = 0;
   for (const row of movements) {
     if (row.isCancelled) continue;
+    if (row.countsTowardBalance === false || row.type === "FX_DIFFERENCE") continue;
     sum += Number(row.amountUsd) || 0;
   }
   return roundOrderMoney2(sum);

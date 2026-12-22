@@ -45,7 +45,8 @@ export type DrillKind =
   | "turkey"
   | "commission"
   | "cashOut"
-  | "bank";
+  | "bank"
+  | "fxDifference";
 
 export type DrillRequest = {
   kind: DrillKind;
@@ -255,6 +256,21 @@ function columnsFor(kind: DrillKind, multiWeek: boolean): DrillColumn[] {
       { key: "id", label: "מזהה" },
       { key: "detail", label: "יעד" },
       { key: "amount", label: "סכום", numeric: true },
+    ];
+  }
+  if (kind === "fxDifference") {
+    return [
+      { key: "date", label: "תאריך" },
+      { key: "week", label: "שבוע" },
+      { key: "financialWeek", label: "שבוע פיננסי" },
+      { key: "code", label: "קוד לקוח" },
+      { key: "order", label: "הזמנה" },
+      { key: "payment", label: "תשלום" },
+      { key: "orderRate", label: "שער הזמנה", numeric: true },
+      { key: "paymentRate", label: "שער תשלום", numeric: true },
+      { key: "paid", label: "שולם בשקלים", numeric: true },
+      { key: "amount", label: "הפרש ₪", numeric: true },
+      { key: "usd", label: "שווי $", numeric: true },
     ];
   }
   if (kind === "receivedUsd" || kind === "receivedIls" || kind === "credit" || kind === "transfer" || kind === "checks" || kind === "methods") {
@@ -732,6 +748,23 @@ export function buildCashflowDrill(input: {
         ? "IL"
         : "PS"
       : null;
+
+  if (request.kind === "fxDifference") {
+    const card = request.expectedIls ?? 0;
+    return {
+      title: "הפרשי שער מט״ח",
+      weekLabel,
+      headline: formatDrillMoney(card, "ILS"),
+      columns,
+      rows: [],
+      totalRows: 0,
+      footerTotal: formatDrillMoney(0, "ILS"),
+      cardTotal: formatDrillMoney(card, "ILS"),
+      gapLabel: null,
+      summary: [{ label: "טווח", value: weekLabel }],
+      edit: null,
+    };
+  }
 
   if (request.kind === "orders") {
     const total = orderDrillTotal(input.orders);

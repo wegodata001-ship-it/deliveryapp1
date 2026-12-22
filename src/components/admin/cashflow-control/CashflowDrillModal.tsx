@@ -30,6 +30,7 @@ function weekChoices(row: SimpleCashFlowSnapshot): Array<{ label: string; reques
     { label: `הזמנות ${money(row.ordersUsd, "USD")}`, request: { kind: "orders", weeks, expected: row.ordersUsd } },
     { label: `התקבל בדולר ${money(row.receipts.receivedUsd, "USD")}`, request: { kind: "receivedUsd", weeks, expected: row.receipts.receivedUsd } },
     { label: `התקבל בשקלים ${money(row.receipts.receivedCashIls, "ILS")}`, request: { kind: "receivedIls", weeks, expectedIls: row.receipts.receivedCashIls } },
+    { label: `הפרשי שער מט״ח ${money(row.fxDifferenceIls, "ILS")}`, request: { kind: "fxDifference", weeks, expectedIls: row.fxDifferenceIls } },
     { label: `אשראי ${money(row.receipts.credit.ils, "ILS")} · ${money(row.receipts.credit.usd, "USD")}`, request: { kind: "credit", weeks, expected: row.receipts.credit.usd, expectedIls: row.receipts.credit.ils } },
     { label: `העברה ${money(row.receipts.transfer.ils, "ILS")} · ${money(row.receipts.transfer.usd, "USD")}`, request: { kind: "transfer", weeks, expected: row.receipts.transfer.usd, expectedIls: row.receipts.transfer.ils } },
     { label: `צ'קים ${money(row.receipts.checks.ils, "ILS")} · ${money(row.receipts.checks.usd, "USD")}`, request: { kind: "checks", weeks, expected: row.receipts.checks.usd, expectedIls: row.receipts.checks.ils } },

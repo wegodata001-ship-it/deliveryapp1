@@ -15,6 +15,10 @@ import {
   sumActiveCommissionMovementUsd,
   type CommissionMovementRow,
 } from "@/lib/customer-commission-movements";
+import { loadPaymentFxDifferenceMovements } from "@/lib/payment-fx-difference-load";
+import { FX_DIFFERENCE_TYPE_LABEL, fxDifferenceReason } from "@/lib/payment-fx-difference";
+import { resolveCountryScopeFromCode } from "@/lib/country-data-scope";
+import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
 
 export type {
   CommissionMovementType,
@@ -151,6 +155,55 @@ export async function buildCustomerCommissionLedger(
   ]);
 
   const currentBalanceUsd = sumActiveCommissionMovementUsd(movements);
+  const customer = await prisma.customer.findFirst({
+    where: { id: cid },
+    select: { countryCode: true },
+  });
+  const fxMovements = await loadPaymentFxDifferenceMovements({
+    scope: resolveCountryScopeFromCode(customer?.countryCode ?? DEFAULT_WORK_COUNTRY),
+    customerId: cid,
+  });
+  const fxRows: CommissionMovementRow[] = fxMovements
+    .filter((row) => {
+      if (!scope.from && !scope.to) return true;
+      const at = row.dateYmd ? new Date(`${row.dateYmd}T00:00:00`) : null;
+      if (!at) return true;
+      if (scope.from && at < scope.from) return false;
+      if (scope.to && at > scope.to) return false;
+      return true;
+    })
+    .map((row) => ({
+      id: row.id,
+      customerId: cid,
+      dateYmd: row.dateYmd,
+      createdAt: `${row.dateYmd}T00:00:00.000Z`,
+      type: "FX_DIFFERENCE" as const,
+      kind: row.differenceUsd >= 0 ? ("ADD" as const) : ("REMOVE" as const),
+      actionLabel: FX_DIFFERENCE_TYPE_LABEL,
+      sourceType: "PAYMENT" as const,
+      sourceId: row.paymentId,
+      paymentId: row.paymentId,
+      paymentCode: row.paymentCode,
+      orderId: row.orderId,
+      orderNumber: row.orderNumber,
+      sourceDocument: row.paymentCode,
+      amountUsd: row.differenceUsd,
+      direction: row.differenceUsd >= 0 ? ("CREDIT" as const) : ("DEBIT" as const),
+      reason: fxDifferenceReason(row),
+      balanceAfterUsd: currentBalanceUsd,
+      createdById: null,
+      createdByName: null,
+      countsTowardBalance: false,
+      differenceIls: row.differenceIls,
+      orderRate: row.orderRate,
+      paymentRate: row.paymentRate,
+      paidIlsUsd: row.paidIlsUsd,
+    }));
+  const historyMovements = [...movements, ...fxRows].sort((a, b) => {
+    const date = a.dateYmd.localeCompare(b.dateYmd);
+    if (date !== 0) return date;
+    return a.id.localeCompare(b.id);
+  });
 
   const feesByOrder = new Map<string, Array<{ amountUsd: number; userChoice: string | null }>>();
   for (const f of fees) {
@@ -182,7 +235,7 @@ export async function buildCustomerCommissionLedger(
   return {
     customerId: cid,
     currentBalanceUsd,
-    movements,
+    movements: historyMovements,
     orderRows,
     orderSummary,
   };

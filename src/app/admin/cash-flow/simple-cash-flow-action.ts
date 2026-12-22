@@ -6,6 +6,8 @@ import { createCashExpenseAction } from "@/app/admin/cash-expenses/actions";
 import { previewFxPurchaseFromDb } from "@/lib/flow-control/fx-purchase/service";
 import { invalidateFlowWeekLoadCache } from "@/lib/flow-control/flow-week-load-cache";
 import { loadSimpleWeekFacts } from "@/lib/flow-control/simple-cash-flow-load";
+import { loadPaymentFxDifferenceMovements } from "@/lib/payment-fx-difference-load";
+import { fxDifferenceMovementsForWeeks, sumFxDifferenceIls } from "@/lib/payment-fx-difference";
 import {
   accumulateTurkeySettlement,
   COMMISSION_NOTE,
@@ -59,6 +61,7 @@ export type SimpleCashFlowSnapshot = {
   activity: WeekActivityView;
   turkeyObligationUsd: number | null;
   turkeySettlement: TurkeySettlement;
+  fxDifferenceIls: number;
 };
 
 export type SimpleCashFlowRange = {
@@ -155,7 +158,10 @@ export async function loadSimpleCashFlowRangeAction(
       expensesByWeek.set(code, list);
     }
 
-    const loadedFacts = await loadSimpleWeekFacts(weekCodes, scope, expensesByWeek);
+    const [loadedFacts, fxDifferenceMovements] = await Promise.all([
+      loadSimpleWeekFacts(weekCodes, scope, expensesByWeek),
+      loadPaymentFxDifferenceMovements({ scope, weekCodes: displayCodes }),
+    ]);
     const facts: WeekFacts[] = loadedFacts.facts;
     const ordersByWeek: Record<string, number> = {};
     for (const order of orderRows) {
@@ -188,6 +194,7 @@ export async function loadSimpleCashFlowRangeAction(
         activity: describeWeekActivity(fact),
         turkeyObligationUsd: obligation,
         turkeySettlement: settlementByWeek.get(code) ?? emptyTurkeySettlement(),
+        fxDifferenceIls: sumFxDifferenceIls(fxDifferenceMovementsForWeeks(fxDifferenceMovements, [code])),
       });
     }
     return { ok: true, data: { from, to, weeks, summary: summarizeCashFlowWeeks(weeks) } };

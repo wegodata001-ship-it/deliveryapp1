@@ -15,6 +15,8 @@ import {
   type FlowDrillPaymentRow,
 } from "@/lib/flow-control/simple-cash-flow-load";
 import { cashflowWeekPaymentsWhere } from "@/lib/flow-control/simple-cash-flow-week";
+import { loadPaymentFxDifferenceMovements } from "@/lib/payment-fx-difference-load";
+import { fxDifferenceMovementsForWeeks, sumFxDifferenceIls } from "@/lib/payment-fx-difference";
 import {
   buildCashflowDrill,
   formatDrillMoney,
@@ -84,6 +86,65 @@ export async function loadSimpleCashFlowDrillAction(
   }
 
   try {
+    if (request.kind === "fxDifference") {
+      const scope = resolveCountryScopeFromCode(DEFAULT_WORK_COUNTRY);
+      const movements = fxDifferenceMovementsForWeeks(
+        await loadPaymentFxDifferenceMovements({ scope, weekCodes: weeks }),
+        weeks,
+      );
+      const total = sumFxDifferenceIls(movements);
+      const card = request.expectedIls ?? total;
+      const gap = roundMoney(card - total);
+      return {
+        ok: true,
+        data: sliceRows({
+          title: "הפרשי שער מט״ח",
+          weekLabel: weeks.join(" – "),
+          headline: formatDrillMoney(card, "ILS"),
+          columns: [
+            { key: "date", label: "תאריך" },
+            { key: "week", label: "שבוע" },
+            { key: "financialWeek", label: "שבוע פיננסי" },
+            { key: "code", label: "קוד לקוח" },
+            { key: "order", label: "הזמנה" },
+            { key: "payment", label: "תשלום" },
+            { key: "orderRate", label: "שער הזמנה", numeric: true },
+            { key: "paymentRate", label: "שער תשלום", numeric: true },
+            { key: "paid", label: "שולם בשקלים", numeric: true },
+            { key: "amount", label: "הפרש ₪", numeric: true },
+            { key: "usd", label: "שווי $", numeric: true },
+          ],
+          rows: movements.map((row) => ({
+            id: row.id,
+            orderId: row.orderId,
+            paymentId: row.paymentId,
+            cells: {
+              date: row.dateYmd || "—",
+              week: row.weekCode || "—",
+              financialWeek: row.financialWeek || "—",
+              code: row.customerCode || "—",
+              order: row.orderNumber || "—",
+              payment: row.paymentCode || "—",
+              orderRate: row.orderRate.toFixed(4),
+              paymentRate: row.paymentRate.toFixed(4),
+              paid: formatDrillMoney(row.paidIlsUsd, "USD"),
+              amount: formatDrillMoney(row.differenceIls, "ILS"),
+              usd: formatDrillMoney(row.differenceUsd, "USD"),
+            },
+          })),
+          totalRows: movements.length,
+          footerTotal: formatDrillMoney(total, "ILS"),
+          cardTotal: formatDrillMoney(card, "ILS"),
+          gapLabel: gap === 0 ? null : `פער מול הכרטיס: ${formatDrillMoney(gap, "ILS")}`,
+          summary: [
+            { label: "תנועות", value: String(movements.length) },
+            { label: "סינון", value: "שבוע התשלום בבקרת התזרים" },
+          ],
+          edit: null,
+        }),
+      };
+    }
+
     if (request.kind === "turkeySettlement") {
       const week = weeks[weeks.length - 1];
       if (!week) return { ok: false, error: "שבוע לא תקין" };

@@ -81,10 +81,8 @@ import {
 } from "@/lib/payment-breakdown-shared";
 import {
   computeIntakeSaveDeviations,
-  intakeSaveHasDeviations,
   intakeHasMethodMismatch,
   filterIntakeCorrectionRowsForDisplay,
-  intakeHasRateMismatch,
   intakeHasOpenBalanceShortfall,
   intakeDeviationModalRows,
   buildIntakeDeviationModalView,
@@ -1330,10 +1328,6 @@ export function PaymentModalUpdated({
     () => intakeHasMethodMismatch(liveIntakeDevRows),
     [liveIntakeDevRows],
   );
-  const hasRateMismatchLive = useMemo(
-    () => intakeHasRateMismatch(liveIntakeDevRows),
-    [liveIntakeDevRows],
-  );
   const hasOpenBalanceShortfallLive = useMemo(
     () => intakeHasOpenBalanceShortfall(liveIntakeDevRows),
     [liveIntakeDevRows],
@@ -1342,13 +1336,12 @@ export function PaymentModalUpdated({
   /** אמצעי תואם + נשאר סכום קטן — לא חריגה, מציעים טיפול ביתרה */
   const showOpenBalanceActions = useMemo(() => {
     if (!customer || customerBalanceResetPending || isHistoricalPaymentView) return false;
-    if (hasMethodMismatchLive || hasRateMismatchLive) return false;
+    if (hasMethodMismatchLive) return false;
     return hasOrderPaymentDifference || hasOpenBalanceShortfallLive;
   }, [
     customer,
     customerBalanceResetPending,
     hasMethodMismatchLive,
-    hasRateMismatchLive,
     hasOrderPaymentDifference,
     hasOpenBalanceShortfallLive,
     isHistoricalPaymentView,
@@ -1593,8 +1586,7 @@ export function PaymentModalUpdated({
 
   const showInlineOverpaymentBtn = useMemo(() => {
     if (!customer || customerWorkspaceLoading) return false;
-    // חריגת שער עדיין חוסמת; excess על עודף תשלום כבר סונן מ-intakeCorrectionRows
-    if (intakeCorrectionRows.some((r) => r.rowTone === "rate")) return false;
+    // excess על עודף תשלום כבר סונן מ-intakeCorrectionRows
     // SSOT: חוב לקוח מול התשלום הנוכחי — לא סיכום איפוס הזמנות בלבד
     return (
       paymentBalanceDisplay.state === "surplus" ||
@@ -3127,11 +3119,7 @@ export function PaymentModalUpdated({
       return { ok: false };
     }
 
-    if (intakeHasRateMismatch(liveIntakeDevRows)) {
-      setIntakeDevRows(liveIntakeDevRows);
-      setSaveErr("שער הדולר שנקלט שונה מהשער של ההזמנה. יש לבדוק את הנתונים לפני שמירה.");
-      return { ok: false };
-    }
+    // חריגת שער נשמרת כהפרש שער. יתרת הלקוח נשארת לפי סכום הדולרים.
     // חשוב: קרדיט קיים ללקוח לא אומר שצריך "לכפות" תשלום כיתרת זכות.
     // תמיד מנסים Allocation (FIFO) קודם; רק עודף מטופל כקרדיט/עמלה לפי בחירת משתמש.
     const forceCustomerCreditPayment = false;

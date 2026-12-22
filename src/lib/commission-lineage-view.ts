@@ -26,6 +26,7 @@ export type CommissionLineageRow = {
   paymentCode: string | null;
   reason: string | null;
   createdByName: string | null;
+  countsTowardBalance?: boolean;
 };
 
 export const COMMISSION_TYPE_ORIGINAL = "עמלה מקורית";
@@ -106,9 +107,11 @@ export function formatCommissionEquation(amounts: number[]): string {
 }
 
 export function equationFromLineageRows(
-  rows: Array<{ amountUsd: number; isCancelled?: boolean }>,
+  rows: Array<{ amountUsd: number; isCancelled?: boolean; countsTowardBalance?: boolean }>,
 ): string {
-  return formatCommissionEquation(rows.filter((r) => !r.isCancelled).map((r) => r.amountUsd));
+  return formatCommissionEquation(
+    rows.filter((r) => !r.isCancelled && r.countsTowardBalance !== false).map((r) => r.amountUsd),
+  );
 }
 
 export function toCommissionLineageRow(input: {
@@ -124,6 +127,7 @@ export function toCommissionLineageRow(input: {
   paymentCode?: string | null;
   reason?: string | null;
   createdByName?: string | null;
+  countsTowardBalance?: boolean;
 }): CommissionLineageRow {
   return {
     id: input.id,
@@ -138,5 +142,6 @@ export function toCommissionLineageRow(input: {
     paymentCode: input.paymentCode ?? null,
     reason: input.reason ?? null,
     createdByName: input.createdByName ?? null,
+    countsTowardBalance: input.countsTowardBalance,
   };
 }

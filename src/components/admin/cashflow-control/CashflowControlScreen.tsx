@@ -15,6 +15,7 @@ import {
 } from "@/app/admin/cash-flow/simple-cash-flow-action";
 import { ilBookBridges, ilFxRate, methodTotals, movementWithinBalance, psUsdTransferUsd, turkeySettlementTone, usdFromIls, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
 import { balanceToneFromTurkeyDue } from "@/lib/balance-color";
+import { fxDifferenceTone } from "@/lib/payment-fx-difference";
 import { CashflowClassicTable } from "@/components/admin/cashflow-control/CashflowClassicTable";
 import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
 import { getAhWeekRange } from "@/lib/weeks/ah-week";
@@ -579,6 +580,9 @@ export function CashflowControlScreen({
   const receivedIlsAmount = singleWeek ? (data?.receipts.receivedCashIls ?? 0) : (range?.summary.receivedCashIls ?? 0);
   const bankIlsAmount = singleWeek ? (data?.receipts.transfer.ils ?? 0) : (range?.summary.transferIls ?? 0);
   const bankUsdAmount = singleWeek ? (data?.receipts.transfer.usd ?? 0) : (range?.summary.transferUsd ?? 0);
+  const fxDifferenceAmount = singleWeek ? (data?.fxDifferenceIls ?? 0) : (range?.summary.fxDifferenceIls ?? 0);
+  const fxDifferenceCardTone =
+    !ready ? "bank" : fxDifferenceTone(fxDifferenceAmount) === "credit" ? "credit" : fxDifferenceTone(fxDifferenceAmount) === "debt" ? "turkey" : "turkey-balanced";
   const creditPair = singleWeek && data ? data.receipts.credit : { ils: range?.summary.creditIls ?? 0, usd: range?.summary.creditUsd ?? 0 };
   const transferPair = singleWeek && data ? data.receipts.transfer : { ils: range?.summary.transferIls ?? 0, usd: range?.summary.transferUsd ?? 0 };
   const checksPair = singleWeek && data ? data.receipts.checks : { ils: range?.summary.checksIls ?? 0, usd: range?.summary.checksUsd ?? 0 };
@@ -666,6 +670,12 @@ export function CashflowControlScreen({
           <KpiCard tone="ils" title="התקבל בשקל" value={showMoney(receivedIlsAmount, "ILS")} onOpen={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "receivedIls", weeks: activityWeeks, expectedIls: receivedIlsAmount }])} />
           <KpiCard tone="bank" title="התקבל בבנק בשקלים" value={showMoney(bankIlsAmount, "ILS")} onOpen={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "transfer", weeks: activityWeeks, currency: "ILS", expectedIls: bankIlsAmount }])} />
           <KpiCard tone="bank" title="התקבל בבנק בדולרים" value={showMoney(bankUsdAmount, "USD")} onOpen={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "transfer", weeks: activityWeeks, currency: "USD", expected: bankUsdAmount }])} />
+          <KpiCard
+            tone={fxDifferenceCardTone}
+            title="הפרשי שער מט״ח"
+            value={showMoney(fxDifferenceAmount, "ILS")}
+            onOpen={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "fxDifference", weeks: activityWeeks, expectedIls: fxDifferenceAmount }])}
+          />
         </div>
         <div className="scf-summary__row" aria-label="קופות ויתרות">
           <KpiCard tone="ps" title="קופת PS דולר מצטבר" value={showBook(closingRow?.books.PS_USD.closing, "USD")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "PS_USD", opening: closingRow.books.PS_USD.opening, expected: closingRow.books.PS_USD.closing }])} />
@@ -1237,6 +1247,7 @@ function ModernWeeks({
             <button type="button" className="scf-chip scf-chip--auto" onClick={() => onAmount(row.week, "orders")}>הזמנות {money(row.ordersUsd, "USD")}</button>
             <button type="button" className="scf-chip scf-chip--auto" onClick={() => onAmount(row.week, "usd")}>התקבל {money(row.receipts.receivedUsd, "USD")}</button>
             <button type="button" className="scf-chip scf-chip--auto" onClick={() => onAmount(row.week, "ils")}>שקל {money(row.receipts.receivedCashIls, "ILS")}</button>
+            <button type="button" className={`scf-chip scf-chip--${fxDifferenceTone(row.fxDifferenceIls) === "credit" ? "credit" : fxDifferenceTone(row.fxDifferenceIls) === "debt" ? "debt" : "bal"}`} onClick={() => onAmount(row.week, "fxDiff")}>הפרשי שער {money(row.fxDifferenceIls, "ILS")}</button>
             <button type="button" className="scf-chip scf-chip--move" onClick={() => onAmount(row.week, "psMoveUsd")}>העברות PS {money(psUsdTransferUsd(row.activity), "USD")}</button>
             <button type="button" className="scf-chip scf-chip--ps" onClick={() => onAmount(row.week, "bPsUsd")}>PS {money(row.books.PS_USD.closing, "USD")}</button>
             <button type="button" className="scf-chip scf-chip--ps" onClick={() => onAmount(row.week, "bPsIls")}>PS {money(row.books.PS_ILS.closing, "ILS")}</button>
@@ -1258,6 +1269,7 @@ function classicDrill(row: SimpleCashFlowSnapshot, key: string): DrillStackItem 
   if (key === "orders") return { mode: "detail", kind: "orders", weeks, expected: row.ordersUsd };
   if (key === "usd") return { mode: "detail", kind: "receivedUsd", weeks, expected: row.receipts.receivedUsd };
   if (key === "ils") return { mode: "detail", kind: "receivedIls", weeks, expectedIls: row.receipts.receivedCashIls };
+  if (key === "fxDiff") return { mode: "detail", kind: "fxDifference", weeks, expectedIls: row.fxDifferenceIls };
   if (key === "trUsd") return { mode: "detail", kind: "transfer", weeks, currency: "USD", expected: row.receipts.transfer.usd };
   if (key === "trIls") return { mode: "detail", kind: "transfer", weeks, currency: "ILS", expectedIls: row.receipts.transfer.ils };
   if (key === "crUsd") return { mode: "detail", kind: "credit", weeks, currency: "USD", expected: row.receipts.credit.usd };

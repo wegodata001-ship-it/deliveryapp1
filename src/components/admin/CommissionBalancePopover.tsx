@@ -88,8 +88,10 @@ export function CommissionBalancePopover({
       paymentCode: row.paymentCode,
       reason: row.isCancelled ? "מבוטל" : row.reason,
       createdByName: row.createdByName,
+      countsTowardBalance: row.countsTowardBalance,
     }),
     isCancelled: row.isCancelled,
+    countsTowardBalance: row.countsTowardBalance,
   }));
 
   return (
