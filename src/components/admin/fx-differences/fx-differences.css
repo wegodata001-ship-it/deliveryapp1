@@ -1,0 +1,154 @@
+.fxd {
+  direction: rtl;
+  background: #f4f6f9;
+  color: #193451;
+  min-height: 100%;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fxd-top,
+.fxd-filters,
+.fxd-card,
+.fxd-table-wrap {
+  background: #fff;
+  border: 1px solid #e1e6ec;
+  border-radius: 10px;
+}
+
+.fxd-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.fxd-top h1 {
+  margin: 0;
+  font-size: 18px;
+  color: #193451;
+}
+
+.fxd-actions,
+.fxd-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fxd-filters {
+  padding: 8px 10px;
+}
+
+.fxd-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #5c6b7a;
+}
+
+.fxd-filters select,
+.fxd-filters input,
+.fxd-btn {
+  height: 30px;
+  border: 1px solid #e1e6ec;
+  border-radius: 8px;
+  background: #fff;
+  color: #193451;
+  padding: 0 8px;
+}
+
+.fxd-btn {
+  cursor: pointer;
+}
+
+.fxd-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.fxd-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.fxd-card {
+  min-height: 64px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fxd-card span,
+.fxd-card small {
+  font-size: 12px;
+  color: #5c6b7a;
+}
+
+.fxd-card strong {
+  font-size: 16px;
+  color: #193451;
+  font-variant-numeric: tabular-nums;
+}
+
+.fxd-table-wrap {
+  overflow: auto;
+}
+
+.fxd-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.fxd-table th,
+.fxd-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #e1e6ec;
+  text-align: right;
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fxd-table th {
+  color: #193451;
+  background: #f7f9fb;
+}
+
+.fxd .is-credit { color: #15803d; font-weight: 700; }
+.fxd .is-debt { color: #b91c1c; font-weight: 700; }
+.fxd .is-balanced { color: #2563eb; font-weight: 700; }
+
+.fxd-msg,
+.fxd-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #e1e6ec;
+}
+
+.fxd-msg--error {
+  background: #fdecec;
+  color: #991b1b;
+  border-color: #f0c9c9;
+}
+
+@media (max-width: 900px) {
+  .fxd-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .fxd-cards {
+    grid-template-columns: 1fr;
+  }
+}

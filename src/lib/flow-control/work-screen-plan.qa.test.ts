@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { turkeySettlement, turkeySettlementTone } from "@/lib/flow-control/simple-cash-flow";
 import {
   availableBeforeWork,
   buildWeekWorkState,
   emptyWorkSideDraft,
   planWorkScreen,
+  purchaseRateFromAmounts,
   purchasedUsdFromIls,
   reconstructFromUsd,
   restoreAvailableBeforeSavedWork,
@@ -13,6 +15,11 @@ import {
 describe("work screen plan", () => {
   it("buys dollars as shekels divided by the purchase rate", () => {
     assert.equal(purchasedUsdFromIls(360, 3.6), 100);
+  });
+
+  it("computes the purchase rate as shekels divided by dollars", () => {
+    assert.equal(purchaseRateFromAmounts(10000, 30000), 3);
+    assert.equal(purchaseRateFromAmounts(10000, 30000).toFixed(4), "3.0000");
   });
 
   it("allows a partial shekel purchase and keeps leftover shekels", () => {
@@ -42,14 +49,15 @@ describe("work screen plan", () => {
 
   it("allows a PS purchase above the shekel balance and shows a negative remainder", () => {
     const plan = planWorkScreen({
-      psAvailable: { usd: 10, ils: 100 },
+      psAvailable: { usd: 10, ils: 2650 },
       ilAvailable: { usd: 0, ils: 0 },
-      ps: { ...emptyWorkSideDraft(), fxIls: 180, fxRate: 3.6 },
+      ps: { ...emptyWorkSideDraft(), fxUsd: 1000, fxIls: 3600, fxRate: 3.6 },
       il: emptyWorkSideDraft(),
     });
-    assert.equal(plan.ps.ilsAfter, -80);
+    assert.equal(plan.ps.ilsAfter, -950);
     assert.equal(plan.ps.ilsOverdraft, true);
-    assert.equal(plan.ps.purchasedUsd, 50);
+    assert.equal(plan.ps.purchasedUsd, 1000);
+    assert.equal(plan.ps.usdAfter, 10);
   });
 
   it("transfers part of the existing dollar balance", () => {
@@ -64,20 +72,34 @@ describe("work screen plan", () => {
     assert.equal(plan.turkeyTotal, 120);
   });
 
-  it("adds purchased dollars and commission into the Turkey transfer once", () => {
+  it("adds purchased dollars and commission into the PS Turkey transfer once", () => {
     const plan = planWorkScreen({
       psAvailable: { usd: 400, ils: 720 },
       ilAvailable: { usd: 80, ils: 360 },
       ps: { ...emptyWorkSideDraft(), fromUsd: 50, fxIls: 360, fxRate: 3.6, commissionUsd: 10 },
-      il: { ...emptyWorkSideDraft(), fromUsd: 20, fxIls: 180, fxRate: 3.6, commissionUsd: 5 },
+      il: { ...emptyWorkSideDraft(), turkeyUsd: 20, fxUsd: 50, fxIls: 180, fxRate: 3.6, commissionIls: 18 },
     });
     assert.equal(plan.ps.turkeyUsd, 160);
-    assert.equal(plan.il.turkeyUsd, 75);
-    assert.equal(plan.turkeyTotal, 235);
+    assert.equal(plan.il.turkeyUsd, 20);
+    assert.equal(plan.turkeyTotal, 180);
     assert.equal(plan.ps.usdAfter, 340);
-    assert.equal(plan.il.usdAfter, 55);
+    assert.equal(plan.il.usdAfter, 110);
     assert.equal(plan.ps.ilsAfter, 360);
-    assert.equal(plan.il.ilsAfter, 180);
+    assert.equal(plan.il.ilsAfter, 162);
+  });
+
+  it("keeps IL purchased dollars unless the manager transfers them", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 0, ils: 0 },
+      ilAvailable: { usd: 0, ils: 50000 },
+      ps: emptyWorkSideDraft(),
+      il: { ...emptyWorkSideDraft(), fxUsd: 10000, fxIls: 30000, turkeyUsd: 8000 },
+    });
+    assert.equal(plan.il.purchasedUsd, 10000);
+    assert.equal(plan.il.turkeyUsd, 8000);
+    assert.equal(plan.il.ilsAfter, 20000);
+    assert.equal(plan.il.usdAfter, 2000);
+    assert.equal(purchaseRateFromAmounts(10000, 30000).toFixed(4), "3.0000");
   });
 
   it("moves PS dollars and shekels to IL without creating a new receipt", () => {
@@ -92,19 +114,52 @@ describe("work screen plan", () => {
     assert.equal(plan.il.usdAfter, 110);
     assert.equal(plan.il.ilsAfter, 350);
     assert.equal(plan.turkeyTotal, 0);
+    assert.equal(plan.ps.ilsAfter + plan.il.ilsAfter, 1000);
   });
 
-  it("converts a shekel IL commission to dollars before adding it to Turkey", () => {
+  it("keeps an IL shekel commission in shekels and applies the paid direction", () => {
     const plan = planWorkScreen({
       psAvailable: { usd: 0, ils: 0 },
       ilAvailable: { usd: 100, ils: 360 },
       ps: emptyWorkSideDraft(),
-      il: { ...emptyWorkSideDraft(), fxRate: 3.6, commissionIls: 36 },
+      il: { ...emptyWorkSideDraft(), fxRate: 3.6, commissionIls: 36, commissionDirection: "OUT" },
     });
-    assert.equal(plan.il.commissionUsd, 10);
-    assert.equal(plan.il.turkeyUsd, 10);
-    assert.equal(plan.il.usdAfter, 90);
+    assert.equal(plan.il.commissionIls, 36);
+    assert.equal(plan.il.commissionUsd, 0);
+    assert.equal(plan.il.turkeyUsd, 0);
+    assert.equal(plan.il.usdAfter, 100);
     assert.equal(plan.il.ilsAfter, 324);
+  });
+
+  it("adds a received IL commission to the shekel book", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 0, ils: 0 },
+      ilAvailable: { usd: 0, ils: 100 },
+      ps: emptyWorkSideDraft(),
+      il: { ...emptyWorkSideDraft(), commissionIls: 20, commissionDirection: "IN" },
+    });
+    assert.equal(plan.il.ilsAfter, 120);
+    assert.equal(plan.il.usdAfter, 0);
+  });
+
+  it("leaves existing receipts unchanged when no work action is entered", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 80, ils: 250 },
+      ilAvailable: { usd: 15, ils: 800 },
+      ps: emptyWorkSideDraft(),
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(plan.ps.usdAfter, 80);
+    assert.equal(plan.ps.ilsAfter, 250);
+    assert.equal(plan.il.usdAfter, 15);
+    assert.equal(plan.il.ilsAfter, 800);
+    assert.equal(plan.turkeyTotal, 0);
+  });
+
+  it("shows a Turkey surplus as credit when more than the due amount is transferred", () => {
+    const settlement = turkeySettlement(1000, 700, 400);
+    assert.equal(settlement.balanceUsd, -100);
+    assert.equal(turkeySettlementTone(settlement.balanceUsd), "credit");
   });
 
   it("restores available balances before a saved work action", () => {
@@ -142,6 +197,7 @@ describe("work screen plan", () => {
     );
     assert.equal(work.ps.fromUsd, 50);
     assert.equal(work.ps.fxIls, 360);
+    assert.equal(work.ps.fxUsd, 100);
     assert.equal(work.ps.commissionUsd, 10);
     assert.equal(work.ps.savedTurkeyUsd, 160);
     assert.equal(work.ps.transferUsd, 70);

@@ -248,6 +248,41 @@ export function fxDifferenceMovementsForWeeks(
   return movements.filter((row) => set.has(row.weekCode));
 }
 
+export type IntakeFxPreviewOrder = {
+  id: string;
+  orderRate: number;
+  remainingUsd: number;
+};
+
+/**
+ * תצוגה חיה בקליטה: מקצה דולר ואז שקלים מומרים לפי שער התשלום,
+ * ומחשבת הפרש מול שער כל הזמנה. אותה נוסחה כמו אחרי השמירה.
+ */
+export function previewIntakeFxDifferenceIls(params: {
+  paymentRate: number;
+  usdPaid: number;
+  ilsPaidUsd: number;
+  orders: IntakeFxPreviewOrder[];
+}): number {
+  const paymentRate = Number(params.paymentRate);
+  if (!(paymentRate > 0)) return 0;
+  let usdLeft = roundFxMoney(Math.max(0, params.usdPaid));
+  let ilsLeft = roundFxMoney(Math.max(0, params.ilsPaidUsd));
+  let total = 0;
+  for (const order of params.orders) {
+    let need = roundFxMoney(Math.max(0, order.remainingUsd));
+    if (!(need > FX_DIFFERENCE_EPS)) continue;
+    const fromUsd = roundFxMoney(Math.min(need, Math.max(0, usdLeft)));
+    usdLeft = roundFxMoney(usdLeft - fromUsd);
+    need = roundFxMoney(need - fromUsd);
+    const fromIls = roundFxMoney(Math.min(need, Math.max(0, ilsLeft)));
+    ilsLeft = roundFxMoney(ilsLeft - fromIls);
+    if (!(fromIls > FX_DIFFERENCE_EPS) || !(order.orderRate > 0)) continue;
+    total = roundFxMoney(total + fxDifferenceIls(fromIls, paymentRate, order.orderRate));
+  }
+  return total;
+}
+
 export function fxDifferenceReason(row: FxDifferenceMovement): string {
   const ils = `${row.differenceIls >= 0 ? "+" : ""}${row.differenceIls.toFixed(2)} ₪`;
   return `שער הזמנה ${row.orderRate.toFixed(4)} · שער תשלום ${row.paymentRate.toFixed(4)} · שולם בשקלים $${row.paidIlsUsd.toFixed(2)} · הפרש ${ils} · שווי $${row.differenceUsd.toFixed(2)}`;

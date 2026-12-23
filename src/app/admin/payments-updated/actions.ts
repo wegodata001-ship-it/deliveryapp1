@@ -92,6 +92,12 @@ import {
 } from "@/lib/payment-method-matching-engine";
 import { evaluatePaymentBusinessRules } from "@/lib/payment-business-validation";
 import { computePaymentIntakePostSaveOutcome, type PaymentIntakePostSaveOutcome } from "@/lib/payment-intake-post-save";
+import {
+  parsePaymentIntakeDollarRate,
+  PAYMENT_INTAKE_AMOUNT_ERROR,
+  PAYMENT_INTAKE_RATE_ERROR,
+  validatePaymentIntakeCapture,
+} from "@/lib/payment-intake-dollar-rate";
 import { loadPaymentIntakeOrdersForCustomer } from "@/lib/payment-intake-load";
 import { weekCodeForPaymentIntakeOrders } from "@/lib/payment-intake-week-context";
 import { VAT_RATE } from "@/lib/vat";
@@ -377,8 +383,8 @@ export async function previewCustomerPaymentOverageAction(input: {
   const cid = input.customerId.trim();
   if (!cid) return { ok: false, error: "חסר לקוח" };
 
-  let rateN = Number(String(input.dollarRate).trim().replace(",", "."));
-  if (!Number.isFinite(rateN) || rateN <= 0) return { ok: false, error: "שער דולר לא תקין" };
+  const rateN = parsePaymentIntakeDollarRate(input.dollarRate);
+  if (rateN == null) return { ok: false, error: PAYMENT_INTAKE_RATE_ERROR };
 
   const paymentUsd = roundMoney2(input.totalPaymentUsd);
   if (paymentUsd <= 0) return { ok: false, error: "סכום תשלום לא תקין" };
@@ -478,26 +484,77 @@ export async function savePaymentUpdatedAction(
   const base = new Prisma.Decimal(fin.baseDollarRate);
   const fee = new Prisma.Decimal(fin.dollarFee);
 
-  let rateN = 0;
-  try {
-    rateN = Number(form.dollarRate.trim().replace(",", "."));
-  } catch {
-    return { ok: false, error: "שער דולר לא תקין" };
-  }
-  if (!Number.isFinite(rateN) || rateN <= 0) return { ok: false, error: "שער דולר חייב להיות חיובי" };
+  const parsedRate = parsePaymentIntakeDollarRate(form.dollarRate);
+  if (parsedRate == null) return { ok: false, error: PAYMENT_INTAKE_RATE_ERROR };
+  const rateN = parsedRate;
 
   const totals = calculateTotals(form.payments ?? [], rateN, VAT_RATE);
-  if (totals.totalUsd <= ALLOC_EPS) {
-    return { ok: false, error: "יש להוסיף סכום בדולר ו/או בשקל (נדרש שער דולר להמרת שקל)" };
-  }
+  const captureValidation = validatePaymentIntakeCapture({
+    formRate: rateN,
+    totalUsd: totals.totalUsd,
+    allowZeroPaymentForCommissionReset: Boolean(form.applyCustomerBalanceReset),
+    eps: ALLOC_EPS,
+  });
+  if (!captureValidation.ok) return { ok: false, error: captureValidation.error };
+  const resetOnly = captureValidation.resetOnly;
   console.log("[payment.save]", {
     customerId: cid,
     exchangeRate: rateN,
     commissionPercent: String(form.commissionPercent ?? ""),
   });
 
-  const checkValidationErr = validatePaymentCheckLines(form.payments ?? []);
+  const checkValidationErr = resetOnly ? null : validatePaymentCheckLines(form.payments ?? []);
   if (checkValidationErr) return { ok: false, error: checkValidationErr };
+
+  if (resetOnly) {
+    const weekCode = resolveSubmittedPaymentWorkWeek(form.weekCode);
+    if (!weekCode) return { ok: false, error: PAYMENT_WORK_WEEK_REQUIRED_ERROR };
+    const resetOrderIds = (form.balanceResetOrderIds ?? []).map((id) => id.trim()).filter(Boolean);
+    if (resetOrderIds.length === 0) {
+      return { ok: false, error: "לא נמצאה יתרה פתוחה לאיפוס" };
+    }
+    try {
+      const resetResult = await prisma.$transaction(async (tx) => {
+        const applied = await applyCustomerOutstandingBalanceResetInTx(tx, {
+          customerId: cid,
+          weekCode,
+          userId: me.id,
+          orderIds: resetOrderIds,
+          allowNegativeCommission: true,
+          shortfallOnly: true,
+        });
+        if (applied.auditEntries.length > 0) {
+          await tx.auditLog.createMany({ data: applied.auditEntries });
+        }
+        return applied;
+      });
+      const customerBalanceUsd = await getCustomerInternalBalanceUsd(cid);
+      await persistCustomerBalanceSnapshot(cid, customerBalanceUsd);
+      scheduleRevalidateAfterPaymentSave();
+      return {
+        ok: true,
+        saved: {
+          primaryPaymentCode: "",
+          primaryPaymentId: "",
+          count: 0,
+          customerBalanceUsd: customerBalanceUsd.toFixed(2),
+          paymentNumber: null,
+          postSave: {
+            remainingDebtUsd: 0,
+            surplusUsd: 0,
+            needsSurplusDisposition: false,
+            needsShortfallResolution: false,
+            targetOrderIds: resetResult.closedOrderIds,
+            deferredSurplusUsd: 0,
+            paymentTotalUsd: 0,
+          },
+        },
+      };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "איפוס היתרה נכשל";
+      return { ok: false, error: msg };
+    }
+  }
 
   // חוק עסקי ראשון — אימות אמצעי התשלום המתוכננים לפני כל חישוב הקצאה/FIFO.
   // form.weekCode = שבוע קליטה שנבחר במסך; הזמנות מאותו שבוע.
@@ -1186,8 +1243,8 @@ export async function savePaymentUpdatedAction(
       forfeitToCommissionUsd = roundMoney2(unallocatedUsd);
       unallocatedUsd = 0;
     }
-  } else {
-    return { ok: false, error: "סכום התשלום בדולר חייב להיות גדול מאפס — בדקו את הסכום ואת שער הדולר" };
+  } else if (!resetOnly) {
+    return { ok: false, error: PAYMENT_INTAKE_AMOUNT_ERROR };
   }
 
   const { usdMethod, ilsMethod, primaryMethod: payMethodDb } = summarizeDualMethods(form.payments ?? []);

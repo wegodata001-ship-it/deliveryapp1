@@ -176,6 +176,12 @@ export const SIDEBAR_GROUPS: NavGroupDef[] = [
         anyOf: ["cashflow.view", "view_payment_control"],
       },
       {
+        href: "/admin/fx-differences",
+        label: "הפרשי שער מט״ח",
+        icon: "finance",
+        anyOf: ["cashflow.view", "view_payment_control"],
+      },
+      {
         href: "/admin/edit-requests",
         label: "בקשות עריכה",
         icon: "editRequests",

@@ -174,6 +174,7 @@ import {
   weekCodeForPaymentIntakeOrders,
 } from "@/lib/payment-intake-week-context";
 import {
+  calculatePaymentLine,
   calculateTotalBaseIls,
   calculateTotals,
   coercePaymentLineToIlsOnly,
@@ -220,8 +221,14 @@ import {
   formatMoneyRate,
   formatUsdDisplay,
   parseMoneyStringOrZero,
-  sanitizeMoneyInput,
 } from "@/lib/money-format";
+import {
+  paymentIntakeRateForSave,
+  resolvePaymentIntakeDollarRate,
+  sanitizePaymentIntakeRateInput,
+  validatePaymentIntakeCapture,
+} from "@/lib/payment-intake-dollar-rate";
+import { fxDifferenceTone, previewIntakeFxDifferenceIls } from "@/lib/payment-fx-difference";
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
 import {
   cancelCustomerSearch,
@@ -277,10 +284,6 @@ function parseFinalRate(financial: SerializedFinancial | null | undefined): numb
   const raw = financial?.finalDollarRate?.replace(",", ".");
   const n = raw ? Number(raw) : NaN;
   return Number.isFinite(n) && n > 0 ? n : 3.5;
-}
-
-function parseNum(s: string): number {
-  return parseMoneyStringOrZero(s);
 }
 
 /**
@@ -815,7 +818,8 @@ export function PaymentModalUpdated({
 
   const initialAppliedRef = useRef(false);
 
-  const rateN = parseNum(dollarRate);
+  const rateN = resolvePaymentIntakeDollarRate(dollarRate, defaultRate);
+  const dollarRateForSave = paymentIntakeRateForSave(dollarRate, defaultRate);
 
   const totals = useMemo(() => calculateTotals(payments, rateN, DEFAULT_VAT_RATE), [payments, rateN]);
 
@@ -1021,6 +1025,12 @@ export function PaymentModalUpdated({
     const f = Number(raw);
     if (Number.isFinite(f) && f > 0) setDollarRate(f.toFixed(4));
   }, [financeLive]);
+
+  useEffect(() => {
+    if (dollarRateTouchedRef.current) return;
+    if (resolvePaymentIntakeDollarRate(dollarRate, 0) > 0) return;
+    if (defaultRate > 0) setDollarRate(defaultRate.toFixed(4));
+  }, [dollarRate, defaultRate]);
 
   useEffect(() => {
     if (!financeLive || commissionPercentTouchedRef.current) return;
@@ -1323,6 +1333,29 @@ export function PaymentModalUpdated({
     loadedPayment.orderAllocations,
     totals.totalUsd,
   ]);
+
+  const liveFxDifferenceIls = useMemo(() => {
+    if (!(rateN > 0) || totals.totalUsd <= 0.005) return 0;
+    let ilsPaidUsd = 0;
+    for (const line of payments) {
+      ilsPaidUsd = roundMoney2(ilsPaidUsd + calculatePaymentLine(line, rateN, DEFAULT_VAT_RATE).convertedIlsUsd);
+    }
+    const usdPaid = roundMoney2(Math.max(0, totals.totalUsd - ilsPaidUsd));
+    const selected = includedIds ? new Set(includedIds) : null;
+    const previewOrders = orders
+      .filter((row) => !selected || selected.has(row.id))
+      .map((row) => ({
+        id: row.id,
+        orderRate: Number(String(row.rate ?? "").replace(",", ".")) || 0,
+        remainingUsd: Number(row.dbRemainingUsd) || 0,
+      }));
+    return previewIntakeFxDifferenceIls({
+      paymentRate: rateN,
+      usdPaid,
+      ilsPaidUsd,
+      orders: previewOrders,
+    });
+  }, [rateN, totals.totalUsd, payments, orders, includedIds]);
 
   const hasMethodMismatchLive = useMemo(
     () => intakeHasMethodMismatch(liveIntakeDevRows),
@@ -1950,7 +1983,7 @@ export function PaymentModalUpdated({
       );
       setActivePaymentLineIndex(0);
       setIncludedIds(null);
-      setSavedBaselinePaymentTotalUsd(baselineUsdFromEntry(snap, parseNum(dollarRate)));
+      setSavedBaselinePaymentTotalUsd(baselineUsdFromEntry(snap, rateN));
 
       window.setTimeout(() => {
         window.scrollTo({ top: pageScrollY });
@@ -2001,7 +2034,7 @@ export function PaymentModalUpdated({
       );
       setActivePaymentLineIndex(0);
       setIncludedIds(null);
-      setSavedBaselinePaymentTotalUsd(baselineUsdFromEntry(snap, parseNum(dollarRate)));
+      setSavedBaselinePaymentTotalUsd(baselineUsdFromEntry(snap, rateN));
       setDraftCustomer({
         code: snap.customer.customerCode ?? "",
         displayName: snap.customer.displayName ?? "",
@@ -2599,7 +2632,7 @@ export function PaymentModalUpdated({
     setActivePaymentLineIndex(0);
     dollarRateTouchedRef.current = false;
     commissionPercentTouchedRef.current = false;
-    setDollarRate(parseFinalRate(financial).toFixed(4));
+    setDollarRate(defaultRate.toFixed(4));
     setCommissionPercentStr(systemCommissionPercentStr);
     const defWeek = defaultPaymentIntakeWeekCode(globalWeek);
     setWeekDraft(defWeek);
@@ -2640,6 +2673,7 @@ export function PaymentModalUpdated({
   }, [
     financial,
     systemCommissionPercentStr,
+    defaultRate,
     globalWeek,
     refreshPaymentCodePreview,
     clearPaymentEntryCaches,
@@ -3067,19 +3101,24 @@ export function PaymentModalUpdated({
     const saveTotals = options?.paymentsOverride
       ? calculateTotals(saveLines, rateN, DEFAULT_VAT_RATE)
       : totals;
-    if (saveTotals.totalUsd <= 0) {
-      setSaveErr("יש להוסיף סכום בדולר ו/או בשקל (נדרש שער דולר להמרת שקל)");
+    const captureValidation = validatePaymentIntakeCapture({
+      formRate: dollarRate,
+      defaultRate,
+      totalUsd: saveTotals.totalUsd,
+      allowZeroPaymentForCommissionReset: Boolean(options?.applyCustomerBalanceReset),
+    });
+    if (!captureValidation.ok) {
+      setSaveErr(captureValidation.error);
       return { ok: false };
     }
-    if (rateN <= 0) {
-      setSaveErr("שער דולר חיובי");
-      return { ok: false };
-    }
+    const resetOnly = captureValidation.resetOnly;
+    if (!resetOnly) {
     const checkErr = validatePaymentCheckLines(saveLines);
     if (checkErr) {
       setSaveErr(checkErr);
       setHighlightInvalidCheckFields(true);
       return { ok: false };
+    }
     }
     // חוק עסקי ראשון — אמצעי התשלום המתוכננים מחייבים.
     // אין העברת חוב בין אמצעים; שינוי אמצעי — רק במסך אמצעי מתוכננים.
@@ -3111,6 +3150,7 @@ export function PaymentModalUpdated({
       paymentCoversDebt &&
       methodGate.kind === "METHOD_DEVIATION";
     if (
+      !resetOnly &&
       (methodGate.kind === "METHOD_DEVIATION" || methodGate.kind === "DEBT_TRANSFER") &&
       !allowMethodExcessAsApprovedSurplus
     ) {
@@ -3153,7 +3193,7 @@ export function PaymentModalUpdated({
       surplusDisposition === "credit" ||
       surplusDisposition === "commission" ||
       noOpenDebt;
-    if (!hasAlloc && !hasOpenOrders && !surplusPath) {
+    if (!resetOnly && !hasAlloc && !hasOpenOrders && !surplusPath) {
       setSaveErr("לא נמצאו הזמנות עם יתרת חוב פתוחה — ייתכן שהמסמך כבר שולם במלואו");
       return { ok: false };
     }
@@ -3172,7 +3212,7 @@ export function PaymentModalUpdated({
       intakeDateYmd,
       weekCode: weekForSave,
       workCountry: captureWorkCountry,
-      dollarRate,
+      dollarRate: dollarRateForSave,
       commissionPercent: commissionPercentStr,
       payments: saveLines,
       includedOrderIds: includedIds,
@@ -3557,10 +3597,6 @@ export function PaymentModalUpdated({
       const targetOrderIds = postSaveTargetOrderIds.filter((id) => id.trim());
       if (targetOrderIds.length === 0) {
         setPostSaveError("לא נמצאה יתרה פתוחה לאיפוס");
-        return;
-      }
-      if (totals.totalUsd <= 0.01) {
-        setPostSaveError("יש להוסיף סכום תשלום לפני איפוס היתרה");
         return;
       }
       setPostSaveBusyAction("reset_commission");
@@ -4024,8 +4060,8 @@ export function PaymentModalUpdated({
                   inputMode="decimal"
                   dir="ltr"
                   className="payment-modal-rate-strip-inp"
-                  value={dollarRate}
-                  onChange={(e) => { dollarRateTouchedRef.current = true; setDollarRate(sanitizeMoneyInput(e.target.value)); }}
+                  value={dollarRate.trim() ? dollarRate : defaultRate > 0 ? defaultRate.toFixed(4) : dollarRate}
+                  onChange={(e) => { dollarRateTouchedRef.current = true; setDollarRate(sanitizePaymentIntakeRateInput(e.target.value)); }}
                   aria-label="שער דולר"
                   readOnly={captureReadOnly}
                 />
@@ -5257,6 +5293,18 @@ export function PaymentModalUpdated({
                   />
                 </div>
               </div>
+              {Math.abs(liveFxDifferenceIls) > 0.001 ? (
+                <div
+                  className={`payment-upd-fx-diff payment-upd-fx-diff--${fxDifferenceTone(liveFxDifferenceIls)}`}
+                  aria-live="polite"
+                >
+                  <span>הפרשי שער מול שער ההזמנה</span>
+                  <strong dir="ltr">
+                    {liveFxDifferenceIls > 0 ? "+" : ""}
+                    {liveFxDifferenceIls.toFixed(2)} ₪
+                  </strong>
+                </div>
+              ) : null}
               {cancelRequestHint.status === "PENDING" ? (
                 <div className="payment-modal-cancel-pending-banner" role="status">
                   בקשת ביטול ממתינה לאישור מנהל — החשבונית נשארת פעילה

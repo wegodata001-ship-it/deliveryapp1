@@ -1,5 +1,6 @@
 import { INTAKE_EPS, type IntakeCloseWithFee, type IntakeMethodLine } from "@/lib/payment-intake-rebuild/types";
 import { computeReceivedUsd } from "@/lib/payment-intake-rebuild/compare";
+import { parsePaymentIntakeDollarRate, PAYMENT_INTAKE_RATE_ERROR } from "@/lib/payment-intake-dollar-rate";
 
 export type IntakeValidationError = { field?: string; message: string };
 
@@ -17,9 +18,9 @@ export function validatePaymentIntake(input: {
   if (!input.weekCode?.trim()) {
     return { field: "weekCode", message: "חסר קוד שבוע" };
   }
-  const rate = Number(input.dollarRate);
-  if (!Number.isFinite(rate) || rate <= 0) {
-    return { field: "dollarRate", message: "שער דולר חיובי נדרש" };
+  const rate = parsePaymentIntakeDollarRate(input.dollarRate);
+  if (rate == null) {
+    return { field: "dollarRate", message: PAYMENT_INTAKE_RATE_ERROR };
   }
   if (!input.methods?.length) {
     return { field: "methods", message: "יש להזין לפחות אמצעי תשלום אחד" };

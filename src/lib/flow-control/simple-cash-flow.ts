@@ -575,6 +575,7 @@ export function describeWeekActivity(facts: WeekFacts): WeekActivityView {
     const internal = TRANSFER_NOTE.exec((expense.notes ?? "").trim());
     if (internal) {
       if (internal[1] === "USD") activity.psToIlUsd = roundMoney(activity.psToIlUsd + expense.amount);
+      else activity.bankIls = roundMoney(activity.bankIls + expense.amount);
       continue;
     }
     const commission = COMMISSION_NOTE.test((expense.notes ?? "").trim());

@@ -31,7 +31,6 @@ function weekChoices(row: SimpleCashFlowSnapshot): Array<{ label: string; reques
     { label: `התקבל בדולר ${money(row.receipts.receivedUsd, "USD")}`, request: { kind: "receivedUsd", weeks, expected: row.receipts.receivedUsd } },
     { label: `התקבל בשקלים ${money(row.receipts.receivedCashIls, "ILS")}`, request: { kind: "receivedIls", weeks, expectedIls: row.receipts.receivedCashIls } },
     { label: `התקבל בבנק IL — שקלים ${money(ilBankIlsReceipts(row.receipts), "ILS")}`, request: { kind: "ilBankIls", weeks, currency: "ILS", expectedIls: ilBankIlsReceipts(row.receipts) } },
-    { label: `הפרשי שער מט״ח ${money(row.fxDifferenceIls, "ILS")}`, request: { kind: "fxDifference", weeks, expectedIls: row.fxDifferenceIls } },
     { label: `אשראי ${money(row.receipts.credit.ils, "ILS")}`, request: { kind: "credit", weeks, expectedIls: row.receipts.credit.ils } },
     { label: `העברה ${money(row.receipts.transfer.ils, "ILS")} · ${money(row.receipts.transfer.usd, "USD")}`, request: { kind: "transfer", weeks, expected: row.receipts.transfer.usd, expectedIls: row.receipts.transfer.ils } },
     { label: `צ'קים ${money(row.receipts.checks.ils, "ILS")}`, request: { kind: "checks", weeks, expectedIls: row.receipts.checks.ils } },
@@ -41,8 +40,8 @@ function weekChoices(row: SimpleCashFlowSnapshot): Array<{ label: string; reques
     { label: `טורקיה IL ${money(row.activity.turkeyOutUsd.IL, "USD")}`, request: { kind: "turkey", weeks, track: "IL", currency: "USD", expected: row.activity.turkeyOutUsd.IL } },
     { label: `קופת PS בדולר ${money(row.books.PS_USD.closing, "USD")}`, request: { kind: "book", weeks, bookId: "PS_USD", opening: row.books.PS_USD.opening, expected: row.books.PS_USD.closing } },
     { label: `קופת PS בשקל ${money(row.books.PS_ILS.closing, "ILS")}`, request: { kind: "book", weeks, bookId: "PS_ILS", opening: row.books.PS_ILS.opening, expected: row.books.PS_ILS.closing } },
-    { label: `יתרת IL בדולר ${money(row.books.IL_USD.closing, "USD")}`, request: { kind: "book", weeks, bookId: "IL_USD", opening: row.books.IL_USD.opening, expected: row.books.IL_USD.closing } },
-    { label: `יתרת IL בשקל ${money(row.books.IL_ILS.closing, "ILS")}`, request: { kind: "book", weeks, bookId: "IL_ILS", opening: row.books.IL_ILS.opening, expected: row.books.IL_ILS.closing } },
+    { label: `קופת IL בדולר ${money(row.books.IL_USD.closing, "USD")}`, request: { kind: "book", weeks, bookId: "IL_USD", opening: row.books.IL_USD.opening, expected: row.books.IL_USD.closing } },
+    { label: `קופת IL בשקל ${money(row.books.IL_ILS.closing, "ILS")}`, request: { kind: "book", weeks, bookId: "IL_ILS", opening: row.books.IL_ILS.opening, expected: row.books.IL_ILS.closing } },
   ];
   const turkeyTone = turkeySettlementTone(row.turkeySettlement.balanceUsd);
   const turkeyShown = turkeyTone === "credit" ? -row.turkeySettlement.balanceUsd : row.turkeySettlement.balanceUsd;

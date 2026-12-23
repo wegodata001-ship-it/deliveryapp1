@@ -13,6 +13,7 @@ import { paymentMethodRequiresIlsOnly, roundMoney2 } from "@/lib/payment-updated
 import { calculatePaymentIntentDeduction } from "@/lib/payment-intent-vat";
 import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import { UsdBalanceIlsGrossText } from "@/components/admin/UsdBalanceIlsGrossText";
+import { parsePaymentIntakeDollarRate } from "@/lib/payment-intake-dollar-rate";
 
 const METHOD_CARDS = [
   {
@@ -223,9 +224,7 @@ export function PaymentMethodAutoAdjustModal({
   const applyingRef = useRef(false);
 
   const rateN = useMemo(() => {
-    const raw = (exchangeRate ?? "").replace(",", ".");
-    const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? n : null;
+    return parsePaymentIntakeDollarRate(exchangeRate);
   }, [exchangeRate]);
 
   const liveLines = useMemo(() => {

@@ -731,8 +731,8 @@ export function explainCommission(
   return lines;
 }
 
-export function explainBank(rows: StampedFx[]): DrillMove[] {
-  return uniqueById(rows)
+export function explainBank(rows: StampedFx[], expenses: StampedExpense[] = []): DrillMove[] {
+  const fromFx = uniqueById(rows)
     .filter((row) => row.track !== "IL" && row.remainderBankIls > 0)
     .map((row) => ({
       id: row.id,
@@ -744,6 +744,19 @@ export function explainBank(rows: StampedFx[]): DrillMove[] {
       when: row.when ?? "",
       user: row.user ?? "",
     }));
+  const fromTransfer = uniqueById(expenses)
+    .filter((row) => (row.notes ?? "").trim() === "SCF|TRANSFER|PS_TO_IL|ILS")
+    .map((row) => ({
+      id: row.id,
+      week: row.week,
+      label: "העברה לבנק",
+      detail: "העברה פנימית מ-PS ל-IL",
+      effect: roundMoney(row.amount),
+      currency: "ILS" as const,
+      when: row.when ?? "",
+      user: row.user ?? "",
+    }));
+  return [...fromFx, ...fromTransfer];
 }
 
 function factsCurrency(bookId: BookId): "USD" | "ILS" {
@@ -903,8 +916,8 @@ export function buildCashflowDrill(input: {
     const names: Record<BookId, string> = {
       PS_USD: "קופת PS בדולר",
       PS_ILS: "קופת PS בשקל",
-      IL_USD: "יתרת IL בדולר",
-      IL_ILS: "יתרת IL בשקל",
+      IL_USD: "קופת IL בדולר",
+      IL_ILS: "קופת IL בשקל",
     };
     return {
       title: names[bookId],
@@ -1009,7 +1022,7 @@ export function buildCashflowDrill(input: {
     moves = explainCashOut(input.expenses, currency);
   } else if (request.kind === "bank") {
     title = "העברה לבנק";
-    moves = explainBank(input.fx);
+    moves = explainBank(input.fx, input.expenses);
   }
   const shownCurrency = request.kind === "bank" ? "ILS" : currency;
   const total = roundMoney(moves.reduce((sum, row) => sum + row.effect, 0));

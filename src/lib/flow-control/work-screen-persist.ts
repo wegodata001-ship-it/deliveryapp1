@@ -23,8 +23,11 @@ import {
   WORK_TRANSFER_ILS_NOTE,
   WORK_TRANSFER_USD_NOTE,
   isWorkCommissionNote,
+  WORK_COMMISSION_NOTE,
   planWorkScreen,
-  purchasedUsdFromIls,
+  purchaseRateFromAmounts,
+  purchaseRateFromDraft,
+  purchasedUsdFromDraft,
   type WorkSideDraft,
 } from "@/lib/flow-control/work-screen-plan";
 
@@ -57,6 +60,7 @@ async function writeWorkFx(
     track: "PS" | "IL";
     ilsAmount: number;
     rate: number;
+    usdReceived?: number;
     availableIls: number;
     userId: string;
     userName: string | null;
@@ -70,16 +74,20 @@ async function writeWorkFx(
   const kept = current.filter((row) => trackOf(row) !== input.track);
   const existing = current.filter((row) => trackOf(row) === input.track);
   const next = [...kept];
-  if (input.ilsAmount > 0 && input.rate > 0) {
+  if (input.ilsAmount > 0 && (input.rate > 0 || (input.usdReceived ?? 0) > 0)) {
     const previous = existing[0];
-    const usdReceived = computeFxUsdReceived(input.ilsAmount, input.rate);
+    const rate = input.rate > 0 ? input.rate : purchaseRateFromAmounts(input.usdReceived ?? 0, input.ilsAmount);
+    const usdReceived =
+      input.usdReceived && input.usdReceived > 0
+        ? roundMoney(input.usdReceived)
+        : computeFxUsdReceived(input.ilsAmount, rate);
     const remainderAfter = roundMoney(input.availableIls - input.ilsAmount);
     next.push({
       id: previous?.id ?? `fx-work-${input.track}-${input.week}`,
       track: input.track,
       ilsAmount: input.ilsAmount,
       usdReceived,
-      rate: input.rate,
+      rate,
       remainderCashIls: Math.max(0, remainderAfter),
       remainderBankIls: 0,
       remainderAction: "CASH",
@@ -135,7 +143,7 @@ async function upsertExpense(
   for (const id of extra) {
     await tx.cashExpense.update({ where: { id }, data: { status: "CANCELLED" } });
   }
-  if (!(input.amount > 0)) {
+  if (input.amount === 0 || !Number.isFinite(input.amount)) {
     if (keep) await tx.cashExpense.update({ where: { id: keep }, data: { status: "CANCELLED" } });
     return;
   }
@@ -221,8 +229,10 @@ async function loadWeekExpenses(tx: Tx, week: string) {
 }
 
 export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
-  if (input.ps.fxIls > 0 && !(input.ps.fxRate > 0)) throw new Error("יש להזין שער רכישת דולר ב-PS");
-  if (input.il.fxIls > 0 && !(input.il.fxRate > 0)) throw new Error("יש להזין שער רכישת דולר ב-IL");
+  const psRate = purchaseRateFromDraft(input.ps);
+  const ilRate = purchaseRateFromDraft(input.il);
+  if (input.ps.fxIls > 0 && !(psRate > 0) && !(input.ps.fxUsd > 0)) throw new Error("יש להזין דולר ושקלים לרכישת מט״ח ב-PS");
+  if (input.il.fxIls > 0 && !(ilRate > 0) && !(input.il.fxUsd > 0)) throw new Error("יש להזין דולר ושקלים לרכישת מט״ח ב-IL");
   const plan = planWorkScreen({
     psAvailable: { usd: 0, ils: 0 },
     ilAvailable: { usd: 0, ils: 0 },
@@ -240,7 +250,8 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         week: input.week,
         track: "PS",
         ilsAmount: input.ps.fxIls,
-        rate: input.ps.fxRate,
+        rate: psRate,
+        usdReceived: purchasedUsdFromDraft(input.ps),
         availableIls: input.psAvailableIls,
         userId: input.userId,
         userName: input.userName,
@@ -249,7 +260,8 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         week: input.week,
         track: "IL",
         ilsAmount: input.il.fxIls,
-        rate: input.il.fxRate,
+        rate: ilRate,
+        usdReceived: purchasedUsdFromDraft(input.il),
         availableIls: input.ilAvailableIls,
         userId: input.userId,
         userName: input.userName,
@@ -265,14 +277,16 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         notes: WORK_COMMISSION_IN_TURKEY_NOTE,
         userId: input.userId,
       });
+      const ilCommissionIls = plan.il.commissionIls;
+      const keepHistoricalIlUsd = ilCommissionIls === 0 && input.il.commissionUsd > 0;
       await upsertExpense(tx, {
         week: input.week,
         weekStartYmd: input.weekStartYmd,
         existingIds: ids((row) => isWorkCommissionNote(row.notes) && row.paymentMethod.trim().toUpperCase() !== "CASH"),
-        amount: plan.il.commissionUsd,
-        currency: "USD",
+        amount: keepHistoricalIlUsd ? input.il.commissionUsd : ilCommissionIls,
+        currency: keepHistoricalIlUsd ? "USD" : "ILS",
         paymentMethod: "BANK_TRANSFER",
-        notes: WORK_COMMISSION_IN_TURKEY_NOTE,
+        notes: keepHistoricalIlUsd ? WORK_COMMISSION_IN_TURKEY_NOTE : WORK_COMMISSION_NOTE,
         userId: input.userId,
       });
       await upsertExpense(tx, {
@@ -344,8 +358,8 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
               il: input.il,
               turkeyPs: plan.turkeyPs,
               turkeyIl: plan.turkeyIl,
-              purchasedPs: purchasedUsdFromIls(input.ps.fxIls, input.ps.fxRate),
-              purchasedIl: purchasedUsdFromIls(input.il.fxIls, input.il.fxRate),
+              purchasedPs: purchasedUsdFromDraft(input.ps),
+              purchasedIl: purchasedUsdFromDraft(input.il),
             } as Prisma.InputJsonValue,
           },
         });
@@ -365,10 +379,13 @@ export async function cancelWorkScreen(input: {
 }): Promise<void> {
   const empty: WorkSideDraft = {
     fromUsd: 0,
+    fxUsd: 0,
     fxIls: 0,
     fxRate: 0,
     commissionUsd: 0,
     commissionIls: 0,
+    commissionDirection: "OUT",
+    turkeyUsd: 0,
     transferUsd: 0,
     transferIls: 0,
     cashOutUsd: 0,

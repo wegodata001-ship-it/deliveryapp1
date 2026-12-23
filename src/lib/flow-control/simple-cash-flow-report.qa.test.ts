@@ -59,7 +59,7 @@ describe("simple cash flow export columns", () => {
     assert.equal(header.includes("אשראי $"), false);
     assert.equal(header.includes("צ׳קים $"), false);
     assert.equal(header.includes("צ'קים $"), false);
-    assert.deepEqual(header.slice(3, 11), [
+    assert.deepEqual(header.slice(3, 10), [
       "הזמנות $",
       "התקבל $",
       "התקבל מזומן ₪",
@@ -67,12 +67,20 @@ describe("simple cash flow export columns", () => {
       "העברה ₪",
       "אשראי ₪",
       "צ׳קים ₪",
-      "הפרשי שער מט״ח",
     ]);
+    assert.equal(header.includes("הפרשי שער מט״ח"), false);
+    assert.equal(header.includes("קופת PS בדולר"), true);
+    assert.equal(header.includes("קופת PS בשקל"), true);
+    assert.equal(header.includes("קופת IL בדולר"), true);
+    assert.equal(header.includes("קופת IL בשקל"), true);
+    assert.equal(header.includes("יתרה לטורקיה $"), true);
     assert.equal(pdf.includes("אשראי $"), false);
     assert.equal(pdf.includes("צ׳קים $"), false);
     assert.equal(pdf.includes("צ'קים $"), false);
-    assert.match(pdf, /העברה \$<\/th><th>העברה ₪<\/th><th>אשראי ₪<\/th><th>צ׳קים ₪<\/th><th>הפרשי שער/);
+    assert.equal(pdf.includes("הפרשי שער"), false);
+    assert.match(pdf, /העברה \$<\/th><th>העברה ₪<\/th><th>אשראי ₪<\/th><th>צ׳קים ₪/);
+    assert.match(pdf, /קופת PS בדולר/);
+    assert.match(pdf, /קופת IL בשקל/);
     assert.equal(data.weeks[0]?.receipts.credit.usd, 0);
     assert.equal(data.weeks[0]?.receipts.checks.usd, 0);
     assert.equal(data.weeks[0]?.receipts.receivedUsd, 2820.6);
