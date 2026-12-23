@@ -2,6 +2,8 @@
 
 import { isAdminUser, requireAuth, userHasAnyPermission } from "@/lib/admin-auth";
 import { persistFxPurchase, persistTurkeyActualTransfer } from "@/app/admin/cash-flow/flow-persist-service";
+import { syncIlTurkeyFromSavedWork, syncPsTurkeyFromSavedWork } from "@/lib/flow-control/work-screen-persist";
+import { ilTurkeyUsd, reconstructFromUsd } from "@/lib/flow-control/work-screen-plan";
 import { createCashExpenseAction } from "@/app/admin/cash-expenses/actions";
 import { previewFxPurchaseFromDb } from "@/lib/flow-control/fx-purchase/service";
 import { invalidateFlowWeekLoadCache } from "@/lib/flow-control/flow-week-load-cache";
@@ -238,7 +240,9 @@ export async function saveSimpleFxAction(input: {
   rate: number;
   purchasedUsd?: number;
   expectedRevision: string;
-}): Promise<{ ok: boolean; error?: string; revision?: string }> {
+  fromUsd?: number;
+  commissionUsd?: number;
+}): Promise<{ ok: boolean; error?: string; revision?: string; snapshot?: SimpleCashFlowSnapshot }> {
   const me = await requireAuth();
   if (!isAdminUser(me) && !userHasAnyPermission(me, WRITE_PERMS)) {
     return { ok: false, error: "אין הרשאה" };
@@ -285,7 +289,64 @@ export async function saveSimpleFxAction(input: {
     allowOverdraft: input.track === "PS",
   });
   if (!saved.ok) return saved;
-  return { ok: true, revision: (await currentWeekRevision(wk)) ?? row.revision };
+  if (input.track === "PS") {
+    const range = getAhWeekRange(wk);
+    const savedCommission = row.work.ps.commissionInTurkey ? row.work.ps.commissionUsd : 0;
+    const fromUsd =
+      input.fromUsd != null && Number.isFinite(input.fromUsd)
+        ? roundMoney(Math.max(0, input.fromUsd))
+        : reconstructFromUsd(row.work.ps.savedTurkeyUsd, row.work.ps.fxUsd, savedCommission);
+    const includedCommission =
+      input.commissionUsd != null && Number.isFinite(input.commissionUsd)
+        ? roundMoney(Math.max(0, input.commissionUsd))
+        : savedCommission;
+    const fresh = await loadSimpleCashFlowRangeAction(wk, wk);
+    const next = fresh.ok ? fresh.data.weeks[0] : null;
+    if (range && next) {
+      try {
+        await syncPsTurkeyFromSavedWork({
+          week: wk,
+          weekStartYmd: range.from,
+          amount: roundMoney(fromUsd + next.work.ps.fxUsd + includedCommission),
+          userId: me.id,
+        });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "עדכון העברה לטורקיה PS נכשל" };
+      }
+    }
+  }
+  if (input.track === "IL") {
+    const range = getAhWeekRange(wk);
+    const fresh = await loadSimpleCashFlowRangeAction(wk, wk);
+    const next = fresh.ok ? fresh.data.weeks[0] : null;
+    if (range && next) {
+      try {
+        const ilDraft = {
+          ...next.work.il,
+          fromUsd:
+            input.fromUsd != null && Number.isFinite(input.fromUsd)
+              ? roundMoney(Math.max(0, input.fromUsd))
+              : next.work.il.fromUsd,
+          commissionUsd:
+            input.commissionUsd != null && Number.isFinite(input.commissionUsd)
+              ? roundMoney(Math.max(0, input.commissionUsd))
+              : next.work.il.commissionUsd,
+        };
+        await syncIlTurkeyFromSavedWork({
+          week: wk,
+          weekStartYmd: range.from,
+          amount: ilTurkeyUsd(ilDraft, next.work.il.fxUsd),
+          userId: me.id,
+        });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "עדכון העברה לטורקיה IL נכשל" };
+      }
+    }
+  }
+  invalidateFlowWeekLoadCache(wk, DEFAULT_WORK_COUNTRY);
+  const fresh = await loadSimpleCashFlowRangeAction(wk, wk);
+  const snapshot = fresh.ok ? fresh.data.weeks[0] : undefined;
+  return { ok: true, revision: snapshot?.revision ?? row.revision, snapshot };
 }
 
 export async function saveSimpleTurkeyAction(input: {
@@ -316,6 +377,7 @@ export async function saveSimpleTurkeyAction(input: {
     notes: "בקרת תזרים",
     transferDate: input.transferDate,
     userId: me.id,
+    allowOrdersSettlement: true,
   });
   if (!saved.ok) return saved;
   invalidateFlowWeekLoadCache(input.week.trim(), DEFAULT_WORK_COUNTRY);

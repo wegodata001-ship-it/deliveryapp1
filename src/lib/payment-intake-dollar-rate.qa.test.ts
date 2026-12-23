@@ -136,7 +136,8 @@ describe("Payment intake dollar rate SSOT", () => {
     assert.equal(modal.includes("resolvePaymentIntakeDollarRate"), true);
     assert.equal(modal.includes("sanitizePaymentIntakeRateInput"), true);
     assert.equal(modal.includes("validatePaymentIntakeCapture"), true);
-    assert.equal(modal.includes("previewIntakeFxDifferenceIls"), true);
+    assert.equal(modal.includes("buildPaymentIntakeFxDetail"), true);
+    assert.equal(modal.includes("PaymentIntakeFxDetailControl"), true);
     assert.equal(modal.includes("sanitizeMoneyInput(e.target.value)"), false);
     assert.equal(actions.includes("parsePaymentIntakeDollarRate"), true);
     assert.equal(actions.includes("validatePaymentIntakeCapture"), true);

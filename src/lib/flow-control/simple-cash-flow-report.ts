@@ -1,4 +1,5 @@
 import type { SimpleCashFlowRange } from "@/app/admin/cash-flow/simple-cash-flow-action";
+import { turkeyRemainingLabel } from "@/lib/flow-control/simple-cash-flow";
 
 function money(n: number, currency: "USD" | "ILS"): string {
   const formatted = n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -91,6 +92,11 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange): (string | numbe
   rows.push(["רכישת מט״ח IL $", summary.fxPurchasedUsd.IL]);
   rows.push(["העברה לטורקיה PS $", summary.turkeyOutUsd.PS]);
   rows.push(["העברה לטורקיה IL $", summary.turkeyOutUsd.IL]);
+  const closing = range.weeks.find((row) => row.week === summary.closingWeek) ?? range.weeks[range.weeks.length - 1];
+  if (closing) {
+    rows.push(["סה״כ הועבר לטורקיה $", closing.turkeySettlement.transfersUsd]);
+    rows.push(["יתרה לטורקיה $", closing.turkeySettlement.balanceUsd]);
+  }
   rows.push([`קופת PS בדולר ${summary.closingWeek}`, summary.closing.PS_USD]);
   rows.push([`קופת PS בשקל ${summary.closingWeek}`, summary.closing.PS_ILS]);
   rows.push([`קופת IL בדולר ${summary.closingWeek}`, summary.closing.IL_USD]);
@@ -140,7 +146,7 @@ export function simpleCashFlowPdfHtml(range: SimpleCashFlowRange): string {
     money(row.books.PS_ILS.closing, "ILS"),
     money(row.books.IL_USD.closing, "USD"),
     money(row.books.IL_ILS.closing, "ILS"),
-    money(row.turkeySettlement.balanceUsd, "USD"),
+    turkeyRemainingLabel(row.turkeySettlement.balanceUsd),
   ]);
   const il = range.weeks.map((row) => [
     row.week,

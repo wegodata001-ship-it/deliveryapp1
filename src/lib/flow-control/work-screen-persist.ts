@@ -177,6 +177,40 @@ async function upsertExpense(
   });
 }
 
+export async function syncPsTurkeyFromSavedWork(input: {
+  week: string;
+  weekStartYmd: string;
+  amount: number;
+  userId: string;
+}): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    await syncTurkey(tx, {
+      week: input.week,
+      weekStartYmd: input.weekStartYmd,
+      source: "PS",
+      amount: input.amount,
+      userId: input.userId,
+    });
+  });
+}
+
+export async function syncIlTurkeyFromSavedWork(input: {
+  week: string;
+  weekStartYmd: string;
+  amount: number;
+  userId: string;
+}): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    await syncTurkey(tx, {
+      week: input.week,
+      weekStartYmd: input.weekStartYmd,
+      source: "IL",
+      amount: input.amount,
+      userId: input.userId,
+    });
+  });
+}
+
 async function syncTurkey(
   tx: Tx,
   input: {
@@ -216,6 +250,7 @@ async function syncTurkey(
       reference: input.source,
       notes: "בקרת תזרים",
       transferDate: resolveCashExpenseBusinessPeriod({ dateYmd: input.weekStartYmd }).expenseDate,
+      allowOrdersSettlement: true,
     });
   }
 }
@@ -229,9 +264,9 @@ async function loadWeekExpenses(tx: Tx, week: string) {
 }
 
 export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
-  const psRate = purchaseRateFromDraft(input.ps);
-  const ilRate = purchaseRateFromDraft(input.il);
-  if (input.ps.fxIls > 0 && !(psRate > 0) && !(input.ps.fxUsd > 0)) throw new Error("יש להזין דולר ושקלים לרכישת מט״ח ב-PS");
+  const psRate = purchaseRateFromDraft(input.ps, "PS");
+  const ilRate = purchaseRateFromDraft(input.il, "IL");
+  if (input.ps.fxIls > 0 && !(psRate > 0)) throw new Error("יש להזין סכום בשקלים ושער לרכישת מט״ח ב-PS");
   if (input.il.fxIls > 0 && !(ilRate > 0) && !(input.il.fxUsd > 0)) throw new Error("יש להזין דולר ושקלים לרכישת מט״ח ב-IL");
   const plan = planWorkScreen({
     psAvailable: { usd: 0, ils: 0 },
@@ -251,7 +286,7 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         track: "PS",
         ilsAmount: input.ps.fxIls,
         rate: psRate,
-        usdReceived: purchasedUsdFromDraft(input.ps),
+        usdReceived: purchasedUsdFromDraft(input.ps, "PS"),
         availableIls: input.psAvailableIls,
         userId: input.userId,
         userName: input.userName,
@@ -261,7 +296,7 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         track: "IL",
         ilsAmount: input.il.fxIls,
         rate: ilRate,
-        usdReceived: purchasedUsdFromDraft(input.il),
+        usdReceived: purchasedUsdFromDraft(input.il, "IL"),
         availableIls: input.ilAvailableIls,
         userId: input.userId,
         userName: input.userName,
@@ -358,8 +393,8 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
               il: input.il,
               turkeyPs: plan.turkeyPs,
               turkeyIl: plan.turkeyIl,
-              purchasedPs: purchasedUsdFromDraft(input.ps),
-              purchasedIl: purchasedUsdFromDraft(input.il),
+              purchasedPs: purchasedUsdFromDraft(input.ps, "PS"),
+              purchasedIl: purchasedUsdFromDraft(input.il, "IL"),
             } as Prisma.InputJsonValue,
           },
         });
@@ -390,6 +425,7 @@ export async function cancelWorkScreen(input: {
     transferIls: 0,
     cashOutUsd: 0,
     cashOutIls: 0,
+    commissionInTurkey: false,
   };
   await persistWorkScreen({
     week: input.week,

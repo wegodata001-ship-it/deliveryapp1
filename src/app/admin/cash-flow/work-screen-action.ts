@@ -42,7 +42,7 @@ export async function saveSimpleWorkAction(input: {
       weekStartYmd: range.from,
       expectedRevision: input.expectedRevision,
       ps: input.ps,
-      il: input.il,
+      il: { ...input.il, commissionInTurkey: loaded.data.work.il.commissionInTurkey },
       psAvailableIls: available.ps.ils,
       ilAvailableIls: available.il.ils + input.ps.transferIls,
       userId: auth.me.id,

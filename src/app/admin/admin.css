@@ -12384,6 +12384,117 @@ select.payment-modal-inline-input {
   min-width: 9.75rem;
 }
 
+.payment-intake-fx-anchor {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.payment-intake-fx-icon {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 0.75rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.payment-intake-fx-icon--diff {
+  border-color: #fdba74;
+  background: #fff7ed;
+  color: #ea580c;
+}
+
+.payment-intake-fx-icon:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.payment-intake-fx-pop {
+  position: fixed;
+  z-index: 10050;
+  width: min(460px, calc(100vw - 16px));
+  padding: 10px 12px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+
+.payment-intake-fx-pop__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 0.82rem;
+}
+
+.payment-intake-fx-pop__close {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.payment-intake-fx-pop__table-wrap {
+  overflow: auto;
+  max-height: 240px;
+}
+
+.payment-intake-fx-pop__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.payment-intake-fx-pop__table th,
+.payment-intake-fx-pop__table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.payment-intake-fx-pop__table th {
+  color: #475569;
+  font-weight: 700;
+  background: #f8fafc;
+}
+
+.payment-intake-fx-pop__intake {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.payment-intake-fx-pop__intake > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.78rem;
+}
+
+.payment-intake-fx-pop__intake dt {
+  color: #64748b;
+  font-weight: 600;
+}
+
+.payment-intake-fx-pop__intake dd {
+  margin: 0;
+  font-weight: 700;
+}
+
 /**
  * "אחוז עמלה" — אותו style כמו "שער דולר", עם הפרדה ויזואלית קלה
  * לתווית כדי שלא תיראה כצמודה לשדה השער.

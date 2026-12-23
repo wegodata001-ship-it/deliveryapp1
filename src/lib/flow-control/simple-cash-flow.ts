@@ -187,6 +187,34 @@ export function turkeySettlement(ordersUsd: number, psUsd: number, ilUsd: number
   return { ordersUsd: orders, psUsd: ps, ilUsd: il, transfersUsd: transfers, balanceUsd: roundMoney(orders - transfers) };
 }
 
+/** מחליף את העברות השבוע השמורות בטיוטת מסך העבודה, בלי לספור רכישת מט״ח פעמיים. */
+export function turkeySettlementWithWeekDraft(
+  settlement: TurkeySettlement,
+  savedWeek: { PS: number; IL: number },
+  draftWeek: { PS: number; IL: number },
+): TurkeySettlement {
+  return turkeySettlement(
+    settlement.ordersUsd,
+    roundMoney(settlement.psUsd - savedWeek.PS + draftWeek.PS),
+    roundMoney(settlement.ilUsd - savedWeek.IL + draftWeek.IL),
+  );
+}
+
+export function turkeyRemainingLabel(balanceUsd: number): string {
+  const tone = turkeySettlementTone(balanceUsd);
+  if (tone === "credit") return `יתרת זכות ${formatUsd(-balanceUsd)}`;
+  if (tone === "done") return formatUsd(0);
+  return formatUsd(balanceUsd);
+}
+
+function formatUsd(n: number): string {
+  const formatted = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(roundMoney(n));
+  return `$${formatted}`;
+}
+
 export function emptyTurkeySettlement(): TurkeySettlement {
   return turkeySettlement(0, 0, 0);
 }
@@ -467,6 +495,32 @@ export function methodTotals(cards: Pick<ReceiptCards, "credit" | "transfer" | "
 /** תקבולי בנק IL בשקלים: העברה + אשראי + צ'קים. מזומן ₪ נשאר ב-PS. */
 export function ilBankIlsReceipts(cards: Pick<ReceiptCards, "credit" | "transfer" | "checks">): number {
   return methodTotals(cards).ils;
+}
+
+export type IlIlsBankBreakdown = {
+  bankIls: number;
+  creditIls: number;
+  checksIls: number;
+  psToIlIls: number;
+  totalIls: number;
+};
+
+/** פירוט שקל IL בבנק: תקבולי בנק + העברות מ-PS. העברה מ-PS אינה תקבול חדש, ומזומן PS אינו נכלל. */
+export function ilIlsBankBreakdown(
+  cards: Pick<ReceiptCards, "credit" | "transfer" | "checks">,
+  psToIlIls: number,
+): IlIlsBankBreakdown {
+  const bankIls = roundMoney(cards.transfer.ils);
+  const creditIls = roundMoney(cards.credit.ils);
+  const checksIls = roundMoney(cards.checks.ils);
+  const transferredIls = roundMoney(psToIlIls);
+  return {
+    bankIls,
+    creditIls,
+    checksIls,
+    psToIlIls: transferredIls,
+    totalIls: roundMoney(bankIls + creditIls + checksIls + transferredIls),
+  };
 }
 
 export function psUsdTransferUsd(activity: Pick<WeekActivityView, "psToIlUsd" | "turkeyOutUsd">): number {

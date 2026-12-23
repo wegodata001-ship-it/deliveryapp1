@@ -40,7 +40,13 @@ function snapshot(): SimpleCashFlowSnapshot {
     revision: "qa",
     activity: describeWeekActivity(facts),
     turkeyObligationUsd: null,
-    turkeySettlement: emptyTurkeySettlement(),
+    turkeySettlement: {
+      ordersUsd: 4319.54,
+      psUsd: 1203,
+      ilUsd: 50,
+      transfersUsd: 1253,
+      balanceUsd: 3066.54,
+    },
     fxDifferenceIls: 0,
     work: emptyWeekWorkState(),
   };
@@ -74,6 +80,12 @@ describe("simple cash flow export columns", () => {
     assert.equal(header.includes("קופת IL בדולר"), true);
     assert.equal(header.includes("קופת IL בשקל"), true);
     assert.equal(header.includes("יתרה לטורקיה $"), true);
+    const sheet = simpleCashFlowSheet(data);
+    const turkeyCol = header.indexOf("יתרה לטורקיה $");
+    assert.equal(sheet[1]?.[turkeyCol], 3066.54);
+    assert.equal(pdf.includes("$3,066.54"), true);
+    assert.equal(sheet.some((row) => row[0] === "סה״כ הועבר לטורקיה $" && row[1] === 1253), true);
+    assert.equal(sheet.some((row) => row[0] === "יתרה לטורקיה $" && row[1] === 3066.54), true);
     assert.equal(pdf.includes("אשראי $"), false);
     assert.equal(pdf.includes("צ׳קים $"), false);
     assert.equal(pdf.includes("צ'קים $"), false);

@@ -241,6 +241,7 @@ export async function persistTurkeyActualTransfer(input: {
   notes?: string | null;
   transferDate?: string | null;
   userId: string;
+  allowOrdersSettlement?: boolean;
 }): Promise<{ ok: boolean; error?: string; movementId?: string }> {
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
@@ -258,6 +259,7 @@ export async function persistTurkeyActualTransfer(input: {
         reference: input.reference,
         notes: input.notes,
         transferDate: input.transferDate ? new Date(input.transferDate) : undefined,
+        allowOrdersSettlement: input.allowOrdersSettlement === true,
       });
       return res.id;
     });

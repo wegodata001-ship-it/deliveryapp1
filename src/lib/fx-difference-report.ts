@@ -5,6 +5,8 @@
  */
 
 import { roundFxMoney, type FxDifferenceMovement } from "@/lib/payment-fx-difference";
+import { defaultPaymentIntakeDateYmd } from "@/lib/payment-intake-default-week";
+import { getAhWeekRange } from "@/lib/weeks/ah-week";
 import { parseAhWeekNumber, toAhWeekCode } from "@/lib/weeks/ah-week-nav";
 
 export type FxDifferenceReportFilters = {
@@ -13,7 +15,21 @@ export type FxDifferenceReportFilters = {
   dateFrom?: string;
   dateTo?: string;
   customerId?: string;
+  paymentQuery?: string;
+  orderQuery?: string;
 };
+
+export function fxDifferenceDefaultDateRange(weekFrom?: string, weekTo?: string): { dateFrom: string; dateTo: string } {
+  const fromWeek = (weekFrom ?? "").trim();
+  const toWeek = (weekTo ?? weekFrom ?? "").trim();
+  const fromRange = fromWeek ? getAhWeekRange(fromWeek) : null;
+  const toRange = toWeek ? getAhWeekRange(toWeek) : null;
+  const intakeFrom = fromWeek ? defaultPaymentIntakeDateYmd(fromWeek) : "";
+  return {
+    dateFrom: intakeFrom || fromRange?.from || "",
+    dateTo: toRange?.to || fromRange?.to || "",
+  };
+}
 
 export type FxDifferenceReportRow = FxDifferenceMovement & {
   customerName: string;
@@ -48,8 +64,13 @@ export function fxDifferenceWeekCodes(filters: FxDifferenceReportFilters): strin
   return codes;
 }
 
+function matchesQuery(value: string, query: string): boolean {
+  if (!query) return true;
+  return value.toLowerCase().includes(query.toLowerCase());
+}
+
 export function movementMatchesFxFilters(
-  row: Pick<FxDifferenceMovement, "weekCode" | "dateYmd" | "customerId">,
+  row: Pick<FxDifferenceMovement, "weekCode" | "dateYmd" | "customerId" | "paymentCode" | "paymentNumber" | "orderNumber">,
   filters: FxDifferenceReportFilters,
 ): boolean {
   const weekFrom = parseAhWeekNumber(filters.weekFrom);
@@ -67,13 +88,19 @@ export function movementMatchesFxFilters(
   if (dateTo && row.dateYmd && row.dateYmd > dateTo) return false;
   const customerId = clean(filters.customerId);
   if (customerId && row.customerId !== customerId) return false;
+  const paymentQuery = clean(filters.paymentQuery);
+  if (paymentQuery) {
+    const paymentText = `${row.paymentCode} ${row.paymentNumber ?? ""}`.trim();
+    if (!matchesQuery(paymentText, paymentQuery)) return false;
+  }
+  const orderQuery = clean(filters.orderQuery);
+  if (orderQuery && !matchesQuery(row.orderNumber, orderQuery)) return false;
   return true;
 }
 
-export function filterFxDifferenceMovements<T extends Pick<FxDifferenceMovement, "weekCode" | "dateYmd" | "customerId">>(
-  rows: T[],
-  filters: FxDifferenceReportFilters,
-): T[] {
+export function filterFxDifferenceMovements<
+  T extends Pick<FxDifferenceMovement, "weekCode" | "dateYmd" | "customerId" | "paymentCode" | "paymentNumber" | "orderNumber">,
+>(rows: T[], filters: FxDifferenceReportFilters): T[] {
   return rows.filter((row) => movementMatchesFxFilters(row, filters));
 }
 
@@ -128,8 +155,10 @@ export function fxDifferenceReportSheet(
     "קוד לקוח",
     "הזמנה",
     "תשלום",
-    "שער הזמנה",
-    "שער תשלום",
+    "סכום $",
+    "שער ייחוס",
+    "שער קליטה",
+    "הפרש שער",
     "שולם בשקלים $",
     "הפרש ₪",
     "הפרש $",
@@ -141,8 +170,10 @@ export function fxDifferenceReportSheet(
     row.customerCode,
     row.orderNumber,
     row.paymentCode,
+    row.paidIlsUsd,
     row.orderRate,
     row.paymentRate,
+    row.rateDiff,
     row.paidIlsUsd,
     row.differenceIls,
     row.differenceUsd,
@@ -153,6 +184,8 @@ export function fxDifferenceReportSheet(
     ["עד שבוע", filters.weekTo ?? ""],
     ["מתאריך", filters.dateFrom ?? ""],
     ["עד תאריך", filters.dateTo ?? ""],
+    ["קליטת תשלום", filters.paymentQuery ?? ""],
+    ["הזמנה", filters.orderQuery ?? ""],
     [],
     ["סה״כ הפרשים חיוביים ₪", summary.positiveIls],
     ["סה״כ הפרשים שליליים ₪", summary.negativeIls],
@@ -178,8 +211,10 @@ export function fxDifferenceReportPdfHtml(
         <td>${escapeHtml(row.customerCode)}</td>
         <td>${escapeHtml(row.orderNumber)}</td>
         <td>${escapeHtml(row.paymentCode)}</td>
+        <td>${escapeHtml(row.paidIlsUsd.toFixed(2))}</td>
         <td>${escapeHtml(row.orderRate.toFixed(4))}</td>
         <td>${escapeHtml(row.paymentRate.toFixed(4))}</td>
+        <td>${escapeHtml(row.rateDiff.toFixed(4))}</td>
         <td>${escapeHtml(money(row.differenceIls, "ILS"))}</td>
         <td>${escapeHtml(money(row.differenceUsd, "USD"))}</td>
       </tr>`,
@@ -190,6 +225,8 @@ export function fxDifferenceReportPdfHtml(
     filters.weekTo ? `עד שבוע ${filters.weekTo}` : "",
     filters.dateFrom ? `מתאריך ${filters.dateFrom}` : "",
     filters.dateTo ? `עד תאריך ${filters.dateTo}` : "",
+    filters.paymentQuery ? `קליטה ${filters.paymentQuery}` : "",
+    filters.orderQuery ? `הזמנה ${filters.orderQuery}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -222,7 +259,7 @@ export function fxDifferenceReportPdfHtml(
     <thead>
       <tr>
         <th>תאריך</th><th>שבוע</th><th>לקוח</th><th>קוד לקוח</th><th>הזמנה</th><th>תשלום</th>
-        <th>שער הזמנה</th><th>שער תשלום</th><th>הפרש ₪</th><th>הפרש $</th>
+        <th>סכום $</th><th>שער ייחוס</th><th>שער קליטה</th><th>הפרש שער</th><th>הפרש ₪</th><th>הפרש $</th>
       </tr>
     </thead>
     <tbody>${body}</tbody>

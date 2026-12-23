@@ -6,10 +6,9 @@ import {
   type FxDifferenceCustomerOption,
   type FxDifferenceReportPayload,
 } from "@/app/admin/fx-differences/actions";
-import type { FxDifferenceReportFilters } from "@/lib/fx-difference-report";
+import { fxDifferenceDefaultDateRange, type FxDifferenceReportFilters } from "@/lib/fx-difference-report";
 import { fxDifferenceTone } from "@/lib/payment-fx-difference";
 import { parseAhWeekNumber, toAhWeekCode } from "@/lib/weeks/ah-week-nav";
-import { getAhWeekRange } from "@/lib/weeks/ah-week";
 import "./fx-differences.css";
 
 function money(n: number, currency: "USD" | "ILS"): string {
@@ -68,9 +67,9 @@ export function FxDifferencesClient({
 
   function changeWeek(key: "weekFrom" | "weekTo", value: string) {
     const next = { ...filters, [key]: value };
-    const range = value ? getAhWeekRange(value) : null;
-    if (range && key === "weekFrom") next.dateFrom = range.from;
-    if (range && key === "weekTo") next.dateTo = range.to;
+    const range = fxDifferenceDefaultDateRange(next.weekFrom, next.weekTo || next.weekFrom);
+    if (key === "weekFrom") next.dateFrom = range.dateFrom;
+    if (key === "weekTo" || key === "weekFrom") next.dateTo = range.dateTo;
     void apply(next);
   }
 
@@ -168,6 +167,22 @@ export function FxDifferencesClient({
             ))}
           </select>
         </label>
+        <label>
+          קליטת תשלום
+          <input
+            value={filters.paymentQuery ?? ""}
+            onChange={(e) => void apply({ ...filters, paymentQuery: e.target.value })}
+            placeholder="TR-P-000011"
+          />
+        </label>
+        <label>
+          הזמנה
+          <input
+            value={filters.orderQuery ?? ""}
+            onChange={(e) => void apply({ ...filters, orderQuery: e.target.value })}
+            placeholder="TR-154-0006"
+          />
+        </label>
       </section>
 
       {error ? (
@@ -207,8 +222,10 @@ export function FxDifferencesClient({
               <th>לקוח</th>
               <th>הזמנה</th>
               <th>תשלום</th>
-              <th>שער הזמנה</th>
-              <th>שער תשלום</th>
+              <th>סכום $</th>
+              <th>שער ייחוס</th>
+              <th>שער קליטה</th>
+              <th>הפרש שער</th>
               <th>הפרש ₪</th>
               <th>הפרש $</th>
             </tr>
@@ -226,8 +243,10 @@ export function FxDifferencesClient({
                   </td>
                   <td>{row.orderNumber}</td>
                   <td>{row.paymentCode}</td>
+                  <td>{row.paidIlsUsd.toFixed(2)}</td>
                   <td>{row.orderRate.toFixed(4)}</td>
                   <td>{row.paymentRate.toFixed(4)}</td>
+                  <td>{row.rateDiff.toFixed(4)}</td>
                   <td className={`is-${tone}`}>{money(row.differenceIls, "ILS")}</td>
                   <td className={`is-${tone}`}>{money(row.differenceUsd, "USD")}</td>
                 </tr>

@@ -242,6 +242,7 @@ export function CashflowClassicTable({
                     className={[
                       column.fx ? "scf-fx-btn" : column.key === "week" ? "scf-cell-btn scf-week-link" : "scf-cell-btn",
                       column.key === "turkeyDue" ? `is-${balanceToneFromTurkeyDue(item.turkeySettlement.balanceUsd)}` : "",
+                      column.key === "bPsIls" && item.books.PS_ILS.closing < -0.005 ? "is-debt" : "",
                     ].join(" ")}
                     title={column.title}
                     onClick={() => activate(item, column)}

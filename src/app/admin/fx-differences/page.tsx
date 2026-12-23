@@ -1,6 +1,6 @@
 import { requireRoutePermission } from "@/lib/route-access";
 import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
-import { getAhWeekRange } from "@/lib/weeks/ah-week";
+import { fxDifferenceDefaultDateRange } from "@/lib/fx-difference-report";
 import {
   listFxDifferenceCustomersAction,
   loadFxDifferenceReportAction,
@@ -12,13 +12,15 @@ export const dynamic = "force-dynamic";
 export default async function FxDifferencesPage() {
   await requireRoutePermission(["cashflow.view", "view_payment_control"]);
   const week = ACTIVE_WORK_WEEK_CODE;
-  const range = getAhWeekRange(week);
+  const range = fxDifferenceDefaultDateRange(week, week);
   const filters = {
     weekFrom: week,
     weekTo: week,
-    dateFrom: range?.from ?? "",
-    dateTo: range?.to ?? "",
+    dateFrom: range.dateFrom,
+    dateTo: range.dateTo,
     customerId: "",
+    paymentQuery: "",
+    orderQuery: "",
   };
   const [loaded, customers] = await Promise.all([
     loadFxDifferenceReportAction(filters),

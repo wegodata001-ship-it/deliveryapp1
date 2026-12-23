@@ -174,7 +174,6 @@ import {
   weekCodeForPaymentIntakeOrders,
 } from "@/lib/payment-intake-week-context";
 import {
-  calculatePaymentLine,
   calculateTotalBaseIls,
   calculateTotals,
   coercePaymentLineToIlsOnly,
@@ -228,7 +227,8 @@ import {
   sanitizePaymentIntakeRateInput,
   validatePaymentIntakeCapture,
 } from "@/lib/payment-intake-dollar-rate";
-import { fxDifferenceTone, previewIntakeFxDifferenceIls } from "@/lib/payment-fx-difference";
+import { buildPaymentIntakeFxDetail } from "@/lib/payment-intake-fx-detail";
+import { PaymentIntakeFxDetailControl } from "@/components/admin/PaymentIntakeFxDetailControl";
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
 import {
   cancelCustomerSearch,
@@ -456,6 +456,7 @@ type PaymentEntryResponse = {
   intakeDateYmd?: string | null;
   paymentTimeHm: string;
   dollarRate: string | null;
+  defaultDollarRate?: string | null;
   /** אחוז עמלה שנשמר בקליטה — לתצוגה בטבלה; אופציונלי בטעינה ישנה */
   commissionPercent?: string | null;
   status?: "ACTIVE" | "CANCELLED";
@@ -1334,28 +1335,34 @@ export function PaymentModalUpdated({
     totals.totalUsd,
   ]);
 
-  const liveFxDifferenceIls = useMemo(() => {
-    if (!(rateN > 0) || totals.totalUsd <= 0.005) return 0;
-    let ilsPaidUsd = 0;
-    for (const line of payments) {
-      ilsPaidUsd = roundMoney2(ilsPaidUsd + calculatePaymentLine(line, rateN, DEFAULT_VAT_RATE).convertedIlsUsd);
-    }
-    const usdPaid = roundMoney2(Math.max(0, totals.totalUsd - ilsPaidUsd));
-    const selected = includedIds ? new Set(includedIds) : null;
-    const previewOrders = orders
-      .filter((row) => !selected || selected.has(row.id))
-      .map((row) => ({
-        id: row.id,
-        orderRate: Number(String(row.rate ?? "").replace(",", ".")) || 0,
-        remainingUsd: Number(row.dbRemainingUsd) || 0,
-      }));
-    return previewIntakeFxDifferenceIls({
-      paymentRate: rateN,
-      usdPaid,
-      ilsPaidUsd,
-      orders: previewOrders,
-    });
-  }, [rateN, totals.totalUsd, payments, orders, includedIds]);
+  const liveFxDetailView = useMemo(
+    () =>
+      buildPaymentIntakeFxDetail({
+        orders,
+        includedIds,
+        allocatedOrderIds: isExistingPayment
+          ? (loadedPayment.orderAllocations ?? []).map((row) => row.orderId)
+          : null,
+        intakeRate: rateN,
+        defaultRate:
+          isExistingPayment && loadedPayment.defaultDollarRate
+            ? Number(loadedPayment.defaultDollarRate)
+            : defaultRate,
+        intakeDateYmd,
+        amountUsd: totals.totalUsd,
+      }),
+    [
+      orders,
+      includedIds,
+      isExistingPayment,
+      loadedPayment.orderAllocations,
+      loadedPayment.defaultDollarRate,
+      rateN,
+      defaultRate,
+      intakeDateYmd,
+      totals.totalUsd,
+    ],
+  );
 
   const hasMethodMismatchLive = useMemo(
     () => intakeHasMethodMismatch(liveIntakeDevRows),
@@ -1533,7 +1540,10 @@ export function PaymentModalUpdated({
    * חשוב: להשתמש ב-SSOT של יתרת התשלום (paymentBalance), לא בסיכום איפוס יתרה.
    */
   const intakeCorrectionRows = useMemo(
-    () => filterIntakeCorrectionRowsForDisplay(liveIntakeDevRows, paymentBalanceDisplay.state),
+    () =>
+      filterIntakeCorrectionRowsForDisplay(liveIntakeDevRows, paymentBalanceDisplay.state).filter(
+        (row) => row.rowTone !== "rate",
+      ),
     [liveIntakeDevRows, paymentBalanceDisplay.state],
   );
 
@@ -4065,6 +4075,7 @@ export function PaymentModalUpdated({
                   aria-label="שער דולר"
                   readOnly={captureReadOnly}
                 />
+                <PaymentIntakeFxDetailControl view={liveFxDetailView} />
                 <PaymentDocumentRateIcons
                   entityType="PAYMENT"
                   entityId={docEntityId}
@@ -4840,7 +4851,7 @@ export function PaymentModalUpdated({
                 <PaymentIntakeCorrectionBanner
                   rows={intakeCorrectionRows}
                   onShowDetail={() => {
-                    setIntakeDevRows(liveIntakeDevRows);
+                    setIntakeDevRows(liveIntakeDevRows.filter((row) => row.rowTone !== "rate"));
                     setIntakeDevModalOpen(true);
                   }}
                 />
@@ -5293,18 +5304,6 @@ export function PaymentModalUpdated({
                   />
                 </div>
               </div>
-              {Math.abs(liveFxDifferenceIls) > 0.001 ? (
-                <div
-                  className={`payment-upd-fx-diff payment-upd-fx-diff--${fxDifferenceTone(liveFxDifferenceIls)}`}
-                  aria-live="polite"
-                >
-                  <span>הפרשי שער מול שער ההזמנה</span>
-                  <strong dir="ltr">
-                    {liveFxDifferenceIls > 0 ? "+" : ""}
-                    {liveFxDifferenceIls.toFixed(2)} ₪
-                  </strong>
-                </div>
-              ) : null}
               {cancelRequestHint.status === "PENDING" ? (
                 <div className="payment-modal-cancel-pending-banner" role="status">
                   בקשת ביטול ממתינה לאישור מנהל — החשבונית נשארת פעילה

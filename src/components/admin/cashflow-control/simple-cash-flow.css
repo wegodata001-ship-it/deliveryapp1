@@ -491,7 +491,7 @@
 .scf-dialog {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 50;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -598,7 +598,8 @@
 .scf-cell-btn.is-credit,
 .scf-chip--credit { color: var(--wego-balance-credit); font-weight: 700; }
 .scf-cell-btn.is-debt,
-.scf-chip--debt { color: var(--wego-balance-debt); font-weight: 700; }
+.scf-chip--debt,
+.scf-chip.is-debt { color: var(--wego-balance-debt); font-weight: 700; }
 .scf-cell-btn.is-balanced,
 .scf-chip--balanced { color: var(--wego-balance-balanced); font-weight: 700; }
 .scf-drill__balance--debt { color: var(--wego-balance-debt); font-weight: 800; }
@@ -663,6 +664,17 @@
   justify-content: space-between;
   gap: 8px;
   min-height: 30px;
+}
+
+.scf-work .scf-field > span,
+.scf-work .scf-field .scf-hit--label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.scf-work .scf-field strong {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .scf-work .scf-field input,
@@ -737,10 +749,26 @@
   color: #334155;
 }
 
+.scf-work__confirm .scf-field {
+  min-height: 26px;
+}
+
 .scf-work .is-debt,
 .scf-work__confirm .is-debt,
 .scf-fx .is-debt {
   color: #b91c1c;
+  font-weight: 800;
+}
+
+.scf-work .is-credit,
+.scf-work__confirm .is-credit {
+  color: #15803d;
+  font-weight: 800;
+}
+
+.scf-work .is-balanced,
+.scf-work__confirm .is-balanced {
+  color: #2563eb;
   font-weight: 800;
 }
 
@@ -787,6 +815,16 @@
 .scf-work .scf-card h2 {
   margin: 0;
   font-size: 14px;
+}
+
+.scf-work .scf-card--ps-compact {
+  gap: 4px;
+  padding: 6px 8px;
+}
+
+.scf-work .scf-card--ps-compact .scf-fx-btn {
+  height: 32px;
+  margin: 0;
 }
 
 .scf-btn--save {
@@ -1217,6 +1255,11 @@
   .scf-work .scf-field {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .scf-work .scf-field--calc {
+    flex-direction: row;
+    align-items: center;
   }
 
   .scf-work .scf-field input {

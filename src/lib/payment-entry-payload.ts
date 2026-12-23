@@ -20,6 +20,7 @@ export type PaymentEntryPayload = {
   intakeDateYmd: string | null;
   paymentTimeHm: string;
   dollarRate: string | null;
+  defaultDollarRate: string | null;
   commissionPercent: string;
   status: PaymentRecordStatus;
   cancelReason: string | null;
@@ -77,6 +78,8 @@ function transformPaymentEntryRow(row: {
   paymentDate: Date | null;
   intakeDate: Date | null;
   exchangeRate: { toString(): string } | null;
+  snapshotBaseDollarRate: { toString(): string } | null;
+  snapshotDollarFee: { toString(): string } | null;
   commissionPercent: { toString(): string } | null;
   amountUsd: { toString(): string } | null;
   amountIls: { toString(): string } | null;
@@ -113,6 +116,12 @@ function transformPaymentEntryRow(row: {
     const cpNum = Number(row.commissionPercent ?? 0);
     const commissionPercentStr = Number.isFinite(cpNum) && cpNum > 0 ? String(cpNum) : "0";
     const lines = parsedLines.length > 0 ? parsedLines : [lineFromDbRow(row)];
+    const baseRate = Number(row.snapshotBaseDollarRate ?? 0);
+    const feeRate = Number(row.snapshotDollarFee ?? 0);
+    const defaultDollarRate =
+      Number.isFinite(baseRate) && baseRate > 0
+        ? (baseRate + (Number.isFinite(feeRate) ? feeRate : 0)).toFixed(4)
+        : null;
 
     return {
       id: row.id,
@@ -123,6 +132,7 @@ function transformPaymentEntryRow(row: {
       intakeDateYmd: intakeDate ? formatLocalYmd(intakeDate) : null,
       paymentTimeHm: formatLocalHm(paymentDate),
       dollarRate: Number(row.exchangeRate ?? 0) > 0 ? Number(row.exchangeRate).toFixed(4) : null,
+      defaultDollarRate,
       commissionPercent: commissionPercentStr,
       status: row.status,
       cancelReason: row.cancelReason?.trim() || null,
@@ -150,6 +160,8 @@ const paymentEntrySelect = {
   paymentDate: true,
   intakeDate: true,
   exchangeRate: true,
+  snapshotBaseDollarRate: true,
+  snapshotDollarFee: true,
   commissionPercent: true,
   amountUsd: true,
   amountIls: true,

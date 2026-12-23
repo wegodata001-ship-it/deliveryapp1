@@ -428,13 +428,15 @@ export async function createTurkeyTransferInTx(
     reference?: string | null;
     notes?: string | null;
     transferDate?: Date;
+    /** בקרת תזרים מחשבת יתרה מהזמנות פחות העברות, ולכן מותרת גם יתרת זכות. */
+    allowOrdersSettlement?: boolean;
   },
 ): Promise<{ id: string }> {
   const amount = round2(params.amount);
   if (amount <= EPS) throw new Error("סכום העברה חייב להיות חיובי");
 
   const currentBalance = await computeBalanceInTx(tx, params.weekCode, params.currency);
-  if (amount > currentBalance + EPS) {
+  if (!params.allowOrdersSettlement && amount > currentBalance + EPS) {
     throw new Error("לא ניתן להעביר סכום גדול מהיתרה הממתינה לטורקיה");
   }
 
