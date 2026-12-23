@@ -101,16 +101,6 @@ const KPI_CARDS: KpiCard[] = [
     renderValue: (t) => money("USD", t.receivedBankUsd),
   },
   {
-    kind: "static",
-    label: "התקבל · אשראי $",
-    renderValue: (t) => money("USD", t.receivedCreditUsd),
-  },
-  {
-    kind: "static",
-    label: "התקבל · צ'קים $",
-    renderValue: (t) => money("USD", t.receivedCheckUsd),
-  },
-  {
     kind: "managerCashIls",
     label: "ספירת מנהל · מזומן ₪",
     renderValue: (t) => moneyManagerCount("ILS", t.managerCashIls != null ? String(t.managerCashIls) : null),

@@ -51,6 +51,7 @@ function fxForJson(raw: Prisma.JsonValue | null): SimpleFx[] {
     commissionUsd: Number(row.commissionUsd) || 0,
     commissionIls: Number(row.commissionIls) || 0,
     remainderBankIls: Number(row.remainderBankIls) || 0,
+    note: row.note ?? null,
   }));
 }
 

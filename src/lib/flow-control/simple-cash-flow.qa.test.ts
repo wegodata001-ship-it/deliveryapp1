@@ -10,6 +10,7 @@ import {
   ilBookBridges,
   ilFxRate,
   ilFxWeekSummary,
+  ilBankIlsReceipts,
   methodTotals,
   movementCharge,
   movementWithinBalance,
@@ -65,17 +66,44 @@ describe("simple cash flow", () => {
   it("4. credit payment lands in IL", () => {
     const result = close(week({ week: "AH-1", intake: { CREDIT_CARD_ILS: 90, CREDIT_CARD_USD: 15 } }));
     assert.equal(result.receipts.credit.ils, 90);
-    assert.equal(result.receipts.credit.usd, 15);
+    assert.equal(result.receipts.credit.usd, 0);
+    assert.equal(result.receipts.receivedUsd, 0);
     assert.equal(result.books.IL_ILS.closing, 90);
-    assert.equal(result.books.IL_USD.closing, 15);
+    assert.equal(result.books.IL_USD.closing, 0);
   });
 
   it("5. check payment lands in IL", () => {
     const result = close(week({ week: "AH-1", intake: { CHECK_ILS: 40, CHECK_USD: 12 } }));
     assert.equal(result.receipts.checks.ils, 40);
-    assert.equal(result.receipts.checks.usd, 12);
+    assert.equal(result.receipts.checks.usd, 0);
+    assert.equal(result.receipts.receivedUsd, 0);
     assert.equal(result.books.IL_ILS.closing, 40);
-    assert.equal(result.books.IL_USD.closing, 12);
+    assert.equal(result.books.IL_USD.closing, 0);
+  });
+
+  it("5b. IL bank shekels include transfer, credit and checks only", () => {
+    const result = close(
+      week({
+        week: "AH-1",
+        intake: {
+          CASH_ILS: 1450,
+          BANK_TRANSFER_ILS: 2380,
+          CREDIT_CARD_ILS: 250,
+          CHECK_ILS: 200,
+          BANK_TRANSFER_USD: 300,
+          CASH_USD: 100,
+          OTHER_ILS: 40,
+        },
+      }),
+    );
+    assert.equal(result.receipts.transfer.ils, 2380);
+    assert.equal(result.receipts.credit.ils, 250);
+    assert.equal(result.receipts.checks.ils, 200);
+    assert.equal(ilBankIlsReceipts(result.receipts), 2830);
+    assert.equal(result.receipts.receivedCashIls, 1450);
+    assert.equal(result.receipts.transfer.usd, 300);
+    assert.equal(result.books.PS_ILS.closing, 1450);
+    assert.equal(result.books.IL_ILS.closing, 2870);
   });
 
   it("6. PS FX converts shekels to dollars once", () => {
@@ -255,7 +283,8 @@ describe("simple cash flow", () => {
     const result = close(
       week({ week: "AH-1", intake: { CASH_USD: 60, BANK_TRANSFER_USD: 40 } }),
     );
-    assert.equal(result.receipts.receivedUsd, 100);
+    assert.equal(result.receipts.receivedUsd, 60);
+    assert.equal(result.receipts.transfer.usd, 40);
     assert.equal(result.books.PS_USD.closing, 60);
     assert.equal(result.books.IL_USD.closing, 40);
   });
@@ -467,13 +496,14 @@ describe("cash flow week range", () => {
     const result = close(
       week({
         week: "AH-1",
-        intake: { CASH_USD: 80, CREDIT_CARD_USD: 10, BANK_TRANSFER_ILS: 20, CHECK_USD: 5 },
+        intake: { CASH_USD: 80, BANK_TRANSFER_USD: 15, BANK_TRANSFER_ILS: 20 },
         expenses: [{ id: "to-il", amount: 30, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|PS_TO_IL|USD" }],
       }),
     );
     assert.equal(result.books.PS_USD.closing, 50);
     assert.equal(result.books.IL_USD.closing, 45);
-    assert.equal(result.receipts.receivedUsd, 95);
+    assert.equal(result.receipts.receivedUsd, 80);
+    assert.equal(result.receipts.transfer.usd, 15);
     assert.equal(describeWeekActivity(week({ week: "AH-1", expenses: [{ id: "to-il", amount: 30, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|PS_TO_IL|USD" }] })).psToIlUsd, 30);
     const totals = methodTotals(result.receipts);
     assert.equal(totals.usd, 15);
@@ -775,6 +805,19 @@ describe("cash flow week range", () => {
     const paid = close(facts);
     assert.equal(paid.books.PS_USD.closing, -12);
     assert.equal(describeWeekActivity(facts).psCommissionUsd, 12);
+  });
+
+  it("does not subtract a Turkey-included commission from the cash book a second time", () => {
+    const facts = week({
+      week: "AH-1",
+      intake: { CASH_USD: 200 },
+      expenses: [{ id: "ps-fee", amount: 10, currency: "USD", paymentMethod: "CASH", notes: "SCF|COMMISSION|TURKEY" }],
+      turkey: [{ id: "ps-tr", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 60, reference: "PS" }],
+    });
+    const paid = close(facts);
+    assert.equal(paid.books.PS_USD.closing, 140);
+    assert.equal(describeWeekActivity(facts).psCommissionUsd, 10);
+    assert.equal(describeWeekActivity(facts).turkeyOutUsd.PS, 60);
   });
 
   it("blocks a purchase above the shekel balance of that book", () => {

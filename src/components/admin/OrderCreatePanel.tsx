@@ -1514,7 +1514,7 @@ export function OrderCreatePanel({
           : (s.paymentMethod.trim() || PM.CASH);
         const breakdownForSave = isCompositePaymentMethod(s.paymentMethod)
           ? s.paymentBreakdown
-          : paymentBreakdownForSave(primaryPaymentMethod, [], payable);
+          : paymentBreakdownForSave(primaryPaymentMethod, [], payable, finalRate);
 
         const savePayload = (feeStr: string) =>
           s.isEdit

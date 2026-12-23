@@ -6,6 +6,9 @@
  * מחולקת בין כמה אמצעים. החלוקה עצמה נשמרת בטבלת OrderPaymentBreakdown.
  */
 
+import { firstPaymentMethodCurrencyError } from "@/lib/payment-method-currency-rules";
+import { paymentMethodRequiresIlsOnly } from "@/lib/payment-updated";
+
 export const COMPOSITE_PM = "COMPOSITE";
 
 export const COMPOSITE_PM_LABEL = "תשלום מורכב";
@@ -52,6 +55,7 @@ export type BreakdownValidation = {
   ok: boolean;
   /** מספר שורות תקינות */
   validCount: number;
+  error?: string;
 };
 
 /** אמצעי תשלום + סכום ב-USD (לזיהוי חריגות מתוכנן מול בפועל) */
@@ -279,6 +283,7 @@ export function validateBreakdown(
 ): BreakdownValidation {
   let sumUsd = 0;
   let validCount = 0;
+  const currencyError = firstPaymentMethodCurrencyError(lines);
   for (const line of lines) {
     const usd = breakdownLineUsd(line, nisPerUsd);
     if (usd == null) continue;
@@ -288,18 +293,28 @@ export function validateBreakdown(
   }
   sumUsd = Math.round(sumUsd * 100) / 100;
   const diffUsd = Math.round((sumUsd - payableTotalUsd) * 100) / 100;
-  const ok = validCount >= 1 && Math.abs(diffUsd) <= BREAKDOWN_EPS;
-  return { sumUsd, diffUsd, ok, validCount };
+  const ok = !currencyError && validCount >= 1 && Math.abs(diffUsd) <= BREAKDOWN_EPS;
+  return { sumUsd, diffUsd, ok, validCount, error: currencyError ?? undefined };
 }
 
 /** שורת חלוקה יחידה — לשמירה אחידה גם כשאין "תשלום מורכב" */
 export function singleMethodBreakdownLine(
   paymentMethod: string,
   totalUsd: number,
+  nisPerUsd = 0,
 ): OrderBreakdownLineInput {
   const n = Number.isFinite(totalUsd) ? totalUsd : 0;
+  const method = paymentMethod.trim();
+  if (paymentMethodRequiresIlsOnly(method)) {
+    const rate = Number.isFinite(nisPerUsd) && nisPerUsd > 0 ? nisPerUsd : 0;
+    return {
+      paymentMethod: method,
+      amount: (Math.round(n * rate * 100) / 100).toFixed(2),
+      currency: "ILS",
+    };
+  }
   return {
-    paymentMethod: paymentMethod.trim(),
+    paymentMethod: method,
     amount: n.toFixed(2),
     currency: "USD",
   };
@@ -310,9 +325,10 @@ export function paymentBreakdownForSave(
   paymentMethod: string,
   paymentBreakdown: OrderBreakdownLineInput[],
   payableUsd: number,
+  nisPerUsd = 0,
 ): OrderBreakdownLineInput[] {
   if (isCompositePaymentMethod(paymentMethod)) return paymentBreakdown;
   const method = paymentMethod.trim();
   if (!method) return [];
-  return [singleMethodBreakdownLine(method, payableUsd)];
+  return [singleMethodBreakdownLine(method, payableUsd, nisPerUsd)];
 }

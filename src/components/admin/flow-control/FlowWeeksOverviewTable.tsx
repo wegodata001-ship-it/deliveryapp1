@@ -2,12 +2,12 @@
 
 import { ChevronDown, ChevronLeft, Lock } from "lucide-react";
 import { fmtDailyMoney, channelCurrency, type CashDailyMethodId } from "@/lib/cash-control-daily";
-import { allCashControlChannels, channelColLabels } from "@/lib/cash-control-channel";
+import { channelColLabels, visibleCashControlChannels } from "@/lib/cash-control-channel";
 import type { FlowWeekOverviewRow } from "@/app/admin/cash-flow/flow-types";
 import type { CashWeekFlowLineId } from "@/lib/cash-control-week-flow";
 import { fcNum } from "@/components/admin/flow-control/shared";
 
-const DRAWER_COLS: CashDailyMethodId[] = allCashControlChannels();
+const DRAWER_COLS: CashDailyMethodId[] = visibleCashControlChannels();
 
 const MANAGER_COLS: CashWeekFlowLineId[] = [
   "CASH_USD",

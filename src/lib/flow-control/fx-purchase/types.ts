@@ -67,6 +67,7 @@ export type ExecuteFxPurchaseInput = {
   note?: string | null;
   updatedById: string;
   createdByName?: string | null;
+  allowOverdraft?: boolean;
 };
 
 export type UpdateFxPurchaseInput = ExecuteFxPurchaseInput & {

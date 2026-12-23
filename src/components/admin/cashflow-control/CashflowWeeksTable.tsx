@@ -107,9 +107,7 @@ export function CashflowWeeksTable({
               <th>מזומן ₪</th>
               <th>העברה $</th>
               <th>העברה ₪</th>
-              <th>אשראי $</th>
               <th>אשראי ₪</th>
-              <th>צ׳קים $</th>
               <th>צ׳קים ₪</th>
               <th title={WEEK_ORDER_DEBT_DETAIL}>{WEEK_ORDER_DEBT_LABEL}</th>
               <th title={WEEK_FIFO_COLLECTIBLE_DETAIL}>{WEEK_FIFO_COLLECTIBLE_LABEL}</th>
@@ -155,13 +153,7 @@ export function CashflowWeeksTable({
                     <AmountPair currency="ILS" received={row.receivedBankTransferIls} counted={row.manager.BANK_TRANSFER} />
                   </td>
                   <td className="cfc-summary-amount">
-                    <AmountPair currency="USD" received={row.receivedCreditCardUsd} counted={null} countNote="אין שורת ספירה $" />
-                  </td>
-                  <td className="cfc-summary-amount">
                     <AmountPair currency="ILS" received={row.receivedCreditCardIls} counted={row.manager.CREDIT} />
-                  </td>
-                  <td className="cfc-summary-amount">
-                    <AmountPair currency="USD" received={row.receivedChecksUsd} counted={null} countNote="אין שורת ספירה $" />
                   </td>
                   <td className="cfc-summary-amount">
                     <AmountPair currency="ILS" received={row.receivedChecksIls} counted={row.manager.CHECK} />

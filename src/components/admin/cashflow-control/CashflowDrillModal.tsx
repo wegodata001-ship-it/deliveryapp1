@@ -12,7 +12,7 @@ import {
   type DrillResult,
   type DrillRow,
 } from "@/lib/flow-control/simple-cash-flow-drill";
-import { turkeySettlementTone } from "@/lib/flow-control/simple-cash-flow";
+import { ilBankIlsReceipts, turkeySettlementTone } from "@/lib/flow-control/simple-cash-flow";
 import { balanceToneFromTurkeyDue } from "@/lib/balance-color";
 
 export type DrillStackItem = { mode: "week"; week: string } | ({ mode: "detail" } & DrillActionRequest);
@@ -30,10 +30,11 @@ function weekChoices(row: SimpleCashFlowSnapshot): Array<{ label: string; reques
     { label: `הזמנות ${money(row.ordersUsd, "USD")}`, request: { kind: "orders", weeks, expected: row.ordersUsd } },
     { label: `התקבל בדולר ${money(row.receipts.receivedUsd, "USD")}`, request: { kind: "receivedUsd", weeks, expected: row.receipts.receivedUsd } },
     { label: `התקבל בשקלים ${money(row.receipts.receivedCashIls, "ILS")}`, request: { kind: "receivedIls", weeks, expectedIls: row.receipts.receivedCashIls } },
+    { label: `התקבל בבנק IL — שקלים ${money(ilBankIlsReceipts(row.receipts), "ILS")}`, request: { kind: "ilBankIls", weeks, currency: "ILS", expectedIls: ilBankIlsReceipts(row.receipts) } },
     { label: `הפרשי שער מט״ח ${money(row.fxDifferenceIls, "ILS")}`, request: { kind: "fxDifference", weeks, expectedIls: row.fxDifferenceIls } },
-    { label: `אשראי ${money(row.receipts.credit.ils, "ILS")} · ${money(row.receipts.credit.usd, "USD")}`, request: { kind: "credit", weeks, expected: row.receipts.credit.usd, expectedIls: row.receipts.credit.ils } },
+    { label: `אשראי ${money(row.receipts.credit.ils, "ILS")}`, request: { kind: "credit", weeks, expectedIls: row.receipts.credit.ils } },
     { label: `העברה ${money(row.receipts.transfer.ils, "ILS")} · ${money(row.receipts.transfer.usd, "USD")}`, request: { kind: "transfer", weeks, expected: row.receipts.transfer.usd, expectedIls: row.receipts.transfer.ils } },
-    { label: `צ'קים ${money(row.receipts.checks.ils, "ILS")} · ${money(row.receipts.checks.usd, "USD")}`, request: { kind: "checks", weeks, expected: row.receipts.checks.usd, expectedIls: row.receipts.checks.ils } },
+    { label: `צ'קים ${money(row.receipts.checks.ils, "ILS")}`, request: { kind: "checks", weeks, expectedIls: row.receipts.checks.ils } },
     { label: `מט״ח PS ${money(row.fxPurchasedUsd.PS, "USD")}`, request: { kind: "fx", weeks, track: "PS", expected: row.fxPurchasedUsd.PS } },
     { label: `מט״ח IL ${money(row.fxPurchasedUsd.IL, "USD")}`, request: { kind: "fx", weeks, track: "IL", expected: row.fxPurchasedUsd.IL } },
     { label: `טורקיה PS ${money(row.activity.turkeyOutUsd.PS, "USD")}`, request: { kind: "turkey", weeks, track: "PS", currency: "USD", expected: row.activity.turkeyOutUsd.PS } },
@@ -89,6 +90,7 @@ export function CashflowDrillModal({
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
   const [week, setWeek] = useState("");
+  const [methodFilter, setMethodFilter] = useState("all");
   const [page, setPage] = useState(0);
   const requestKey = current?.mode === "detail" ? JSON.stringify(current) : "";
 
@@ -110,6 +112,7 @@ export function CashflowDrillModal({
     setData(null);
     setQuery("");
     setWeek("");
+    setMethodFilter("all");
     setPage(0);
     const { mode: _mode, ...request } = current;
     void _mode;
@@ -179,10 +182,15 @@ export function CashflowDrillModal({
     const q = query.trim();
     return rows.filter((row) => {
       if (week && row.cells.week !== week) return false;
+      if (methodFilter && methodFilter !== "all" && row.filterKey !== methodFilter) return false;
       if (!q) return true;
       return Object.values(row.cells).some((value) => value.includes(q));
     });
-  }, [data, query, week]);
+  }, [data, query, week, methodFilter]);
+  const filteredTotal = useMemo(
+    () => filtered.reduce((sum, row) => sum + (row.amountValue ?? 0), 0),
+    [filtered],
+  );
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount - 1);
   const visible = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
@@ -247,11 +255,16 @@ export function CashflowDrillModal({
               query={query}
               week={week}
               weeks={weeksInRows}
+              methodFilter={methodFilter}
               page={safePage}
               pageCount={pageCount}
               shown={filtered.length}
               onQuery={setQuery}
               onWeek={setWeek}
+              onMethodFilter={(value) => {
+                setMethodFilter(value);
+                setPage(0);
+              }}
               onPage={setPage}
               onOpenOrder={onOpenOrder}
               onOpenPayment={onOpenPayment}
@@ -261,8 +274,10 @@ export function CashflowDrillModal({
         <footer className="scf-drill__foot">
           {data && current.mode === "detail" ? (
             <>
-              <span>{data.totalRows} רשומות</span>
-              <span className={current.mode === "detail" && current.kind === "turkeySettlement" ? `scf-drill__balance--${balanceToneFromTurkeyDue(current.expected ?? 0)}` : undefined}>סה״כ {data.footerTotal}</span>
+              <span>{methodFilter !== "all" ? `${filtered.length} מתוך ${data.totalRows}` : `${data.totalRows}`} רשומות</span>
+              <span className={current.mode === "detail" && current.kind === "turkeySettlement" ? `scf-drill__balance--${balanceToneFromTurkeyDue(current.expected ?? 0)}` : undefined}>
+                סה״כ {methodFilter !== "all" && current.kind === "ilBankIls" ? money(filteredTotal, "ILS") : data.footerTotal}
+              </span>
               {data.gapLabel ? <span className="scf-drill__gap">{data.gapLabel}</span> : null}
             </>
           ) : (
@@ -295,11 +310,13 @@ function DetailTable({
   query,
   week,
   weeks,
+  methodFilter,
   page,
   pageCount,
   shown,
   onQuery,
   onWeek,
+  onMethodFilter,
   onPage,
   onOpenOrder,
   onOpenPayment,
@@ -310,23 +327,40 @@ function DetailTable({
   query: string;
   week: string;
   weeks: string[];
+  methodFilter: string;
   page: number;
   pageCount: number;
   shown: number;
   onQuery: (value: string) => void;
   onWeek: (value: string) => void;
+  onMethodFilter: (value: string) => void;
   onPage: (page: number) => void;
   onOpenOrder: (orderId: string) => void;
   onOpenPayment: (paymentId: string) => void;
 }) {
   return (
     <>
-      {data.summary.length > 0 ? (
+      {data.methodFilters && data.methodFilters.length > 0 ? (
+        <div className="scf-drill__methods" role="group" aria-label="סינון לפי אמצעי תשלום">
+          {data.methodFilters.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={methodFilter === item.id ? "scf-drill__method scf-drill__method--on" : "scf-drill__method"}
+              aria-pressed={methodFilter === item.id}
+              onClick={() => onMethodFilter(item.id)}
+            >
+              <span>{item.label}</span>
+              <strong>{item.value}</strong>
+            </button>
+          ))}
+        </div>
+      ) : data.summary.length > 0 ? (
         <p className="scf-drill__summary">
           {data.summary.map((item) => `${item.label}: ${item.value}`).join(" · ")}
         </p>
       ) : null}
-      {data.totalRows > 8 || weeks.length > 1 ? (
+      {data.totalRows > 8 || weeks.length > 1 || (data.methodFilters?.length ?? 0) > 0 ? (
         <div className="scf-drill__filters">
           <input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="חיפוש בפירוט" aria-label="חיפוש בפירוט" />
           {weeks.length > 1 ? (

@@ -35,6 +35,7 @@ import { compareReceivedToDebt, computeReceivedUsd } from "@/lib/payment-intake-
 import { INTAKE_EPS, type IntakeSaveInput } from "@/lib/payment-intake-rebuild/types";
 import { mapFeeReasonToPrisma, mapIntakeMethodToPaymentFields, INTAKE_FEE_OPTIONS } from "@/lib/payment-intake-rebuild/catalog";
 import { validatePaymentIntake } from "@/lib/payment-intake-rebuild/validate";
+import { paymentMethodCurrencyError } from "@/lib/payment-method-currency-rules";
 import { loadPaymentIntakeOrdersForCustomer } from "@/lib/payment-intake-load";
 import { buildIntakeBreakdownPlan } from "@/lib/cash-control-intake-breakdown";
 import {
@@ -94,6 +95,15 @@ export async function executePaymentIntake(params: {
   const { userId, input } = params;
   const validation = validatePaymentIntake(input);
   if (validation) return { ok: false, error: validation.message };
+  for (const line of input.methods) {
+    const amount = Number(line.amount);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const mapped = mapIntakeMethodToPaymentFields(line.method);
+    if (mapped.usdPaymentMethod) {
+      const currencyError = paymentMethodCurrencyError(mapped.usdPaymentMethod, "USD");
+      if (currencyError) return { ok: false, error: currencyError };
+    }
+  }
 
   const cid = input.customerId.trim();
   const customer = await prisma.customer.findFirst({

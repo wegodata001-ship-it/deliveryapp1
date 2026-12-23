@@ -195,10 +195,10 @@ export function coercePaymentLineToIlsOnly(line: PaymentLine, usdRate: number): 
   };
 }
 
-/** שורה 1 = דולר, שורה 2 = שקל. באשראי/צ׳ק בלי דולר שמור — שורה 1 בשקלים. */
+/** שורה 1 = דולר, שורה 2 = שקל. אשראי וצ׳ק תמיד בשקלים בלבד. */
 export function derivePaymentAmountSlots(line: PaymentLine): [PaymentAmountSlot, PaymentAmountSlot] {
   const p = normalizePaymentLine(line);
-  if (paymentMethodRequiresIlsOnly(linePaymentMethod(p)) && !paymentLineUsdEntered(p)) {
+  if (paymentMethodRequiresIlsOnly(linePaymentMethod(p))) {
     return [
       { amount: p.ilsAmount, currency: "ILS" },
       { amount: "", currency: "ILS" },

@@ -220,8 +220,7 @@ export function PaymentLineDualCard({
   const { optionsForValue: paymentMethodOptionsForValue } = usePaymentMethodCatalog();
   const p = normalizePaymentLine(line);
   const payMethod = linePaymentMethod(p);
-  const usdEntered = typeof p.usdAmount === "number" && p.usdAmount > 0;
-  const ilsOnly = paymentMethodRequiresIlsOnly(payMethod) && !usdEntered;
+  const ilsOnly = paymentMethodRequiresIlsOnly(payMethod);
   const usesCloaking = paymentMethodUsesCommissionCloaking(payMethod);
   const effectiveVatMode = effectiveVatModeForLine(p);
   const calc = calculatePaymentLine(p, rateN, DEFAULT_VAT_RATE);
@@ -412,21 +411,6 @@ export function PaymentLineDualCard({
               ))}
           </select>
         </label>
-
-        {payMethod === "CHECK" && usdEntered ? (
-          <PaymentCheckBlock
-            currencySym="$"
-            checks={p.usdChecks ?? []}
-            highlightInvalid={highlightInvalidChecks}
-            onAdd={() => ensureCheckRow("usd")}
-            onRemove={(id) =>
-              patchChecks("usd", (cur) => (cur.length > 1 ? cur.filter((c) => c.id !== id) : cur))
-            }
-            onUpdate={(id, patch) =>
-              patchChecks("usd", (cur) => cur.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-            }
-          />
-        ) : null}
 
         {payMethod === "CHECK" && ilsEntered ? (
           <PaymentCheckBlock

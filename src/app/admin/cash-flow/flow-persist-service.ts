@@ -92,6 +92,7 @@ export async function persistFxPurchase(input: {
   note?: string | null;
   updatedById: string;
   createdByName?: string | null;
+  allowOverdraft?: boolean;
 }): Promise<{ ok: boolean; error?: string; auditId?: string }> {
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
@@ -111,6 +112,7 @@ export async function persistFxPurchase(input: {
     note: input.note,
     updatedById: input.updatedById,
     createdByName: input.createdByName,
+    allowOverdraft: input.allowOverdraft,
   });
   perf.mark("execute");
 

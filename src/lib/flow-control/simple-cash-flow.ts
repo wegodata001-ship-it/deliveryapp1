@@ -35,6 +35,7 @@ export type SimpleFx = {
   commissionIls: number;
   /** יתרה שעברה לבנק אחרי הרכישה. אינה חלק מסכום ההמרה. */
   remainderBankIls: number;
+  note?: string | null;
 };
 
 export type SimpleTurkey = {
@@ -254,16 +255,10 @@ export function receiptCards(
   ordersUsd: number,
   intake: Record<string, number | undefined>,
 ): ReceiptCards {
-  const credit = { ils: channel(intake, "CREDIT_CARD_ILS"), usd: channel(intake, "CREDIT_CARD_USD") };
+  const credit = { ils: channel(intake, "CREDIT_CARD_ILS"), usd: 0 };
   const transfer = { ils: channel(intake, "BANK_TRANSFER_ILS"), usd: channel(intake, "BANK_TRANSFER_USD") };
-  const checks = { ils: channel(intake, "CHECK_ILS"), usd: channel(intake, "CHECK_USD") };
-  const receivedUsd = roundMoney(
-    channel(intake, "CASH_USD") +
-      transfer.usd +
-      credit.usd +
-      checks.usd +
-      channel(intake, "OTHER_USD"),
-  );
+  const checks = { ils: channel(intake, "CHECK_ILS"), usd: 0 };
+  const receivedUsd = roundMoney(channel(intake, "CASH_USD"));
   return {
     ordersUsd: roundMoney(ordersUsd),
     receivedUsd,
@@ -314,8 +309,6 @@ export function projectWeek(
     books,
     "IL_USD",
     channel(intake, "BANK_TRANSFER_USD") +
-      channel(intake, "CREDIT_CARD_USD") +
-      channel(intake, "CHECK_USD") +
       channel(intake, "OTHER_USD"),
   );
   applyDelta(
@@ -337,6 +330,7 @@ export function projectWeek(
       applyDelta(books, il, expense.amount);
       continue;
     }
+    if ((expense.notes ?? "").trim() === "SCF|COMMISSION|TURKEY") continue;
     applyDelta(books, bookFor(expense.paymentMethod, currencyOf(expense.currency)), -expense.amount);
   }
 
@@ -461,13 +455,18 @@ export type PeriodSummary = {
   closing: BookBalances;
 };
 
-export const COMMISSION_NOTE = /^SCF\|COMMISSION$/;
+export const COMMISSION_NOTE = /^SCF\|COMMISSION(?:\|TURKEY)?$/;
 
 export function methodTotals(cards: Pick<ReceiptCards, "credit" | "transfer" | "checks">): { ils: number; usd: number } {
   return {
     ils: roundMoney(cards.credit.ils + cards.transfer.ils + cards.checks.ils),
     usd: roundMoney(cards.credit.usd + cards.transfer.usd + cards.checks.usd),
   };
+}
+
+/** תקבולי בנק IL בשקלים: העברה + אשראי + צ'קים. מזומן ₪ נשאר ב-PS. */
+export function ilBankIlsReceipts(cards: Pick<ReceiptCards, "credit" | "transfer" | "checks">): number {
+  return methodTotals(cards).ils;
 }
 
 export function psUsdTransferUsd(activity: Pick<WeekActivityView, "psToIlUsd" | "turkeyOutUsd">): number {
@@ -498,6 +497,7 @@ export function movementCharge(input: {
     const currency = transfer[1] === "USD" ? "USD" : "ILS";
     return { book: currency === "USD" ? "PS_USD" : "PS_ILS", amount: Math.abs(input.amount) };
   }
+  if (input.notes.trim() === "SCF|COMMISSION|TURKEY") return null;
   if (COMMISSION_NOTE.test(input.notes.trim())) {
     const fixed = commissionMovement(input.paymentMethod, input.amount);
     return { book: fixed.currency === "USD" ? "PS_USD" : "IL_ILS", amount: fixed.amount };

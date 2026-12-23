@@ -9,6 +9,7 @@ import {
   breakdownLineUsd,
 } from "@/lib/payment-breakdown-shared";
 import { PM } from "@/lib/payment-method-slugs";
+import { paymentMethodRequiresIlsOnly } from "@/lib/payment-updated";
 
 type MethodOption = { value: string; label: string };
 
@@ -116,8 +117,9 @@ export default function OrderPaymentBreakdownModal({
         `חריגה בשקל: חולק ${fmtIls(allocatedNative.ils)} מתוך ${fmtIls(ilsCap)} הזמינים (עודף ${fmtIls(allocatedNative.ils - ilsCap)})`,
       );
     }
+    if (validation.error) errs.push(validation.error);
     return errs;
-  }, [usdOver, ilsOver, usdCap, ilsCap, allocatedNative.usd, allocatedNative.ils]);
+  }, [usdOver, ilsOver, usdCap, ilsCap, allocatedNative.usd, allocatedNative.ils, validation.error]);
 
   const canConfirm = validation.ok && !usdOver && !ilsOver;
   const splitDisabled = remainingUsd < EPS || !Number.isFinite(remainingUsd);
@@ -172,7 +174,7 @@ export default function OrderPaymentBreakdownModal({
     setLines((cur) => [
       ...cur,
       { paymentMethod: PM.CASH, currency: "USD", amount: half.toFixed(2) },
-      { paymentMethod: PM.CREDIT, currency: "USD", amount: other.toFixed(2) },
+      { paymentMethod: PM.CREDIT, currency: "ILS", amount: round2(other * nisPerUsd).toFixed(2) },
     ]);
   };
 
@@ -287,7 +289,15 @@ export default function OrderPaymentBreakdownModal({
                       <select
                         className="adm-pbd-inp"
                         value={line.paymentMethod}
-                        onChange={(e) => setLine(idx, { paymentMethod: e.target.value })}
+                        onChange={(e) => {
+                          const paymentMethod = e.target.value;
+                          setLine(
+                            idx,
+                            paymentMethodRequiresIlsOnly(paymentMethod)
+                              ? { paymentMethod, currency: "ILS" }
+                              : { paymentMethod },
+                          );
+                        }}
                       >
                         {methodOptions.map((o) => (
                           <option key={o.value} value={o.value}>
@@ -299,12 +309,13 @@ export default function OrderPaymentBreakdownModal({
                     <td>
                       <select
                         className="adm-pbd-inp adm-pbd-inp--cur"
-                        value={line.currency}
+                        value={paymentMethodRequiresIlsOnly(line.paymentMethod) ? "ILS" : line.currency}
+                        disabled={paymentMethodRequiresIlsOnly(line.paymentMethod)}
                         onChange={(e) =>
                           setLine(idx, { currency: e.target.value as BreakdownCurrency })
                         }
                       >
-                        <option value="USD">USD</option>
+                        {paymentMethodRequiresIlsOnly(line.paymentMethod) ? null : <option value="USD">USD</option>}
                         <option value="ILS">ILS</option>
                       </select>
                     </td>

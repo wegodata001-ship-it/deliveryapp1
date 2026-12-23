@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, Plus, Trash2 } from "lucide-react";
 import { usePaymentMethodCatalog } from "@/components/admin/PaymentMethodCatalogProvider";
 import { formatIlsDisplay, formatUsdDisplay } from "@/lib/money-format";
 import { OrderStatusSelect } from "@/components/admin/OrderStatusSelect";
+import { paymentMethodRequiresIlsOnly } from "@/lib/payment-updated";
 
 export type OrderCapturePaymentLineCurrency = "USD" | "ILS";
 
@@ -184,7 +185,15 @@ export function OrderCapturePaymentsSection({
                       id={`${idPrefix}-pm-${row.id}`}
                       value={row.paymentMethod}
                       disabled={disabled}
-                      onChange={(e) => onChangeRow(row.id, { paymentMethod: e.target.value })}
+                      onChange={(e) => {
+                        const paymentMethod = e.target.value;
+                        onChangeRow(
+                          row.id,
+                          paymentMethodRequiresIlsOnly(paymentMethod)
+                            ? { paymentMethod, currency: "ILS" }
+                            : { paymentMethod },
+                        );
+                      }}
                       className="adm-pay-cell-select"
                       aria-label={`אמצעי תשלום שורה ${i + 1}`}
                     >
@@ -198,15 +207,15 @@ export function OrderCapturePaymentsSection({
                   <td>
                     <select
                       id={`${idPrefix}-cur-${row.id}`}
-                      value={row.currency ?? "USD"}
-                      disabled={disabled}
+                      value={paymentMethodRequiresIlsOnly(row.paymentMethod) ? "ILS" : (row.currency ?? "USD")}
+                      disabled={disabled || paymentMethodRequiresIlsOnly(row.paymentMethod)}
                       onChange={(e) =>
                         onChangeRow(row.id, { currency: e.target.value as OrderCapturePaymentLineCurrency })
                       }
                       className="adm-pay-cell-select adm-pay-cell-select--curr"
                       aria-label={`מטבע שורת תשלום ${i + 1}`}
                     >
-                      <option value="USD">USD</option>
+                      {paymentMethodRequiresIlsOnly(row.paymentMethod) ? null : <option value="USD">USD</option>}
                       <option value="ILS">₪ ILS</option>
                     </select>
                   </td>

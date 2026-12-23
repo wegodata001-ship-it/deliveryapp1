@@ -284,7 +284,9 @@ export async function executeFxPurchase(
           });
 
           step = Date.now();
-          const gate = evaluateFxPurchaseGate(availableBefore, input.ilsAmount);
+          const gate = input.allowOverdraft
+            ? { ok: true as const, shortfall: 0, availableIls: availableBefore, requiredIls: input.ilsAmount }
+            : evaluateFxPurchaseGate(availableBefore, input.ilsAmount);
           const remainderAfter = computeFxRemainderAfterPurchase(
             availableBefore,
             input.ilsAmount,
@@ -596,7 +598,9 @@ export async function updateFxPurchase(
             input.rate,
           );
 
-          const gate = evaluateFxPurchaseGate(availableForEdit, input.ilsAmount);
+          const gate = input.allowOverdraft
+            ? { ok: true as const, shortfall: 0, availableIls: availableForEdit, requiredIls: input.ilsAmount }
+            : evaluateFxPurchaseGate(availableForEdit, input.ilsAmount);
           const remainderAfter = computeFxRemainderAfterPurchase(
             availableForEdit,
             input.ilsAmount,

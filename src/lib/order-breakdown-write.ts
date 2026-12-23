@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { plannedBelowPaidMessage, type BreakdownCurrency, validatePlannedBreakdownAgainstPaid } from "@/lib/payment-breakdown-shared";
+import { firstPaymentMethodCurrencyError } from "@/lib/payment-method-currency-rules";
 import { syncPaymentPlanAfterBreakdownWrite } from "@/lib/payment-plan-service";
 
 export type BreakdownWriteRow = {
@@ -20,6 +21,9 @@ export async function writeOrderBreakdownInTx(
     totalUsd?: number;
   },
 ): Promise<void> {
+  const currencyError = firstPaymentMethodCurrencyError(rows);
+  if (currencyError) throw new Error(currencyError);
+
   const existing = opts?.freshOrder
     ? []
     : await db.orderPaymentBreakdown.findMany({

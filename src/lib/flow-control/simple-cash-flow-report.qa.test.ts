@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { SimpleCashFlowRange, SimpleCashFlowSnapshot } from "@/app/admin/cash-flow/simple-cash-flow-action";
+import {
+  describeWeekActivity,
+  emptyBooks,
+  emptyTurkeySettlement,
+  projectWeek,
+  summarizeCashFlowWeeks,
+} from "@/lib/flow-control/simple-cash-flow";
+import { simpleCashFlowPdfHtml, simpleCashFlowSheet } from "@/lib/flow-control/simple-cash-flow-report";
+import { emptyWeekWorkState } from "@/lib/flow-control/work-screen-plan";
+
+function snapshot(): SimpleCashFlowSnapshot {
+  const facts = {
+    week: "AH-154",
+    intake: {
+      CASH_USD: 2820.6,
+      CASH_ILS: 1450,
+      BANK_TRANSFER_USD: 300,
+      BANK_TRANSFER_ILS: 2380,
+      CREDIT_CARD_ILS: 250,
+      CHECK_ILS: 200,
+    },
+    expenses: [],
+    fx: [],
+    turkey: [],
+  };
+  const projected = projectWeek(facts, emptyBooks(), 4319.54);
+  return {
+    week: "AH-154",
+    weekLabel: "AH-154",
+    weekStartYmd: "2026-12-20",
+    ordersUsd: 4319.54,
+    receipts: projected.receipts,
+    books: projected.books,
+    fxPurchasedUsd: projected.fxPurchasedUsd,
+    turkeyUnsourced: projected.turkeyUnsourced,
+    empty: false,
+    revision: "qa",
+    activity: describeWeekActivity(facts),
+    turkeyObligationUsd: null,
+    turkeySettlement: emptyTurkeySettlement(),
+    fxDifferenceIls: 0,
+    work: emptyWeekWorkState(),
+  };
+}
+
+function range(): SimpleCashFlowRange {
+  const weeks = [snapshot()];
+  return { from: "AH-154", to: "AH-154", weeks, summary: summarizeCashFlowWeeks(weeks) };
+}
+
+describe("simple cash flow export columns", () => {
+  it("omits USD credit and USD check columns from Excel and PDF", () => {
+    const data = range();
+    const header = simpleCashFlowSheet(data)[0] ?? [];
+    const pdf = simpleCashFlowPdfHtml(data);
+    assert.equal(header.includes("אשראי $"), false);
+    assert.equal(header.includes("צ׳קים $"), false);
+    assert.equal(header.includes("צ'קים $"), false);
+    assert.deepEqual(header.slice(3, 11), [
+      "הזמנות $",
+      "התקבל $",
+      "התקבל מזומן ₪",
+      "העברה $",
+      "העברה ₪",
+      "אשראי ₪",
+      "צ׳קים ₪",
+      "הפרשי שער מט״ח",
+    ]);
+    assert.equal(pdf.includes("אשראי $"), false);
+    assert.equal(pdf.includes("צ׳קים $"), false);
+    assert.equal(pdf.includes("צ'קים $"), false);
+    assert.match(pdf, /העברה \$<\/th><th>העברה ₪<\/th><th>אשראי ₪<\/th><th>צ׳קים ₪<\/th><th>הפרשי שער/);
+    assert.equal(data.weeks[0]?.receipts.credit.usd, 0);
+    assert.equal(data.weeks[0]?.receipts.checks.usd, 0);
+    assert.equal(data.weeks[0]?.receipts.receivedUsd, 2820.6);
+  });
+});

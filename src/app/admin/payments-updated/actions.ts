@@ -39,6 +39,7 @@ import {
   type PaymentIntentOrderChange,
 } from "@/lib/payment-method-payment-intent";
 import { validatePaymentCheckLines } from "@/lib/payment-checks";
+import { firstUsdCreditOrCheckLineError, USD_CREDIT_OR_CHECK_ERROR } from "@/lib/payment-method-currency-rules";
 import { prisma } from "@/lib/prisma";
 import { allocateNextPaymentCapture, resolvePaymentWorkCountry } from "@/lib/payment-capture-code";
 import {
@@ -523,6 +524,10 @@ export async function savePaymentUpdatedAction(
     form.includedOrderIds,
   );
   const methodKpis = aggregateLivePaymentFormKpis(form.payments ?? [], rateN);
+  const usdMethodError = firstUsdCreditOrCheckLineError(form.payments ?? []);
+  if (usdMethodError || methodKpis.credit.enteredUsd > 0.001 || methodKpis.checks.enteredUsd > 0.001) {
+    return { ok: false, error: usdMethodError ?? USD_CREDIT_OR_CHECK_ERROR };
+  }
   /** הפרדת מטבעות: entered USD / entered ILS בנפרד — בלי המרה לצורך Matching */
   const enteredMethods: EnteredBucketAmount[] = [
     { bucket: "CASH", label: PAYMENT_BUCKET_LABELS.CASH, currency: "USD", entered: methodKpis.cash.enteredUsd },

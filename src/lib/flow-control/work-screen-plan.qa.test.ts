@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  availableBeforeWork,
+  buildWeekWorkState,
+  emptyWorkSideDraft,
+  planWorkScreen,
+  purchasedUsdFromIls,
+  reconstructFromUsd,
+  restoreAvailableBeforeSavedWork,
+} from "@/lib/flow-control/work-screen-plan";
+
+describe("work screen plan", () => {
+  it("buys dollars as shekels divided by the purchase rate", () => {
+    assert.equal(purchasedUsdFromIls(360, 3.6), 100);
+  });
+
+  it("allows a partial shekel purchase and keeps leftover shekels", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 200, ils: 1000 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: { ...emptyWorkSideDraft(), fxIls: 360, fxRate: 3.6 },
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(plan.ps.purchasedUsd, 100);
+    assert.equal(plan.ps.ilsAfter, 640);
+    assert.equal(plan.ps.usdAfter, 200);
+    assert.equal(plan.ps.turkeyUsd, 100);
+  });
+
+  it("allows buying the entire shekel balance", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 50, ils: 720 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: { ...emptyWorkSideDraft(), fxIls: 720, fxRate: 3.6 },
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(plan.ps.ilsAfter, 0);
+    assert.equal(plan.ps.ilsOverdraft, false);
+    assert.equal(plan.ps.purchasedUsd, 200);
+  });
+
+  it("allows a PS purchase above the shekel balance and shows a negative remainder", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 10, ils: 100 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: { ...emptyWorkSideDraft(), fxIls: 180, fxRate: 3.6 },
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(plan.ps.ilsAfter, -80);
+    assert.equal(plan.ps.ilsOverdraft, true);
+    assert.equal(plan.ps.purchasedUsd, 50);
+  });
+
+  it("transfers part of the existing dollar balance", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 500, ils: 0 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: { ...emptyWorkSideDraft(), fromUsd: 120 },
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(plan.ps.turkeyUsd, 120);
+    assert.equal(plan.ps.usdAfter, 380);
+    assert.equal(plan.turkeyTotal, 120);
+  });
+
+  it("adds purchased dollars and commission into the Turkey transfer once", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 400, ils: 720 },
+      ilAvailable: { usd: 80, ils: 360 },
+      ps: { ...emptyWorkSideDraft(), fromUsd: 50, fxIls: 360, fxRate: 3.6, commissionUsd: 10 },
+      il: { ...emptyWorkSideDraft(), fromUsd: 20, fxIls: 180, fxRate: 3.6, commissionUsd: 5 },
+    });
+    assert.equal(plan.ps.turkeyUsd, 160);
+    assert.equal(plan.il.turkeyUsd, 75);
+    assert.equal(plan.turkeyTotal, 235);
+    assert.equal(plan.ps.usdAfter, 340);
+    assert.equal(plan.il.usdAfter, 55);
+    assert.equal(plan.ps.ilsAfter, 360);
+    assert.equal(plan.il.ilsAfter, 180);
+  });
+
+  it("moves PS dollars and shekels to IL without creating a new receipt", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 300, ils: 900 },
+      ilAvailable: { usd: 40, ils: 100 },
+      ps: { ...emptyWorkSideDraft(), transferUsd: 70, transferIls: 250 },
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(plan.ps.usdAfter, 230);
+    assert.equal(plan.ps.ilsAfter, 650);
+    assert.equal(plan.il.usdAfter, 110);
+    assert.equal(plan.il.ilsAfter, 350);
+    assert.equal(plan.turkeyTotal, 0);
+  });
+
+  it("converts a shekel IL commission to dollars before adding it to Turkey", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 0, ils: 0 },
+      ilAvailable: { usd: 100, ils: 360 },
+      ps: emptyWorkSideDraft(),
+      il: { ...emptyWorkSideDraft(), fxRate: 3.6, commissionIls: 36 },
+    });
+    assert.equal(plan.il.commissionUsd, 10);
+    assert.equal(plan.il.turkeyUsd, 10);
+    assert.equal(plan.il.usdAfter, 90);
+    assert.equal(plan.il.ilsAfter, 324);
+  });
+
+  it("restores available balances before a saved work action", () => {
+    const saved = {
+      ...emptyWorkSideDraft(),
+      fromUsd: 50,
+      fxIls: 360,
+      fxRate: 3.6,
+      commissionUsd: 10,
+    };
+    const restored = restoreAvailableBeforeSavedWork(
+      { usd: 340, ils: 360 },
+      { ...saved, savedTurkeyUsd: 160 },
+      "PS",
+      true,
+    );
+    assert.equal(restored.usd, 400);
+    assert.equal(restored.ils, 720);
+    assert.equal(reconstructFromUsd(160, 100, 10), 50);
+  });
+
+  it("reopens a saved week from stored movements without recreating them", () => {
+    const work = buildWeekWorkState(
+      {
+        week: "AH-154",
+        intake: {},
+        expenses: [
+          { id: "fee", amount: 10, currency: "USD", paymentMethod: "CASH", notes: "SCF|COMMISSION|TURKEY" },
+          { id: "to-il", amount: 70, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|PS_TO_IL|USD" },
+        ],
+        fx: [{ id: "fx-ps", track: "PS", ilsAmount: 360, usdReceived: 100, rate: 3.6, commissionUsd: 0, commissionIls: 0, remainderBankIls: 0, note: "בקרת תזרים" }],
+        turkey: [{ id: "tr-ps", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 160, reference: "PS" }],
+      },
+      3.6,
+    );
+    assert.equal(work.ps.fromUsd, 50);
+    assert.equal(work.ps.fxIls, 360);
+    assert.equal(work.ps.commissionUsd, 10);
+    assert.equal(work.ps.savedTurkeyUsd, 160);
+    assert.equal(work.ps.transferUsd, 70);
+    const available = availableBeforeWork(
+      {
+        PS_USD: { closing: 270 },
+        PS_ILS: { closing: 360 },
+        IL_USD: { closing: 70 },
+        IL_ILS: { closing: 0 },
+      },
+      work,
+    );
+    assert.equal(available.ps.usd, 400);
+    assert.equal(available.ps.ils, 720);
+    assert.equal(available.il.usd, 0);
+  });
+});

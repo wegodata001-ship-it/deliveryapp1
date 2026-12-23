@@ -163,6 +163,11 @@ export function allCashControlChannels(): CashControlChannel[] {
   return CASH_CONTROL_CHANNELS.map((c) => c.id);
 }
 
+/** ערוצים שמותר להציג — בלי אשראי דולר ובלי צ׳קים דולר */
+export function visibleCashControlChannels(): CashControlChannel[] {
+  return allCashControlChannels().filter((id) => id !== "CREDIT_CARD_USD" && id !== "CHECK_USD");
+}
+
 export function receiptTableColumns(): CashControlChannel[] {
   return [...CASH_RECEIPT_TABLE_COLUMNS];
 }

@@ -18,6 +18,7 @@ import {
   orderDrillTotal,
   partsForKind,
   paymentDrillParts,
+  ilBankIlsFilterKey,
   type DrillOrder,
   type DrillPaymentSource,
   type StampedExpense,
@@ -76,7 +77,7 @@ describe("cash flow drill", () => {
         paymentNumber: 9,
         methodAllocations: [
           { method: "CASH", currency: "USD", sourceAmount: money(40) },
-          { method: "CHECK", currency: "USD", sourceAmount: money(60) },
+          { method: "BANK_TRANSFER", currency: "USD", sourceAmount: money(60) },
         ],
       }),
       pay({
@@ -92,13 +93,64 @@ describe("cash flow drill", () => {
     assert.deepEqual(parts.map((part) => part.amount), [40, 60]);
     assert.equal(parts.filter((part) => part.paymentId === "sibling").length, 0);
     const received = partsForKind(parts, { kind: "receivedUsd", weeks: ["AH-117"] });
-    assert.equal(received.reduce((sum, part) => sum + part.amount, 0), 100);
+    assert.equal(received.reduce((sum, part) => sum + part.amount, 0), 40);
     const cash = received.filter((part) => part.column === "CASH_USD");
-    const checks = partsForKind(parts, { kind: "checks", weeks: ["AH-117"], currency: "USD" });
+    const transfers = partsForKind(parts, { kind: "transfer", weeks: ["AH-117"], currency: "USD" });
     assert.equal(cash.length, 1);
-    assert.equal(checks.length, 1);
-    assert.equal(checks[0]?.receiver, "IL");
+    assert.equal(transfers.length, 1);
+    assert.equal(transfers[0]?.receiver, "IL");
     assert.equal(cash[0]?.receiver, "PS");
+  });
+
+  it("lists IL bank shekel receipts by method and skips cash, dollars and sibling rows", () => {
+    const parts = paymentDrillParts([
+      pay({
+        id: "combo",
+        paymentCode: "P-11",
+        paymentNumber: 11,
+        methodAllocations: [
+          { method: "BANK_TRANSFER", currency: "ILS", sourceAmount: money(80) },
+          { method: "CREDIT_CARD", currency: "ILS", sourceAmount: money(20) },
+          { method: "CHECK", currency: "ILS", sourceAmount: money(15) },
+          { method: "CASH", currency: "ILS", sourceAmount: money(40) },
+          { method: "BANK_TRANSFER", currency: "USD", sourceAmount: money(9) },
+        ],
+      }),
+      pay({
+        id: "sibling",
+        paymentCode: null,
+        paymentNumber: 11,
+        amountIls: money(155),
+        ilsPaymentMethod: "BANK_TRANSFER",
+        paymentMethod: "BANK_TRANSFER",
+      }),
+    ]);
+    const bank = partsForKind(parts, { kind: "ilBankIls", weeks: ["AH-117"], currency: "ILS" });
+    assert.equal(bank.reduce((sum, part) => sum + part.amount, 0), 115);
+    assert.deepEqual(
+      bank.map((part) => part.column).sort(),
+      ["BANK_TRANSFER_ILS", "CHECK_ILS", "CREDIT_CARD_ILS"],
+    );
+    assert.equal(bank.every((part) => part.receiver === "IL"), true);
+    assert.equal(parts.filter((part) => part.paymentId === "sibling").length, 0);
+    assert.equal(ilBankIlsFilterKey("BANK_TRANSFER_ILS"), "transfer");
+    const view = buildCashflowDrill({
+      request: { kind: "ilBankIls", weeks: ["AH-117"], currency: "ILS", expectedIls: 115 },
+      orders: [],
+      parts,
+      facts: [],
+      expenses: [],
+      fx: [],
+      turkey: [],
+    });
+    assert.equal(view.title, "התקבל בבנק IL — שקלים");
+    assert.equal(view.gapLabel, null);
+    assert.equal(view.methodFilters?.length, 4);
+    assert.equal(view.methodFilters?.[0]?.amount, 80);
+    assert.equal(view.methodFilters?.[1]?.amount, 20);
+    assert.equal(view.methodFilters?.[2]?.amount, 15);
+    assert.equal(view.methodFilters?.[3]?.amount, 115);
+    assert.equal(view.rows.every((row) => row.filterKey === "transfer" || row.filterKey === "credit" || row.filterKey === "checks"), true);
   });
 
   it("keeps shekels and dollars apart on credit", () => {
@@ -116,10 +168,10 @@ describe("cash flow drill", () => {
     const credit = partsForKind(parts, { kind: "credit", weeks: ["AH-117"] });
     const usd = credit.filter((part) => part.currency === "USD").reduce((sum, part) => sum + part.amount, 0);
     const ils = credit.filter((part) => part.currency === "ILS").reduce((sum, part) => sum + part.amount, 0);
-    assert.equal(usd, 15);
+    assert.equal(usd, 0);
     assert.equal(ils, 90);
     const shown = buildCashflowDrill({
-      request: { kind: "credit", weeks: ["AH-117"], expected: usd, expectedIls: ils },
+      request: { kind: "credit", weeks: ["AH-117"], expectedIls: ils },
       orders: [],
       parts,
       facts: [],
@@ -128,7 +180,6 @@ describe("cash flow drill", () => {
       turkey: [],
     });
     assert.match(shown.headline, /₪/);
-    assert.match(shown.headline, /\$/);
     assert.equal(shown.gapLabel, null);
   });
 
@@ -156,7 +207,7 @@ describe("cash flow drill", () => {
   it("explains a PS dollar balance with the same closing as the card", () => {
     const facts = week({
       week: "AH-1",
-      intake: { CASH_USD: 100, CHECK_USD: 12, CASH_ILS: 50 },
+      intake: { CASH_USD: 100, BANK_TRANSFER_USD: 12, CASH_ILS: 50 },
       fx: [
         {
           id: "fx",
@@ -177,7 +228,7 @@ describe("cash flow drill", () => {
     assert.equal(bookClosingGap(facts, 0, "IL_USD"), null);
     const ps = explainBook(facts, "PS_USD", facts.week).map((row) => row.label);
     assert.equal(ps.includes("צ'ק דולר"), false);
-    assert.equal(explainBook(facts, "IL_USD", facts.week).some((row) => row.label === "צ'ק דולר"), true);
+    assert.equal(explainBook(facts, "IL_USD", facts.week).some((row) => row.label === "העברה בנקאית דולר"), true);
     const projected = projectWeek(facts, emptyBooks(), 80);
     const view = buildCashflowDrill({
       request: { kind: "book", weeks: ["AH-1"], bookId: "PS_USD", opening: 0, expected: projected.books.PS_USD.closing },
@@ -295,7 +346,8 @@ describe("cash flow drill", () => {
     assert.deepEqual(lines.map((line) => line.detail).sort(), ["IL", "טורקיה"]);
     assert.equal(lines.reduce((sum, line) => sum + line.effect, 0), 27);
     const facts = week({ week: "AH-1", intake: { BANK_TRANSFER_USD: 100 }, expenses, turkey });
-    assert.equal(projectWeek(facts, emptyBooks()).receipts.receivedUsd, 100);
+    assert.equal(projectWeek(facts, emptyBooks()).receipts.receivedUsd, 0);
+    assert.equal(projectWeek(facts, emptyBooks()).receipts.transfer.usd, 100);
     assert.equal(describeWeekActivity(facts).psToIlUsd, 20);
   });
 

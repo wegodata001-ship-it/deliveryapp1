@@ -22,9 +22,7 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange): (string | numbe
     "התקבל מזומן ₪",
     "העברה $",
     "העברה ₪",
-    "אשראי $",
     "אשראי ₪",
-    "צ׳קים $",
     "צ׳קים ₪",
     "הפרשי שער מט״ח",
     "PS יציאת $",
@@ -59,9 +57,7 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange): (string | numbe
     row.receipts.receivedCashIls,
     row.receipts.transfer.usd,
     row.receipts.transfer.ils,
-    row.receipts.credit.usd,
     row.receipts.credit.ils,
-    row.receipts.checks.usd,
     row.receipts.checks.ils,
     row.fxDifferenceIls,
     row.activity.psUsdOut,
@@ -123,9 +119,7 @@ export function simpleCashFlowPdfHtml(range: SimpleCashFlowRange): string {
     money(row.receipts.receivedCashIls, "ILS"),
     money(row.receipts.transfer.usd, "USD"),
     money(row.receipts.transfer.ils, "ILS"),
-    money(row.receipts.credit.usd, "USD"),
     money(row.receipts.credit.ils, "ILS"),
-    money(row.receipts.checks.usd, "USD"),
     money(row.receipts.checks.ils, "ILS"),
     money(row.fxDifferenceIls, "ILS"),
   ]);
@@ -178,7 +172,7 @@ export function simpleCashFlowPdfHtml(range: SimpleCashFlowRange): string {
   <p class="note">סיכום הפעילות הוא סכום התנועות בטווח. יתרות הסגירה הן של ${escapeHtml(summary.closingWeek)} בלבד, ולא חיבור של סגירות שבועיות.</p>
   <p>הזמנות ${escapeHtml(money(summary.ordersUsd, "USD"))} · התקבל ${escapeHtml(money(summary.receivedUsd, "USD"))} · מזומן ${escapeHtml(money(summary.receivedCashIls, "ILS"))}</p>
   <p>רכישת מט״ח PS ${escapeHtml(money(summary.fxPurchasedUsd.PS, "USD"))} · IL ${escapeHtml(money(summary.fxPurchasedUsd.IL, "USD"))}</p>
-  ${table("אוטומטי", ["שבוע", "תאריך", "הזמנות", "התקבל $", "מזומן ₪", "העברה $", "העברה ₪", "אשראי $", "אשראי ₪", "צ׳קים $", "צ׳קים ₪", "הפרשי שער"], auto)}
+  ${table("אוטומטי", ["שבוע", "תאריך", "הזמנות", "התקבל $", "מזומן ₪", "העברה $", "העברה ₪", "אשראי ₪", "צ׳קים ₪", "הפרשי שער"], auto)}
   ${table("PS", ["שבוע", "יציאה $", "יציאה ₪", "מט״ח ₪", "מט״ח $", "שער", "עמלה $", "עמלה ₪", "טורקיה $", "העברות $ מ־PS", "לבנק ₪", "סגירת $", "סגירת ₪"], ps)}
   ${table("IL", ["שבוע", "מט״ח ₪", "מט״ח $", "שער", "עמלה $", "עמלה ₪", "טורקיה $", "טורקיה ₪", "סגירת $", "סגירת ₪"], il)}
 </body>

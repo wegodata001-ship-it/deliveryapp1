@@ -6,6 +6,8 @@ import { createCashExpenseAction } from "@/app/admin/cash-expenses/actions";
 import { previewFxPurchaseFromDb } from "@/lib/flow-control/fx-purchase/service";
 import { invalidateFlowWeekLoadCache } from "@/lib/flow-control/flow-week-load-cache";
 import { loadSimpleWeekFacts } from "@/lib/flow-control/simple-cash-flow-load";
+import { loadFinanceSettingsSerialized } from "@/lib/financial-settings.server";
+import { buildWeekWorkState } from "@/lib/flow-control/work-screen-plan";
 import { loadPaymentFxDifferenceMovements } from "@/lib/payment-fx-difference-load";
 import { fxDifferenceMovementsForWeeks, sumFxDifferenceIls } from "@/lib/payment-fx-difference";
 import {
@@ -62,6 +64,7 @@ export type SimpleCashFlowSnapshot = {
   turkeyObligationUsd: number | null;
   turkeySettlement: TurkeySettlement;
   fxDifferenceIls: number;
+  work: import("@/lib/flow-control/work-screen-plan").WeekWorkState;
 };
 
 export type SimpleCashFlowRange = {
@@ -158,10 +161,12 @@ export async function loadSimpleCashFlowRangeAction(
       expensesByWeek.set(code, list);
     }
 
-    const [loadedFacts, fxDifferenceMovements] = await Promise.all([
+    const [loadedFacts, fxDifferenceMovements, finance] = await Promise.all([
       loadSimpleWeekFacts(weekCodes, scope, expensesByWeek),
       loadPaymentFxDifferenceMovements({ scope, weekCodes: displayCodes }),
+      loadFinanceSettingsSerialized("cash-flow-work-screen"),
     ]);
+    const weekRate = Number(finance.finalDollarRate) || 0;
     const facts: WeekFacts[] = loadedFacts.facts;
     const ordersByWeek: Record<string, number> = {};
     for (const order of orderRows) {
@@ -195,6 +200,7 @@ export async function loadSimpleCashFlowRangeAction(
         turkeyObligationUsd: obligation,
         turkeySettlement: settlementByWeek.get(code) ?? emptyTurkeySettlement(),
         fxDifferenceIls: sumFxDifferenceIls(fxDifferenceMovementsForWeeks(fxDifferenceMovements, [code])),
+        work: buildWeekWorkState(fact, weekRate),
       });
     }
     return { ok: true, data: { from, to, weeks, summary: summarizeCashFlowWeeks(weeks) } };
@@ -239,19 +245,11 @@ export async function saveSimpleFxAction(input: {
   }
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
-  const ilPurchase = input.track === "IL";
-  const purchasedUsd = input.purchasedUsd;
-  const rate = ilPurchase ? ilFxRate(purchasedUsd ?? NaN, input.ilsAmount) : input.rate;
-  if (ilPurchase && (purchasedUsd == null || rate == null)) {
-    return { ok: false, error: "רכישת מט\"ח IL דורשת סכום דולר וסכום שקלים גדולים מאפס" };
-  }
+  const rate = input.rate > 0 ? input.rate : ilFxRate(input.purchasedUsd ?? NaN, input.ilsAmount);
   if (!Number.isFinite(input.ilsAmount) || input.ilsAmount <= 0) {
     return { ok: false, error: "יש להזין סכום שקלים לרכישה" };
   }
-  if (!ilPurchase && (!Number.isFinite(input.rate) || input.rate <= 0)) {
-    return { ok: false, error: "יש להזין שער המרה" };
-  }
-  if (rate == null || rate <= 0) return { ok: false, error: "לא ניתן לחשב שער" };
+  if (rate == null || rate <= 0) return { ok: false, error: "יש להזין שער המרה" };
   const loaded = await loadSimpleCashFlowRangeAction(wk, wk);
   const row = loaded.ok ? loaded.data.weeks[0] : null;
   if (!loaded.ok || !row) return { ok: false, error: loaded.ok ? "לא ניתן לחשב את השבוע" : loaded.error };
@@ -259,7 +257,7 @@ export async function saveSimpleFxAction(input: {
     return { ok: false, error: "השבוע השתנה אחרי הטעינה. רעננו את המסך ושמרו שוב." };
   }
   const availableIls = input.track === "IL" ? row.books.IL_ILS.closing : row.books.PS_ILS.closing;
-  if (!fxPurchaseWithinBalance(availableIls, input.ilsAmount)) {
+  if (input.track !== "PS" && !fxPurchaseWithinBalance(availableIls, input.ilsAmount)) {
     return { ok: false, error: "רכישת המט\"ח גדולה מיתרת השקלים של אותו ספר" };
   }
 
@@ -284,6 +282,7 @@ export async function saveSimpleFxAction(input: {
     note: "בקרת תזרים",
     updatedById: me.id,
     createdByName: me.fullName ?? me.email ?? null,
+    allowOverdraft: input.track === "PS",
   });
   if (!saved.ok) return saved;
   return { ok: true, revision: (await currentWeekRevision(wk)) ?? row.revision };

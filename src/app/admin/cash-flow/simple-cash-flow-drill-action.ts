@@ -250,6 +250,7 @@ export async function loadSimpleCashFlowDrillAction(
           request.kind === "credit" ||
           request.kind === "transfer" ||
           request.kind === "checks" ||
+          request.kind === "ilBankIls" ||
           request.kind === "methods" ||
           request.kind === "ilPart";
     const needsManual =

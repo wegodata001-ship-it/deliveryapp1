@@ -109,7 +109,14 @@ function dueRowHighlight(due: Date, status: PaymentCheckStatus): "overdue" | "to
 }
 
 function buildWhere(f: PaymentCheckListFilters, opts?: { omitQuick?: boolean }): Prisma.PaymentCheckWhereInput {
-  const and: Prisma.PaymentCheckWhereInput[] = [];
+  const and: Prisma.PaymentCheckWhereInput[] = [
+    {
+      payment: {
+        OR: [{ ilsPaymentMethod: "CHECK" }, { paymentMethod: "CHECK" }],
+        usdPaymentMethod: { notIn: ["CHECK", "CREDIT", "CREDIT_CARD"] },
+      },
+    },
+  ];
 
   const quick = opts?.omitQuick ? "" : (f.quick ?? "").trim().toLowerCase();
   const todayStart = localTodayStart();

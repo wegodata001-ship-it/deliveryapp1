@@ -43,6 +43,7 @@ const COL_LABEL = channelColLabels();
 function sumPaymentIntakeUsd(intake: Record<CashDailyMethodId, string>): string {
   let total = 0;
   for (const id of allCashControlChannels()) {
+    if (id === "CREDIT_CARD_USD" || id === "CHECK_USD") continue;
     if (channelCurrency(id) === "USD") total += fcNum(intake[id]);
   }
   return total.toFixed(2);

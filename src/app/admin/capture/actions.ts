@@ -15,6 +15,7 @@ import {
 } from "@/lib/order-edit-snapshot";
 import { orderEditDiffRequiresApproval } from "@/lib/order-edit-approval";
 import { writeOrderUpdateAuditLog } from "@/lib/order-update-audit";
+import { paymentMethodCurrencyError } from "@/lib/payment-method-currency-rules";
 import { getCustomerInternalBalanceUsd } from "@/lib/customer-open-debt";
 import { executeOrderCancellation } from "@/lib/order-cancellation";
 import {
@@ -361,6 +362,8 @@ function parseOrderBreakdown(
       return { ok: false, error: "תשלום מורכב: אמצעי תשלום לא תקין בשורת חלוקה" };
     }
     const cur: BreakdownCurrency = line.currency === "ILS" ? "ILS" : "USD";
+    const currencyError = paymentMethodCurrencyError(method, cur);
+    if (currencyError) return { ok: false, error: currencyError };
     let amtUsd: Prisma.Decimal;
     if (cur === "ILS") {
       if (finalNisPerUsd.lte(0)) return { ok: false, error: "תשלום מורכב: שער דולר לא תקין" };
@@ -394,11 +397,17 @@ function resolveOrderBreakdownRows(
   if (!PAYMENT_METHODS.has(method)) {
     return { ok: false, error: "אמצעי תשלום לא תקין" };
   }
+  const ilsOnly = method === "CREDIT" || method === "CHECK" || method === "CREDIT_CARD";
+  if (ilsOnly && finalNisPerUsd.lte(0)) {
+    return { ok: false, error: "שער דולר לא תקין" };
+  }
   const singleLine: OrderBreakdownLineInput[] = [
     {
       paymentMethod: method,
-      amount: totalUsd.toDecimalPlaces(2, 4).toString(),
-      currency: "USD",
+      amount: ilsOnly
+        ? totalUsd.mul(finalNisPerUsd).toDecimalPlaces(2, 4).toString()
+        : totalUsd.toDecimalPlaces(2, 4).toString(),
+      currency: ilsOnly ? "ILS" : "USD",
     },
   ];
   return parseOrderBreakdown(singleLine, totalUsd, finalNisPerUsd);

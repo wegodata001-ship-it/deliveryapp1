@@ -36,6 +36,7 @@ export type DrillKind =
   | "credit"
   | "transfer"
   | "checks"
+  | "ilBankIls"
   | "methods"
   | "psUsdTransfer"
   | "ilPart"
@@ -115,6 +116,15 @@ export type DrillRow = {
   cells: Record<string, string>;
   orderId?: string;
   paymentId?: string;
+  filterKey?: string;
+  amountValue?: number;
+};
+
+export type DrillMethodFilter = {
+  id: string;
+  label: string;
+  value: string;
+  amount: number;
 };
 
 export type DrillResult = {
@@ -128,6 +138,7 @@ export type DrillResult = {
   cardTotal: string;
   gapLabel: string | null;
   summary: { label: string; value: string }[];
+  methodFilters?: DrillMethodFilter[];
   edit: "PS" | "IL" | null;
 };
 
@@ -144,17 +155,26 @@ const METHOD_LABEL: Record<string, string> = {
   OTHER_ILS: "אחר שקל",
 };
 
-const RECEIVED_USD: CashDailyMethodId[] = [
-  "CASH_USD",
-  "BANK_TRANSFER_USD",
-  "CREDIT_CARD_USD",
-  "CHECK_USD",
-  "OTHER_USD",
-];
+const RECEIVED_USD: CashDailyMethodId[] = ["CASH_USD"];
 const RECEIVED_ILS: CashDailyMethodId[] = ["CASH_ILS"];
-const CREDIT: CashDailyMethodId[] = ["CREDIT_CARD_USD", "CREDIT_CARD_ILS"];
+const CREDIT: CashDailyMethodId[] = ["CREDIT_CARD_ILS"];
 const TRANSFER: CashDailyMethodId[] = ["BANK_TRANSFER_USD", "BANK_TRANSFER_ILS"];
-const CHECKS: CashDailyMethodId[] = ["CHECK_USD", "CHECK_ILS"];
+const CHECKS: CashDailyMethodId[] = ["CHECK_ILS"];
+const IL_BANK_ILS: CashDailyMethodId[] = ["BANK_TRANSFER_ILS", "CREDIT_CARD_ILS", "CHECK_ILS"];
+
+export const IL_BANK_ILS_FILTER = {
+  transfer: "transfer",
+  credit: "credit",
+  checks: "checks",
+  all: "all",
+} as const;
+
+export function ilBankIlsFilterKey(column: string): "transfer" | "credit" | "checks" | null {
+  if (column === "BANK_TRANSFER_ILS") return "transfer";
+  if (column === "CREDIT_CARD_ILS") return "credit";
+  if (column === "CHECK_ILS") return "checks";
+  return null;
+}
 
 export function formatDrillMoney(n: number, currency: "USD" | "ILS"): string {
   const formatted = new Intl.NumberFormat("he-IL", {
@@ -273,7 +293,7 @@ function columnsFor(kind: DrillKind, multiWeek: boolean): DrillColumn[] {
       { key: "usd", label: "שווי $", numeric: true },
     ];
   }
-  if (kind === "receivedUsd" || kind === "receivedIls" || kind === "credit" || kind === "transfer" || kind === "checks" || kind === "methods") {
+  if (kind === "receivedUsd" || kind === "receivedIls" || kind === "credit" || kind === "transfer" || kind === "checks" || kind === "ilBankIls" || kind === "methods") {
     return [
       { key: "date", label: "תאריך" },
       { key: "week", label: "שבוע" },
@@ -320,6 +340,8 @@ function paymentRows(parts: DrillPaymentPart[]): DrillRow[] {
     id: part.id,
     paymentId: part.paymentId || undefined,
     orderId: part.orderId ?? undefined,
+    filterKey: ilBankIlsFilterKey(part.column) ?? undefined,
+    amountValue: part.amount,
     cells: {
       week: part.week,
       date: part.date,
@@ -356,6 +378,7 @@ function kindColumns(kind: DrillKind): CashDailyMethodId[] {
   if (kind === "receivedIls") return RECEIVED_ILS;
   if (kind === "credit") return CREDIT;
   if (kind === "transfer") return TRANSFER;
+  if (kind === "ilBankIls") return IL_BANK_ILS;
   if (kind === "methods") return [...CREDIT, ...TRANSFER, ...CHECKS];
   return CHECKS;
 }
@@ -391,8 +414,6 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
     ["PS_USD", "CASH_USD"],
     ["PS_ILS", "CASH_ILS"],
     ["IL_USD", "BANK_TRANSFER_USD"],
-    ["IL_USD", "CREDIT_CARD_USD"],
-    ["IL_USD", "CHECK_USD"],
     ["IL_USD", "OTHER_USD"],
     ["IL_ILS", "BANK_TRANSFER_ILS"],
     ["IL_ILS", "CREDIT_CARD_ILS"],
@@ -433,6 +454,7 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
       });
       continue;
     }
+    if ((expense.notes ?? "").trim() === "SCF|COMMISSION|TURKEY") continue;
     if (bookOf(expense.paymentMethod, currency) !== bookId) continue;
     const commission = COMMISSION_NOTE.test((expense.notes ?? "").trim());
     pushMove(lines, {
@@ -794,10 +816,11 @@ export function buildCashflowDrill(input: {
     request.kind === "credit" ||
     request.kind === "transfer" ||
     request.kind === "checks" ||
+    request.kind === "ilBankIls" ||
     request.kind === "methods"
   ) {
-    const selected = partsForKind(input.parts, request);
-    const currency = request.currency ?? (request.kind === "receivedIls" ? "ILS" : "USD");
+    const selected = partsForKind(input.parts, request.kind === "ilBankIls" ? { ...request, currency: "ILS" } : request);
+    const currency = request.kind === "ilBankIls" ? "ILS" : (request.currency ?? (request.kind === "receivedIls" ? "ILS" : "USD"));
     const mixed = !request.currency && (request.kind === "credit" || request.kind === "transfer" || request.kind === "checks" || request.kind === "methods");
     const usd = sumParts(selected, "USD");
     const ils = sumParts(selected, "ILS");
@@ -809,6 +832,7 @@ export function buildCashflowDrill(input: {
       credit: "אשראי",
       transfer: "העברה בנקאית",
       checks: "צ'קים",
+      ilBankIls: "התקבל בבנק IL — שקלים",
       methods: "אשראי / העברה / צ'קים",
     };
     const headline = mixed
@@ -820,6 +844,9 @@ export function buildCashflowDrill(input: {
     const gapUsd = moneyGap(cardUsd, usd);
     const gapIls = moneyGap(cardIls, ils);
     const gapLabel = [gapText(gapIls, "ILS"), gapText(gapUsd, "USD")].filter(Boolean).join(" · ") || null;
+    const transferIls = sumParts(selected.filter((part) => part.column === "BANK_TRANSFER_ILS"), "ILS");
+    const creditIls = sumParts(selected.filter((part) => part.column === "CREDIT_CARD_ILS"), "ILS");
+    const checksIls = sumParts(selected.filter((part) => part.column === "CHECK_ILS"), "ILS");
     return {
       title: titles[request.kind] ?? "פירוט",
       weekLabel,
@@ -834,6 +861,15 @@ export function buildCashflowDrill(input: {
         { label: "רשומות", value: String(selected.length) },
         { label: "טווח", value: weekLabel },
       ],
+      methodFilters:
+        request.kind === "ilBankIls"
+          ? [
+              { id: IL_BANK_ILS_FILTER.transfer, label: "העברות בנקאיות", value: formatDrillMoney(transferIls, "ILS"), amount: transferIls },
+              { id: IL_BANK_ILS_FILTER.credit, label: "אשראי", value: formatDrillMoney(creditIls, "ILS"), amount: creditIls },
+              { id: IL_BANK_ILS_FILTER.checks, label: "צ'קים", value: formatDrillMoney(checksIls, "ILS"), amount: checksIls },
+              { id: IL_BANK_ILS_FILTER.all, label: "סה״כ התקבל בבנק IL", value: formatDrillMoney(ils, "ILS"), amount: ils },
+            ]
+          : undefined,
       edit: null,
     };
   }
