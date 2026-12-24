@@ -5,6 +5,8 @@ import { assertCreatedByUserExists } from "@/lib/session-user-guard";
 import { ensureExcelImportTables } from "@/lib/excel-import";
 import { prisma } from "@/lib/prisma";
 import { getWeekCodeForLocalDate } from "@/lib/work-week";
+import { loadFinanceSettingsSerialized } from "@/lib/financial-settings";
+import { newOrderFinanceDefaults } from "@/lib/new-order-finance-defaults";
 
 export const runtime = "nodejs";
 
@@ -83,6 +85,7 @@ export async function POST(req: Request) {
     let imported = 0;
     const importedRowIds: string[] = [];
     const failedRows: Array<{ rowNumber: number; error: string }> = [];
+    const finance = await loadFinanceSettingsSerialized("excel-import");
 
     for (const row of rows) {
       try {
@@ -107,6 +110,8 @@ export async function POST(req: Request) {
         }
 
         const amountUsd = new Prisma.Decimal((row.amountRight || row.amountLeft || "0").trim() || "0");
+        const defaults = newOrderFinanceDefaults(finance, amountUsd);
+        if (!defaults) throw new Error("הגדרות הכספים אינן זמינות לייבוא");
         const now = new Date();
         const weekCode = getWeekCodeForLocalDate(now);
 
@@ -119,7 +124,20 @@ export async function POST(req: Request) {
             orderDate: now,
             status: "OPEN",
             amountUsd,
-            totalUsd: amountUsd,
+            commissionUsd: defaults.commissionUsd,
+            totalUsd: defaults.totalUsd,
+            commissionPercent: defaults.commissionPercent,
+            exchangeRate: defaults.exchangeRate,
+            snapshotBaseDollarRate: defaults.snapshotBaseDollarRate,
+            snapshotDollarFee: defaults.snapshotDollarFee,
+            snapshotFinalDollarRate: defaults.snapshotFinalDollarRate,
+            amountIls: defaults.amountIls,
+            commissionIls: defaults.commissionIls,
+            totalIls: defaults.totalIls,
+            totalIlsWithVat: defaults.totalIlsWithVat,
+            totalIlsWithoutVat: defaults.totalIlsWithoutVat,
+            vatAmount: defaults.vatAmount,
+            amountWithoutVat: defaults.amountWithoutVat,
             notes: [row.notes?.trim() || null, "[EXCEL_IMPORT]"].filter(Boolean).join(" · "),
             createdById: me.id,
           },

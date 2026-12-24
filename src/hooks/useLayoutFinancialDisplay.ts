@@ -7,13 +7,29 @@ import {
   type FinancialSettingsSavedDetail,
 } from "@/lib/financial-settings-bus";
 import { displayDollarRate, displayDollarRateTitle } from "@/lib/display-dollar-rate";
+import { loadFinancialSettingsForDisplayAction } from "@/app/admin/financial/actions";
 
-/** שער דולר לתצוגה ב-header — מסנכרן עם prop מהשרת ועם שמירת הגדרות כספים (ללא fetch) */
+/** שער דולר לתצוגה ב-header — מסנכרן עם prop מהשרת ועם שמירת הגדרות כספים */
 export function useLayoutFinancialDisplay(serverFinancial: SerializedFinancial | null) {
   const [financial, setFinancial] = useState(serverFinancial);
 
   useEffect(() => {
     setFinancial(serverFinancial);
+  }, [serverFinancial]);
+
+  useEffect(() => {
+    if (serverFinancial) return;
+    let cancelled = false;
+    void loadFinancialSettingsForDisplayAction()
+      .then((data) => {
+        if (!cancelled && data) setFinancial(data);
+      })
+      .catch(() => {
+        if (!cancelled) setFinancial(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [serverFinancial]);
 
   useEffect(() => {
@@ -27,6 +43,7 @@ export function useLayoutFinancialDisplay(serverFinancial: SerializedFinancial |
 
   return useMemo(
     () => ({
+      financial,
       rateLabel: displayDollarRate(financial),
       rateTitle: displayDollarRateTitle(financial),
     }),

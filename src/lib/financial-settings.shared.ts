@@ -71,6 +71,14 @@ function formatUpdatedAt(value: unknown): string | null {
   return null;
 }
 
+/** שער סופי להזמנה = שער בסיס + עלות שער. אותה נוסחה כמו השמירה. */
+export function previewFinalDollarRate(baseRaw: string, feeRaw: string): string | null {
+  const base = Number(String(baseRaw).trim().replace(",", "."));
+  const fee = Number(String(feeRaw || "0").trim().replace(",", "."));
+  if (!Number.isFinite(base) || base <= 0 || !Number.isFinite(fee) || fee < 0) return null;
+  return (Math.round((base + fee) * 10000) / 10000).toFixed(4);
+}
+
 export function serializeFinancialSettings(
   row: FinancialSettingsDbRow | Record<string, unknown> | null | undefined,
 ): SerializedFinancial | null {

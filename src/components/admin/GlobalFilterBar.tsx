@@ -29,6 +29,7 @@ import { revalidateAllKpiCachesAction } from "@/lib/kpi-cache-revalidate-action"
 import type { SerializedFinancial } from "@/lib/financial-settings.shared";
 import { useAdminFinancialModal } from "@/components/admin/AdminFinancialModalContext";
 import { useLayoutFinancialDisplay } from "@/hooks/useLayoutFinancialDisplay";
+import { DOLLAR_RATE_UNAVAILABLE_LABEL } from "@/lib/display-dollar-rate";
 
 /**
  * דפים נוספים שמציגים את סרגל הסינון הגלובלי (כיום: בקרת קבלות).
@@ -482,7 +483,7 @@ export function GlobalFilterBar({ financial = null, canManageFinancial = false }
           >
             <span className="adm-filter-rate-pill__label">שער דולר</span>
             <strong dir="ltr" className="adm-filter-rate-pill__value">
-              ₪ {rateLabel}
+              {rateLabel === DOLLAR_RATE_UNAVAILABLE_LABEL ? rateLabel : `₪ ${rateLabel}`}
             </strong>
             {canManageFinancial ? (
               <span className="adm-mobile-fin-hint">הגדרות כספים</span>

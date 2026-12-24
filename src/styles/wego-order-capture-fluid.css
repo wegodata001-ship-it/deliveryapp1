@@ -23,6 +23,14 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
   overflow: hidden;
 }
 
+.adm-win-panel--order-capture-free {
+  position: absolute;
+  width: auto;
+  max-width: none;
+  max-height: none !important;
+  height: auto;
+}
+
 .adm-win-panel--order-capture .adm-win-header {
   flex-shrink: 0;
   z-index: 30;
@@ -116,8 +124,8 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
   --oc-radius-sm: clamp(7px, 0.85cqw, 10px);
   --oc-inp-h: clamp(34px, 4.2cqw, 42px);
   --oc-inp-h-sm: clamp(24px, 2.8cqw, 28px);
-  --oc-inp-h-fin: clamp(28px, 3.5cqw, 36px);
-  --oc-inp-h-side: clamp(26px, 3cqw, 30px);
+  --oc-inp-h-fin: clamp(40px, 4.8cqw, 52px);
+  --oc-inp-h-side: clamp(28px, 3.2cqw, 34px);
   --oc-font-h2: clamp(14px, 1.1cqw + 12px, 16px);
   --oc-font-section: clamp(10px, 0.55cqw + 9px, 11px);
   --oc-font-label: clamp(10px, 0.45cqw + 9px, 11px);
@@ -125,9 +133,9 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
   --oc-font-body: clamp(11px, 0.65cqw + 10px, 13px);
   --oc-font-toolbar: clamp(11px, 0.5cqw + 10px, 12px);
   --oc-font-line: clamp(11px, 0.6cqw + 10px, 12px);
-  --oc-font-fin: clamp(14px, 1.1cqw + 11px, 17px);
-  --oc-font-total-usd: clamp(18px, 2.2cqw + 12px, 24px);
-  --oc-font-total-ils: clamp(20px, 2.5cqw + 13px, 26px);
+  --oc-font-fin: clamp(18px, 1.35cqw + 12px, 22px);
+  --oc-font-total-usd: clamp(22px, 2.4cqw + 12px, 28px);
+  --oc-font-total-ils: clamp(24px, 2.6cqw + 13px, 30px);
   --oc-btn-toolbar: clamp(28px, 3.2cqw, 34px);
   --oc-btn-action: clamp(34px, 4cqw, 42px);
   --oc-btn-save: clamp(30px, 3.5cqw, 36px);
@@ -161,8 +169,8 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
     --oc-radius-sm: clamp(7px, 0.55vw, 10px);
     --oc-inp-h: clamp(34px, 2.65vw, 42px);
     --oc-inp-h-sm: clamp(24px, 1.75vw, 28px);
-    --oc-inp-h-fin: clamp(28px, 2.15vw, 36px);
-    --oc-inp-h-side: clamp(26px, 1.9vw, 30px);
+  --oc-inp-h-fin: clamp(40px, 2.9vw, 52px);
+  --oc-inp-h-side: clamp(28px, 2vw, 34px);
     --oc-font-h2: clamp(14px, 0.55vw + 12px, 16px);
     --oc-font-section: clamp(10px, 0.28vw + 9px, 11px);
     --oc-font-label: clamp(10px, 0.22vw + 9px, 11px);
@@ -170,9 +178,9 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
     --oc-font-body: clamp(11px, 0.32vw + 10px, 13px);
     --oc-font-toolbar: clamp(11px, 0.25vw + 10px, 12px);
     --oc-font-line: clamp(11px, 0.3vw + 10px, 12px);
-    --oc-font-fin: clamp(14px, 0.55vw + 11px, 17px);
-    --oc-font-total-usd: clamp(18px, 1.35vw + 14px, 24px);
-    --oc-font-total-ils: clamp(20px, 1.55vw + 15px, 26px);
+    --oc-font-fin: clamp(18px, 0.7vw + 12px, 22px);
+    --oc-font-total-usd: clamp(22px, 1.45vw + 14px, 28px);
+    --oc-font-total-ils: clamp(24px, 1.65vw + 15px, 30px);
     --oc-btn-toolbar: clamp(28px, 2.15vw, 34px);
     --oc-btn-action: clamp(34px, 2.65vw, 42px);
     --oc-btn-save: clamp(30px, 2.35vw, 36px);
@@ -332,7 +340,7 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
 
 /* Meta topbar inside general card */
 .adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-topbar {
-  grid-template-columns: repeat(7, minmax(min(100%, var(--oc-field-min)), 1fr)) !important;
+  grid-template-columns: repeat(6, minmax(min(100%, var(--oc-field-min)), 1fr)) !important;
   gap: var(--oc-gap-sm) var(--oc-gap) !important;
   width: 100%;
   min-width: 0;
@@ -375,7 +383,12 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
 
 /* Customer row */
 .adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-section--customer {
-  grid-template-columns: repeat(4, minmax(min(100%, var(--oc-customer-row-min)), 1fr)) !important;
+  grid-template-columns:
+    minmax(min(100%, var(--oc-customer-row-min)), 1.25fr)
+    minmax(min(100%, var(--oc-customer-row-min)), 1fr)
+    minmax(min(100%, var(--oc-customer-row-min)), 1fr)
+    minmax(min(100%, var(--oc-customer-row-min)), 1.2fr)
+    minmax(min(100%, 7.5rem), 0.95fr) !important;
   column-gap: var(--oc-gap) !important;
   row-gap: var(--oc-gap-xs) !important;
   min-height: clamp(72px, 10cqw, 90px);
@@ -389,7 +402,8 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
 
 .adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-section--customer .adm-oc-legacy-main-field,
 .adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-section--customer .adm-oc-legacy-field-wrap,
-.adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-section--customer .adm-oc-pro-notes-wrap {
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-section--customer .adm-oc-pro-notes-wrap,
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-section--customer .adm-oc-intake-balance {
   min-width: min(100%, var(--oc-customer-row-min));
   flex-shrink: 1;
 }
@@ -663,6 +677,37 @@ body:has(.adm-win-layer--top .adm-win-panel--order-capture) {
     flex-direction: column;
     gap: var(--oc-gap);
   }
+}
+
+/* Compact intake rows: capture actions + order details, then dates, then customer */
+.adm-win-panel--order-capture .adm-oc-intake-row1 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--oc-gap-sm) var(--oc-gap);
+  min-width: 0;
+}
+
+.adm-win-panel--order-capture .adm-oc-intake-row1 .adm-oc-pro-topbar {
+  flex: 1 1 36rem;
+  min-width: 0;
+}
+
+.adm-win-panel--order-capture .adm-oc-intake-row2 {
+  margin-bottom: 0 !important;
+  padding: var(--oc-gap-sm) var(--oc-pad-sec-x) !important;
+}
+
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-pro-card--general.adm-oc-intake-row3 {
+  padding: var(--oc-gap-sm) var(--oc-pad-card-x) !important;
+}
+
+.adm-win-panel--order-capture .adm-oc-pro .adm-oc-intake-balance {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 0;
 }
 
 /* Viewport fallback when container queries unsupported (still fluid via clamp) */

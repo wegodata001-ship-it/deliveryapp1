@@ -38,7 +38,10 @@ import {
   CashExpenseDeleteConfirmModal,
   type CashExpenseDeleteTarget,
 } from "@/components/admin/cash-control/CashExpenseDeleteConfirmModal";
-import { dispatchCashControlRefresh } from "@/lib/cash-control-refresh-bus";
+import {
+  dispatchCashControlRefresh,
+  WEGO_CASH_CONTROL_REFRESH_EVENT,
+} from "@/lib/cash-control-refresh-bus";
 import { PaymentMethodIcon } from "@/components/admin/cash-control/CashExpensePaymentMethodSelect";
 import {
   TableFiltersBar,
@@ -194,6 +197,12 @@ export function CashExpensesClient({
   }, [filter, tick]);
 
   const refresh = useCallback(() => setTick((t) => t + 1), []);
+
+  useEffect(() => {
+    const onRefresh = () => refresh();
+    window.addEventListener(WEGO_CASH_CONTROL_REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(WEGO_CASH_CONTROL_REFRESH_EVENT, onRefresh);
+  }, [refresh]);
 
   const totals = useMemo(() => {
     let ils = 0;

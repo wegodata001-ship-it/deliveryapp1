@@ -29,7 +29,7 @@ type Props = {
   children: React.ReactNode;
 };
 
-/** Shared admin shell — light mode skips financial + sidebar badge queries. */
+/** Shared admin shell — light mode skips sidebar badge queries. Financial settings stay loaded for the rate display. */
 export async function AdminShellLayout({ mode, children }: Props) {
   const trace = await getLoginTraceFromCookies();
 
@@ -56,9 +56,7 @@ export async function AdminShellLayout({ mode, children }: Props) {
 
       adminLayoutPerfLog("shell", { mode, isLight, isAdmin });
 
-      const financial = isLight
-        ? null
-        : await adminLayoutPerfRun("layout.financial", () => getLayoutFinancialSettings());
+      const financial = await adminLayoutPerfRun("layout.financial", () => getLayoutFinancialSettings());
 
       adminLayoutPerfStart("layout.render");
       const sidebar = isLight ? (
@@ -78,6 +76,7 @@ export async function AdminShellLayout({ mode, children }: Props) {
           <AdminNavShell
             financial={financial}
             canManageFinancial={canManageFinancial}
+            canCreateCashExpense={canCreateCashExpense}
             sidebar={sidebar}
             main={
               <AdminChrome

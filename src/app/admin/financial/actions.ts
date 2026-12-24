@@ -72,8 +72,20 @@ export async function loadFinancialSettingsForPaymentCaptureAction(): Promise<Se
   return loadFinanceSettingsSerialized("payment-capture");
 }
 
+/** תצוגת השער בסרגל — קריאה בלבד לכל משתמש מחובר */
+export async function loadFinancialSettingsForDisplayAction(): Promise<SerializedFinancial | null> {
+  await requireAuth();
+  try {
+    const settings = await loadFinanceSettingsSerialized("admin-display");
+    const finalN = Number(settings.finalDollarRate);
+    if (!Number.isFinite(finalN) || finalN <= 0) return null;
+    return settings;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveManualFinancialSettings(input: {
-  baseDollarRate: string;
   dollarFee: string;
   defaultCommissionPercent: string;
 }): Promise<FinancialSaveState> {
@@ -82,8 +94,9 @@ export async function saveManualFinancialSettings(input: {
     return { ok: false, error: "אין הרשאה" };
   }
 
+  const current = await loadFinanceSettingsSerialized("financial-modal-save");
   logFinance("save request", {
-    baseDollarRate: input.baseDollarRate,
+    baseDollarRate: current.baseDollarRate,
     dollarFee: input.dollarFee,
     defaultCommissionPercent: input.defaultCommissionPercent,
     userId: me.id,
@@ -92,14 +105,14 @@ export async function saveManualFinancialSettings(input: {
   let base: Prisma.Decimal;
   let fee: Prisma.Decimal;
   try {
-    base = new Prisma.Decimal(input.baseDollarRate.trim().replace(",", "."));
+    base = new Prisma.Decimal(current.baseDollarRate.trim().replace(",", "."));
     fee = new Prisma.Decimal((input.dollarFee || "0").trim().replace(",", "."));
   } catch {
     return { ok: false, error: "שגיאה בשמירה" };
   }
 
   if (base.lte(0)) return { ok: false, error: "שער בסיס חייב להיות חיובי" };
-  if (fee.lt(0)) return { ok: false, error: "עמלה לא יכולה להיות שלילית" };
+  if (fee.lt(0)) return { ok: false, error: "עלות שער לא יכולה להיות שלילית" };
 
   const pctParsed = parseCommissionPercentField(input.defaultCommissionPercent ?? "0");
   if (!pctParsed.ok) return { ok: false, error: pctParsed.error };

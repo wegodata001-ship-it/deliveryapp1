@@ -11,6 +11,7 @@ import { useAdminFinancialModal } from "@/components/admin/AdminFinancialModalCo
 import { AdminLiveClock } from "@/components/admin/AdminLiveClock";
 import { WegoBrandLogo } from "@/components/admin/WegoBrandLogo";
 import { useLayoutFinancialDisplay } from "@/hooks/useLayoutFinancialDisplay";
+import { DOLLAR_RATE_UNAVAILABLE_LABEL } from "@/lib/display-dollar-rate";
 import { CashExpenseEntryHost } from "@/components/admin/CashExpenseEntryHost";
 
 function titleForPath(pathname: string): string {
@@ -112,7 +113,7 @@ export function AdminTopBar({
                 }
               >
                 <span>שער דולר</span>
-                <strong dir="ltr">₪ {rateLabel}</strong>
+                <strong dir="ltr">{rateLabel === DOLLAR_RATE_UNAVAILABLE_LABEL ? rateLabel : `₪ ${rateLabel}`}</strong>
                 {canManageFinancial ? <span className="adm-mobile-fin-hint">הגדרות כספים</span> : null}
               </button>
             </>

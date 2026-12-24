@@ -4,9 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   createClientAction,
+  exportClientsLedgerAction,
   listClientsLedgerAction,
   suggestNextCustomerCodeAction,
 } from "@/app/admin/customers/ledger-actions";
+import { ClientLedgerExportModal } from "@/components/admin/ClientLedgerExportModal";
+import { clientLedgerHasActiveFilters } from "@/lib/client-ledger-list-where";
+import type { ClientLedgerExportKind, ClientLedgerExportScope } from "@/lib/client-ledger-export";
+import { downloadBase64File, handleSourceTableExportResult } from "@/lib/pdf-export-client";
+import { FileSpreadsheet, FileText } from "lucide-react";
 import {
   DEFAULT_CLIENT_LEDGER_LIST_SORT,
   type ClientCreateResult,
@@ -148,6 +154,9 @@ export function CustomerCardWindowBody({
   const [listTo, setListTo] = useState("");
   const [listSort, setListSort] = useState<ClientLedgerListSort>(DEFAULT_CLIENT_LEDGER_LIST_SORT);
   const [listLoading, setListLoading] = useState(false);
+  const [listExportKind, setListExportKind] = useState<ClientLedgerExportKind | null>(null);
+  const [listExportBusy, setListExportBusy] = useState(false);
+  const [listExportError, setListExportError] = useState<string | null>(null);
   const [snap, setSnap] = useState<CustomerCardSnapshot | null>(() =>
     customerId?.trim() && initialSnap ? initialSnap : null,
   );
@@ -517,7 +526,37 @@ export function CustomerCardWindowBody({
     return (
       <div className="adm-win-scroll-body adm-client-ledger-modal">
         <div className="adm-client-ledger-head">
-          <h3>כרטסת לקוחות</h3>
+          <div className="adm-client-ledger-head__top">
+            <h3>כרטסת לקוחות</h3>
+            <div className="adm-client-ledger-export">
+              <button
+                type="button"
+                className="adm-btn adm-btn--ghost adm-btn--xs"
+                disabled={listExportBusy}
+                onClick={() => {
+                  setListExportError(null);
+                  setListExportKind("excel");
+                }}
+              >
+                <FileSpreadsheet size={14} strokeWidth={2.2} aria-hidden />
+                ייצוא Excel
+              </button>
+              <button
+                type="button"
+                className="adm-btn adm-btn--ghost adm-btn--xs"
+                disabled={listExportBusy}
+                onClick={() => {
+                  setListExportError(null);
+                  setListExportKind("pdf");
+                }}
+              >
+                <FileText size={14} strokeWidth={2.2} aria-hidden />
+                ייצוא PDF
+              </button>
+            </div>
+          </div>
+          <p className="adm-client-ledger-total">סה״כ {listPayload?.total ?? 0} לקוחות</p>
+          {listExportError ? <p className="adm-client-ledger-export-error">{listExportError}</p> : null}
           <div className="adm-client-ledger-filters-row">
             <input
               className="adm-filter-input adm-client-ledger-search"
@@ -599,6 +638,37 @@ export function CustomerCardWindowBody({
             </tbody>
           </table>
         </div>
+        <ClientLedgerExportModal
+          open={listExportKind != null}
+          kind={listExportKind ?? "excel"}
+          busy={listExportBusy}
+          hasFilters={clientLedgerHasActiveFilters({
+            query: listQueryDebounced,
+            fromYmd: listFrom,
+            toYmd: listTo,
+            sort: listSort,
+          })}
+          onClose={() => {
+            if (!listExportBusy) setListExportKind(null);
+          }}
+          onExport={(scope: ClientLedgerExportScope) => {
+            if (!listExportKind) return;
+            setListExportBusy(true);
+            setListExportError(null);
+            void exportClientsLedgerAction({
+              kind: listExportKind,
+              scope,
+              query: listQueryDebounced,
+              fromYmd: listFrom || undefined,
+              toYmd: listTo || undefined,
+              sort: listSort,
+            }).then((res) => {
+              setListExportBusy(false);
+              handleSourceTableExportResult(listExportKind, res, setListExportError, downloadBase64File);
+              if (res.ok) setListExportKind(null);
+            });
+          }}
+        />
       </div>
     );
   }

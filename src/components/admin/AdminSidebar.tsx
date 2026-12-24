@@ -39,6 +39,7 @@ import {
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
 import { WegoBrandLogo } from "@/components/admin/WegoBrandLogo";
 import { useAdminFinancialModal } from "@/components/admin/AdminFinancialModalContext";
+import { useAdminCashExpenseModal } from "@/components/admin/AdminCashExpenseModalContext";
 import { resolveGlobalCountry } from "@/lib/current-country";
 import { resolveShipmentNavHref } from "@/lib/shipment-country-scope.shared";
 import { useAdminNavLayout } from "@/components/admin/AdminNavLayoutContext";
@@ -189,7 +190,7 @@ function resolveNavHref(item: NavItemDef, sp: URLSearchParams, pathname: string)
 }
 
 function linkActive(pathname: string, item: NavItemDef, resolvedHref: string, sp: URLSearchParams): boolean {
-  if (item.href === "/admin" && !item.openWindow && !item.openFinancialModal) {
+  if (item.href === "/admin" && !item.openWindow && !item.openFinancialModal && !item.openCashExpenseModal) {
     return pathname === "/admin" && !sp.get("modal");
   }
 
@@ -233,9 +234,12 @@ function NavItemLink({
   nested?: boolean;
 }) {
   const { openFinancialModal } = useAdminFinancialModal();
+  const { openCashExpenseModal } = useAdminCashExpenseModal();
   const resolved = resolveNavHref(item, sp, pathname);
   const active =
-    item.openWindow || item.openFinancialModal ? false : linkActive(pathname, item, resolved, sp);
+    item.openWindow || item.openFinancialModal || item.openCashExpenseModal
+      ? false
+      : linkActive(pathname, item, resolved, sp);
   const linkClass = nested ? "adm-nav-link adm-nav-link--nested" : "adm-nav-link";
 
   if (item.openFinancialModal) {
@@ -247,6 +251,24 @@ function NavItemLink({
         data-active={active ? "true" : "false"}
         onClick={() => {
           openFinancialModal();
+          onNavigate?.();
+        }}
+      >
+        <NavIcon id={item.icon} />
+        <span className="adm-nav-link__label">{item.label}</span>
+      </button>
+    );
+  }
+
+  if (item.openCashExpenseModal) {
+    return (
+      <button
+        key={itemKey}
+        type="button"
+        className={`${linkClass} adm-nav-link--action`}
+        data-active={active ? "true" : "false"}
+        onClick={() => {
+          openCashExpenseModal();
           onNavigate?.();
         }}
       >
@@ -356,7 +378,7 @@ function NavAccordionGroup({
       <div className="adm-nav-group__items" hidden={!expanded}>
         {group.items.map((item) => (
           <NavItemLink
-            key={`${group.id}-${item.label}-${item.openWindow?.type ?? item.openFinancialModal ? "action" : item.href}`}
+            key={`${group.id}-${item.label}-${item.openWindow?.type ?? (item.openFinancialModal || item.openCashExpenseModal ? "action" : item.href)}`}
             item={item}
             itemKey={`${group.id}-${item.label}`}
             pathname={pathname}

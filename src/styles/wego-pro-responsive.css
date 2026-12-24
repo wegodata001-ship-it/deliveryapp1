@@ -376,7 +376,16 @@ body.adm-nav-scroll-lock {
     overflow: hidden;
   }
 
-  .adm-win-panel.adm-win-panel--customer-card.adm-win-panel--customer-list {
+  .adm-win-panel--order-capture-free.adm-win-panel,
+  .adm-win-panel--customer-list-free.adm-win-panel,
+  .adm-win-panel--free.adm-win-panel {
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+
+  .adm-win-panel.adm-win-panel--customer-card.adm-win-panel--customer-list:not(.adm-win-panel--customer-list-free) {
     width: calc(100vw - 16px) !important;
     max-width: none !important;
     height: min(94dvh, calc(100dvh - 16px)) !important;
@@ -594,6 +603,13 @@ body.adm-nav-scroll-lock {
     width: calc(100vw - 16px) !important;
     border-radius: 16px;
   }
+
+  .adm-win-panel--order-capture-free.adm-win-panel,
+  .adm-win-panel--customer-list-free.adm-win-panel,
+  .adm-win-panel--free.adm-win-panel {
+    width: auto !important;
+    max-width: none !important;
+  }
 }
 
 /* ---- PART 3 base (all viewports) — viewport caps ---- */
@@ -611,6 +627,15 @@ body.adm-nav-scroll-lock {
   width: min(96vw, 1800px);
   max-height: min(94vh, 980px);
   height: auto;
+}
+
+.adm-win-panel--order-capture-free.adm-win-panel,
+.adm-win-panel--customer-list-free.adm-win-panel,
+.adm-win-panel--free.adm-win-panel {
+  width: auto;
+  max-width: none;
+  height: auto;
+  max-height: none;
 }
 
 .adm-win-body {

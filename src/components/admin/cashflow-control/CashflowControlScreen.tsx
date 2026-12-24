@@ -28,6 +28,7 @@ import { cancelSimpleWorkAction, saveSimpleWorkAction } from "@/app/admin/cash-f
 import { balanceToneFromTurkeyDue } from "@/lib/balance-color";
 import { CashflowClassicTable } from "@/components/admin/cashflow-control/CashflowClassicTable";
 import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
+import { WEGO_CASH_CONTROL_REFRESH_EVENT } from "@/lib/cash-control-refresh-bus";
 import { getAhWeekRange } from "@/lib/weeks/ah-week";
 import { parseAhWeekNumber, shiftAhWeekNumber, toAhWeekCode } from "@/lib/weeks/ah-week-nav";
 import "./simple-cash-flow.css";
@@ -142,6 +143,12 @@ export function CashflowControlScreen({
       cancelled = true;
     };
   }, [fromWeek, toWeek, reloadToken]);
+
+  useEffect(() => {
+    const onRefresh = () => setReloadToken((n) => n + 1);
+    window.addEventListener(WEGO_CASH_CONTROL_REFRESH_EVENT, onRefresh);
+    return () => window.removeEventListener(WEGO_CASH_CONTROL_REFRESH_EVENT, onRefresh);
+  }, []);
 
   useEffect(() => {
     if (!workWeek || !range) return;
@@ -1560,6 +1567,7 @@ function draftFromForm(form: FormState, side: Side = "IL"): WorkSideDraft {
     transferIls: parseWorkAmount(form.transferIls),
     cashOutUsd: parseWorkAmount(form.cashOutUsd),
     cashOutIls: parseWorkAmount(form.cashOutIls),
+    commissionInTurkey: false,
   };
 }
 

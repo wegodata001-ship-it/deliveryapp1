@@ -6,6 +6,7 @@ import {
   type FinancialSettingsSavedDetail,
 } from "@/lib/financial-settings-bus";
 import { displayDollarRateNumber } from "@/lib/display-dollar-rate";
+import { loadFinancialSettingsForDisplayAction } from "@/app/admin/financial/actions";
 import type { SerializedFinancial } from "@/lib/financial-settings.shared";
 
 const DisplayExchangeRateContext = createContext(0);
@@ -21,6 +22,21 @@ export function DisplayExchangeRateProvider({
 
   useEffect(() => {
     setLive(financial);
+  }, [financial]);
+
+  useEffect(() => {
+    if (financial) return;
+    let cancelled = false;
+    void loadFinancialSettingsForDisplayAction()
+      .then((data) => {
+        if (!cancelled && data) setLive(data);
+      })
+      .catch(() => {
+        if (!cancelled) setLive(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [financial]);
 
   useEffect(() => {

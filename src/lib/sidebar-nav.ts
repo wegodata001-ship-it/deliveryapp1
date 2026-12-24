@@ -34,6 +34,8 @@ export type NavItemDef = {
   openWindow?: AdminWindowPayload;
   /** פותח מודאל הגדרות כספים (state מקומי, בלי query) */
   openFinancialModal?: boolean;
+  /** פותח מודאל הוצאה חדשה במקום ניווט למסך הוצאות קופה */
+  openCashExpenseModal?: boolean;
 };
 
 export type NavGroupDef = {
@@ -100,6 +102,7 @@ export const SIDEBAR_GROUPS: NavGroupDef[] = [
         label: "הוצאות קופה",
         icon: "cashbox",
         anyOf: ["view_payment_control"],
+        openCashExpenseModal: true,
       },
     ],
   },

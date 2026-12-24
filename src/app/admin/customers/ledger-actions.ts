@@ -1,6 +1,5 @@
 "use server";
 
-import { Prisma } from "@prisma/client";
 import { requireAuth, userHasAnyPermission } from "@/lib/admin-auth";
 import { primaryCustomerDisplayName } from "@/lib/customer-names";
 import {
@@ -21,10 +20,20 @@ import {
   type ClientLedgerListSort,
   type ClientLedgerPayload,
 } from "@/app/admin/customers/ledger-types";
-
-function customerLedgerListWhere(): Prisma.CustomerWhereInput {
-  return { deletedAt: null, isActive: true };
-}
+import {
+  CLIENT_LEDGER_VIEW_PERMISSIONS,
+  buildClientLedgerListWhere,
+  clientLedgerListOrderBy,
+  customerLedgerListWhere,
+} from "@/lib/client-ledger-list-where";
+import {
+  buildClientLedgerExportHtml,
+  clientLedgerExportFilename,
+  clientLedgerExportRow,
+  generateClientLedgerExcel,
+  type ClientLedgerExportKind,
+  type ClientLedgerExportScope,
+} from "@/lib/client-ledger-export";
 
 async function isCustomerVisibleInLedgerList(customerId: string): Promise<boolean> {
   const count = await prisma.customer.count({
@@ -156,56 +165,25 @@ export async function listClientsLedgerAction(params: {
   sort?: ClientLedgerListSort;
 }): Promise<ClientLedgerPayload> {
   const me = await requireAuth();
-  if (!userHasAnyPermission(me, ["view_customer_card", "view_customers", "create_orders", "edit_orders"])) {
+  if (!userHasAnyPermission(me, [...CLIENT_LEDGER_VIEW_PERMISSIONS])) {
     return { rows: [], total: 0, page: 1, pageSize: 8, totalPages: 1 };
   }
 
   const pageSize = Math.min(500, Math.max(1, Math.floor(params.pageSize || 8)));
   const requestedPage = Math.max(1, Math.floor(params.page || 1));
-  const q = params.query?.trim() || "";
-  const fromYmd = params.fromYmd?.trim() || "";
-  const toYmd = params.toYmd?.trim() || "";
   const sort = params.sort ?? DEFAULT_CLIENT_LEDGER_LIST_SORT;
-
-  const createdAtFilter =
-    fromYmd || toYmd
-      ? {
-          ...(fromYmd ? { gte: new Date(`${fromYmd}T00:00:00`) } : {}),
-          ...(toYmd ? { lte: new Date(`${toYmd}T23:59:59.999`) } : {}),
-        }
-      : undefined;
-
-  const where: Prisma.CustomerWhereInput = {
-    ...customerLedgerListWhere(),
-    ...(createdAtFilter ? { createdAt: createdAtFilter } : {}),
-    ...(q
-      ? {
-          OR: [
-            { customerCode: { contains: q, mode: "insensitive" } },
-            { displayName: { contains: q, mode: "insensitive" } },
-            { nameAr: { contains: q, mode: "insensitive" } },
-            { nameEn: { contains: q, mode: "insensitive" } },
-            { nameHe: { contains: q, mode: "insensitive" } },
-            { phone: { contains: q } },
-            { phone2: { contains: q } },
-            { country: { contains: q, mode: "insensitive" } },
-            { email: { contains: q, mode: "insensitive" } },
-          ],
-        }
-      : {}),
-  };
+  const where = buildClientLedgerListWhere({
+    query: params.query,
+    fromYmd: params.fromYmd,
+    toYmd: params.toYmd,
+  });
 
   const total = await prisma.customer.count({ where });
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.min(requestedPage, totalPages);
   const skip = (page - 1) * pageSize;
   const now = Date.now();
-  const orderBy: Prisma.CustomerOrderByWithRelationInput[] =
-    sort === "name_az"
-      ? [{ displayName: "asc" }]
-      : sort === "old_new"
-        ? [{ createdAt: "asc" }]
-        : [{ createdAt: "desc" }];
+  const orderBy = clientLedgerListOrderBy(sort);
 
   const rows = await prisma.customer.findMany({
     where,
@@ -247,4 +225,79 @@ export async function listClientsLedgerAction(params: {
     pageSize,
     totalPages,
   };
+}
+
+export async function exportClientsLedgerAction(params: {
+  kind: ClientLedgerExportKind;
+  scope: ClientLedgerExportScope;
+  query?: string;
+  fromYmd?: string;
+  toYmd?: string;
+  sort?: ClientLedgerListSort;
+}): Promise<{ ok: true; base64: string; filename: string; mime: string } | { ok: false; error: string }> {
+  try {
+    const me = await requireAuth();
+    if (!userHasAnyPermission(me, [...CLIENT_LEDGER_VIEW_PERMISSIONS])) {
+      return { ok: false, error: "אין הרשאה לייצוא נתוני לקוחות" };
+    }
+
+    const scope = params.scope === "filtered" ? "filtered" : "all";
+    const where =
+      scope === "filtered"
+        ? buildClientLedgerListWhere({
+            query: params.query,
+            fromYmd: params.fromYmd,
+            toYmd: params.toYmd,
+          })
+        : customerLedgerListWhere();
+    const sort = scope === "filtered" ? (params.sort ?? DEFAULT_CLIENT_LEDGER_LIST_SORT) : DEFAULT_CLIENT_LEDGER_LIST_SORT;
+
+    const records = await prisma.customer.findMany({
+      where,
+      orderBy: clientLedgerListOrderBy(sort),
+      select: {
+        customerCode: true,
+        oldCustomerCode: true,
+        nameHe: true,
+        nameAr: true,
+        nameEn: true,
+        displayName: true,
+        phone: true,
+        phone2: true,
+        email: true,
+        address: true,
+        city: true,
+        region: true,
+        country: true,
+        notes: true,
+        customerType: true,
+        isActive: true,
+        countryCode: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    if (!records.length) return { ok: false, error: "אין נתונים לייצוא" };
+
+    const rows = records.map((record) => clientLedgerExportRow(record));
+    if (params.kind === "excel") {
+      const buf = generateClientLedgerExcel({ scope, rows });
+      return {
+        ok: true,
+        base64: Buffer.from(buf).toString("base64"),
+        filename: clientLedgerExportFilename(scope, "xlsx"),
+        mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      };
+    }
+
+    const html = buildClientLedgerExportHtml({ scope, rows });
+    return {
+      ok: true,
+      base64: Buffer.from(html, "utf-8").toString("base64"),
+      filename: clientLedgerExportFilename(scope, "html"),
+      mime: "text/html; charset=utf-8",
+    };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "ייצוא נכשל" };
+  }
 }

@@ -42,6 +42,9 @@ const CustomerCardWindowBody = dynamic(
 );
 
 import type { AdminToastFn } from "@/components/admin/AdminNavShell";
+import { AdminFreeWindowFrame } from "@/components/admin/AdminFreeWindowFrame";
+import { OrderCaptureWindowFrame } from "@/components/admin/OrderCaptureWindowFrame";
+import { CUSTOMER_LEDGER_WINDOW_STORAGE_KEY } from "@/lib/customer-ledger-window-geometry";
 import type { SerializedFinancial } from "@/lib/financial-settings.shared";
 import type { AdminWindowEntry } from "@/lib/admin-windows";
 
@@ -133,10 +136,42 @@ export function AdminWindowStack({
       {stack.map((w, index) => {
         const z = BASE_Z + index * 15;
         const isTop = index === stack.length - 1;
+        const orderTitle =
+          w.type === "orderCapture" && w.props.mode === "edit" ? (
+            <nav className="adm-win-breadcrumb" aria-label="ניווט">
+              <span className="adm-win-breadcrumb__root">הזמנות</span>
+              <span className="adm-win-breadcrumb__sep" aria-hidden>
+                ›
+              </span>
+              <span className="adm-win-breadcrumb__cur">
+                עריכת הזמנה{w.props.orderNumber ? ` ${w.props.orderNumber}` : ""}
+              </span>
+            </nav>
+          ) : (
+            <h2 className="adm-win-title">{windowTitle(w)}</h2>
+          );
+        const orderBody =
+          w.type === "orderCapture" && (canCreateOrders || canEditOrders) ? (
+            <OrderCreatePanel
+              windowId={w.id}
+              financial={financial}
+              onToast={onToast}
+              canCreateOrders={canCreateOrders}
+              canEditOrders={canEditOrders}
+              target={w.props}
+              onClose={() => closeWindow(w.id)}
+            />
+          ) : null;
         return (
           <div
             key={w.id}
-            className={["adm-win-layer", isTop ? "adm-win-layer--top" : ""].filter(Boolean).join(" ")}
+            className={[
+              "adm-win-layer",
+              isTop ? "adm-win-layer--top" : "",
+              w.type === "orderCapture" ? "adm-win-layer--order-capture" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
             style={{ zIndex: z }}
             role="presentation"
             aria-hidden={!isTop}
@@ -148,14 +183,43 @@ export function AdminWindowStack({
               tabIndex={isTop ? 0 : -1}
               onClick={() => closeWindow(w.id)}
             />
+            {w.type === "orderCapture" ? (
+              <OrderCaptureWindowFrame title={orderTitle} isTop={isTop} onClose={() => closeWindow(w.id)}>
+                <div tabIndex={-1} ref={isTop ? topBodyRef : undefined} className="adm-win-order-focus">
+                  {orderBody}
+                </div>
+              </OrderCaptureWindowFrame>
+            ) : isCustomerListWindow(w) ? (
+              <AdminFreeWindowFrame
+                title={<h2 className="adm-win-title">{windowTitle(w)}</h2>}
+                isTop={isTop}
+                onClose={() => closeWindow(w.id)}
+                storageKey={CUSTOMER_LEDGER_WINDOW_STORAGE_KEY}
+                panelClassName="adm-win-panel--customer-card adm-win-panel--customer-list adm-win-panel--customer-list-free"
+                bodyClassName="adm-win-body--customer-list"
+              >
+                <div tabIndex={-1} ref={isTop ? topBodyRef : undefined} className="adm-win-customer-list-focus">
+                  {w.type === "customerCard" && canViewCustomerCard ? (
+                    <CustomerCardWindowBody
+                      customerId={w.props.customerId}
+                      customerName={w.props.customerName}
+                      initialTab={w.props.initialTab}
+                      ledgerFromYmd={w.props.ledgerFromYmd}
+                      ledgerToYmd={w.props.ledgerToYmd}
+                      ledgerSourceCountry={w.props.ledgerSourceCountry}
+                      ledgerSelectedWeekCode={w.props.ledgerSelectedWeekCode}
+                      ledgerCutoffWeekCode={w.props.ledgerCutoffWeekCode}
+                    />
+                  ) : null}
+                </div>
+              </AdminFreeWindowFrame>
+            ) : (
             <div
               className={[
                 "adm-win-panel",
-                w.type === "orderCapture" ? "adm-win-panel--order-capture" : "",
                 w.type === "payments" ? "adm-win-panel--payment-capture" : "",
                 w.type === "paymentsUpdated" ? "adm-win-panel--payment-capture-updated" : "",
                 w.type === "customerCard" ? "adm-win-panel--customer-card" : "",
-                isCustomerListWindow(w) ? "adm-win-panel--customer-list" : "",
                 w.type === "createCustomer" ? "adm-win-panel--create-customer" : "",
               ]
                 .filter(Boolean)
@@ -165,17 +229,7 @@ export function AdminWindowStack({
               dir="rtl"
             >
               <div className="adm-win-header">
-                {w.type === "orderCapture" && w.props.mode === "edit" ? (
-                  <nav className="adm-win-breadcrumb" aria-label="ניווט">
-                    <span className="adm-win-breadcrumb__root">הזמנות</span>
-                    <span className="adm-win-breadcrumb__sep" aria-hidden>›</span>
-                    <span className="adm-win-breadcrumb__cur">
-                      עריכת הזמנה{w.props.orderNumber ? ` ${w.props.orderNumber}` : ""}
-                    </span>
-                  </nav>
-                ) : (
-                  <h2 className="adm-win-title">{windowTitle(w)}</h2>
-                )}
+                <h2 className="adm-win-title">{windowTitle(w)}</h2>
                 <button type="button" className="ui-close" onClick={() => closeWindow(w.id)} aria-label="סגירה">
                   ×
                 </button>
@@ -183,29 +237,16 @@ export function AdminWindowStack({
               <div
                 className={[
                   "adm-win-body",
-                  w.type === "orderCapture" ? "adm-win-body--order-capture" : "",
                   w.type === "payments" ? "adm-win-body--payment-capture" : "",
                   w.type === "paymentsUpdated" ? "adm-win-body--payment-capture" : "",
                   w.type === "createCustomer" ? "adm-win-body--create-customer" : "",
-                  isCustomerListWindow(w) ? "adm-win-body--customer-list" : "",
-                  w.type === "customerCard" && !isCustomerListWindow(w) ? "adm-win-body--customer-card" : "",
+                  w.type === "customerCard" ? "adm-win-body--customer-card" : "",
                 ]
                   .filter(Boolean)
                   .join(" ")}
                 tabIndex={-1}
                 ref={isTop ? topBodyRef : undefined}
               >
-                {w.type === "orderCapture" && (canCreateOrders || canEditOrders) ? (
-                  <OrderCreatePanel
-                    windowId={w.id}
-                    financial={financial}
-                    onToast={onToast}
-                    canCreateOrders={canCreateOrders}
-                    canEditOrders={canEditOrders}
-                    target={w.props}
-                    onClose={() => closeWindow(w.id)}
-                  />
-                ) : null}
                 {(w.type === "payments" || w.type === "paymentsUpdated") && canReceivePayments ? (
                   <PaymentModalUpdated
                     key={w.id}
@@ -235,6 +276,7 @@ export function AdminWindowStack({
                 ) : null}
               </div>
             </div>
+            )}
           </div>
         );
       })}

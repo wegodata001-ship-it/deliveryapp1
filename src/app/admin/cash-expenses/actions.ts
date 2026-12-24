@@ -135,6 +135,7 @@ export async function createCashExpenseAction(input: {
   week?: string;
   draftKey?: string;
   expenseOwnerUserId?: string;
+  workCountry?: string;
 }): Promise<{ ok: boolean; error?: string; id?: string; reasonCode?: string; typeCreated?: boolean }> {
   const me = await requireAuth();
   if (!canCreateCashExpense(me)) return { ok: false, error: "אין הרשאה" };
@@ -157,6 +158,7 @@ export async function createCashExpenseAction(input: {
     draftKey: manager ? input.draftKey : undefined,
     createdById: me.id,
     expenseOwnerUserId: owner.ownerId,
+    workCountry: input.workCountry,
   });
   if (res.ok) revalidateCashExpensePaths();
   return res;

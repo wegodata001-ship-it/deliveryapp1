@@ -1875,7 +1875,7 @@ export function OrderCreatePanel({
         onSubmit={onSubmit}
         dir="rtl"
       >
-        <header className="adm-oc-pro-header" dir="rtl">
+        <header className="adm-oc-pro-header adm-oc-intake-row1" dir="rtl">
           <div className="adm-oc-pro-header__title">
             <span className="adm-oc-pro-header__icon" aria-hidden>
               <FileText size={18} strokeWidth={2.2} />
@@ -1899,135 +1899,10 @@ export function OrderCreatePanel({
               draftDocCountRef.current += docs.length;
             }}
           />
-        </header>
-
-        <div
-          className="order-top-toolbar"
-          dir="ltr"
-          aria-label={isEdit ? "תאריכי קליטה וביצוע" : "פעולות מהירות ותאריכי קליטה"}
-        >
-          {!isEdit ? (
-            <div className="order-top-toolbar__actions">
-              {canCreateOrders ? (
-                <button
-                  type="button"
-                  className="adm-oc-pro-new-customer"
-                  disabled={fieldDisabled}
-                  title="יצירת לקוח חדש ומילוי אוטומטי בטופס"
-                  onClick={() => openNewCustomerModal()}
-                >
-                  <Plus size={15} strokeWidth={2.4} aria-hidden />
-                  <span>לקוח חדש</span>
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-
-          <div className="order-top-toolbar__item">
-            <label htmlFor={idp("exec-date")} className="order-top-toolbar__lbl">
-              תאריך הזמנה
-            </label>
-            <input
-              id={idp("exec-date")}
-              type="date"
-              className={executionDateErr ? "order-top-toolbar__inp is-err" : "order-top-toolbar__inp"}
-              disabled={fieldDisabled}
-              dir="ltr"
-              value={orderExecutionDateYmd}
-              title="תאריך עסקי — קובע שבוע AH, דוחות וסינונים"
-              onChange={(e) => onExecutionDateChange(e.target.value)}
-            />
-          </div>
-          <div className="order-top-toolbar__item">
-            <label htmlFor={idp("intake-date")} className="order-top-toolbar__lbl">
-              תאריך הזנה
-            </label>
-            <input
-              id={idp("intake-date")}
-              type="date"
-              className={intakeDateErr ? "order-top-toolbar__inp is-err" : "order-top-toolbar__inp"}
-              disabled={fieldDisabled}
-              dir="ltr"
-              value={intakeDateYmd}
-              title="מתי ההזמנה נכנסה למערכת — לא משפיע על שבוע או דוחות"
-              onChange={(e) => onIntakeDateChange(e.target.value)}
-            />
-          </div>
-          <div className="order-top-toolbar__item">
-            <label htmlFor={idp("intake-time")} className="order-top-toolbar__lbl">
-              שעת הזנה
-            </label>
-            <input
-              id={idp("intake-time")}
-              type="time"
-              className={
-                intakeDateErr
-                  ? "order-top-toolbar__inp order-top-toolbar__inp--time is-err"
-                  : "order-top-toolbar__inp order-top-toolbar__inp--time"
-              }
-              disabled={fieldDisabled}
-              dir="ltr"
-              value={intakeTimeHm}
-              onChange={(e) => setIntakeTimeHm(e.target.value)}
-            />
-          </div>
-          <div
-            className="order-top-toolbar__range"
-            role="group"
-            aria-label="טווח שבוע"
-            title="שבוע AH מחושב מתאריך הזמנה"
-          >
-            <span className="order-top-toolbar__range-lbl">טווח שבוע</span>
-            <span className="order-top-toolbar__range-dates" dir="ltr">
-              {weekRangeLabel}
-            </span>
-            <span className="order-top-toolbar__range-sep" aria-hidden>
-              ·
-            </span>
-            <span className="order-top-toolbar__range-code" dir="ltr">
-              {displayWeekCode}
-            </span>
-          </div>
-          {executionDateErr || intakeDateErr ? (
-            <p className="order-top-toolbar__errs">
-              {[executionDateErr, intakeDateErr].filter(Boolean).join(" · ")}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="adm-oc-pro-scroll">
-        {err ? <div className="adm-error adm-error--compact adm-oc-legacy-err">{err}</div> : null}
-
-        {isEdit && formLocked ? (
-          <div className="adm-oc-edit-lock-banner" role="status">
-            <p>קיימת בקשת עדכון ממתינה להזמנה זו. ההזמנה במערכת לא תשתנה עד אישור מנהל.</p>
-            {editGate?.pendingEditRequestOwnedByMe ? (
-              <p style={{ marginTop: "0.35rem", fontWeight: 700 }}>הבקשה שלך ממתינה לאישור.</p>
-            ) : (
-              <p style={{ marginTop: "0.35rem", fontWeight: 700 }}>בקשה ממתינה (מעובד אחר).</p>
-            )}
-          </div>
-        ) : null}
-
-        {isEdit && !editGate?.viewerIsAdmin && !formLocked ? (
-          <div className="adm-oc-edit-unlock-hint" role="status">
-            שינוי בסכום, עמלה, לקוח, שבוע, מדינה, תשלום, הערות או מקום תשלום — יישלח לאישור מנהל.
-          </div>
-        ) : null}
-
-        <div className="modal-container adm-oc-pro-grid">
-          <div className="modal-main adm-oc-pro-main">
-            <Card className="adm-oc-pro-card adm-oc-pro-card--general">
-              <div className="adm-oc-pro-section adm-oc-pro-section--top">
-                <h3 className="adm-oc-pro-section-title">
-                  <FileText size={12} strokeWidth={2.4} aria-hidden />
-                  <span>פרטי הזמנה</span>
-                </h3>
-        {/* שורת עליונה — קטנה, מימין */}
         <div className="adm-oc-legacy-topbar adm-oc-pro-topbar">
           <span className="adm-oc-legacy-topbar-item adm-oc-pro-item adm-oc-pro-week-cell">
             <label htmlFor={idp("week-inp")} className="adm-oc-legacy-micro-label adm-oc-pro-mlbl">
-              <CalendarDays size={12} strokeWidth={2.2} aria-hidden /> שבוע
+              <CalendarDays size={12} strokeWidth={2.2} aria-hidden /> שבוע עבודה
             </label>
             <div className="adm-oc-pro-week-line" dir="ltr">
             <div className="adm-oc-week-row adm-oc-pro-week" dir="ltr">
@@ -2153,7 +2028,7 @@ export function OrderCreatePanel({
           </span>
           <span className="adm-oc-legacy-topbar-item adm-oc-pro-item">
             <label className="adm-oc-legacy-micro-label adm-oc-pro-mlbl">
-              <Percent size={12} strokeWidth={2.2} aria-hidden /> עמלה %
+              <Percent size={12} strokeWidth={2.2} aria-hidden /> אחוז עמלה
             </label>
             <input
               type="text"
@@ -2193,8 +2068,124 @@ export function OrderCreatePanel({
             />
           </span>
         </div>
-              </div>
+        </header>
 
+        <div
+          className="order-top-toolbar adm-oc-intake-row2"
+          dir="rtl"
+          aria-label={isEdit ? "תאריכי קליטה וביצוע" : "פעולות מהירות ותאריכי קליטה"}
+        >
+          <div
+            className="order-top-toolbar__range"
+            role="group"
+            aria-label="טווח שבוע"
+            title="שבוע AH מחושב מתאריך הזמנה"
+          >
+            <span className="order-top-toolbar__range-lbl">טווח שבוע</span>
+            <span className="order-top-toolbar__range-dates" dir="ltr">
+              {weekRangeLabel}
+            </span>
+            <span className="order-top-toolbar__range-sep" aria-hidden>
+              ·
+            </span>
+            <span className="order-top-toolbar__range-code" dir="ltr">
+              {displayWeekCode}
+            </span>
+          </div>
+          <div className="order-top-toolbar__item">
+            <label htmlFor={idp("intake-time")} className="order-top-toolbar__lbl">
+              שעת הזנה
+            </label>
+            <input
+              id={idp("intake-time")}
+              type="time"
+              className={
+                intakeDateErr
+                  ? "order-top-toolbar__inp order-top-toolbar__inp--time is-err"
+                  : "order-top-toolbar__inp order-top-toolbar__inp--time"
+              }
+              disabled={fieldDisabled}
+              dir="ltr"
+              value={intakeTimeHm}
+              onChange={(e) => setIntakeTimeHm(e.target.value)}
+            />
+          </div>
+          <div className="order-top-toolbar__item">
+            <label htmlFor={idp("intake-date")} className="order-top-toolbar__lbl">
+              תאריך הזנה
+            </label>
+            <input
+              id={idp("intake-date")}
+              type="date"
+              className={intakeDateErr ? "order-top-toolbar__inp is-err" : "order-top-toolbar__inp"}
+              disabled={fieldDisabled}
+              dir="ltr"
+              value={intakeDateYmd}
+              title="מתי ההזמנה נכנסה למערכת — לא משפיע על שבוע או דוחות"
+              onChange={(e) => onIntakeDateChange(e.target.value)}
+            />
+          </div>
+          <div className="order-top-toolbar__item">
+            <label htmlFor={idp("exec-date")} className="order-top-toolbar__lbl">
+              תאריך הזמנה
+            </label>
+            <input
+              id={idp("exec-date")}
+              type="date"
+              className={executionDateErr ? "order-top-toolbar__inp is-err" : "order-top-toolbar__inp"}
+              disabled={fieldDisabled}
+              dir="ltr"
+              value={orderExecutionDateYmd}
+              title="תאריך עסקי — קובע שבוע AH, דוחות וסינונים"
+              onChange={(e) => onExecutionDateChange(e.target.value)}
+            />
+          </div>
+          {!isEdit ? (
+            <div className="order-top-toolbar__actions">
+              {canCreateOrders ? (
+                <button
+                  type="button"
+                  className="adm-oc-pro-new-customer"
+                  disabled={fieldDisabled}
+                  title="יצירת לקוח חדש ומילוי אוטומטי בטופס"
+                  onClick={() => openNewCustomerModal()}
+                >
+                  <Plus size={15} strokeWidth={2.4} aria-hidden />
+                  <span>לקוח חדש</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {executionDateErr || intakeDateErr ? (
+            <p className="order-top-toolbar__errs">
+              {[executionDateErr, intakeDateErr].filter(Boolean).join(" · ")}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="adm-oc-pro-scroll">
+        {err ? <div className="adm-error adm-error--compact adm-oc-legacy-err">{err}</div> : null}
+
+        {isEdit && formLocked ? (
+          <div className="adm-oc-edit-lock-banner" role="status">
+            <p>קיימת בקשת עדכון ממתינה להזמנה זו. ההזמנה במערכת לא תשתנה עד אישור מנהל.</p>
+            {editGate?.pendingEditRequestOwnedByMe ? (
+              <p style={{ marginTop: "0.35rem", fontWeight: 700 }}>הבקשה שלך ממתינה לאישור.</p>
+            ) : (
+              <p style={{ marginTop: "0.35rem", fontWeight: 700 }}>בקשה ממתינה (מעובד אחר).</p>
+            )}
+          </div>
+        ) : null}
+
+        {isEdit && !editGate?.viewerIsAdmin && !formLocked ? (
+          <div className="adm-oc-edit-unlock-hint" role="status">
+            שינוי בסכום, עמלה, לקוח, שבוע, מדינה, תשלום, הערות או מקום תשלום — יישלח לאישור מנהל.
+          </div>
+        ) : null}
+
+        <div className="modal-container adm-oc-pro-grid">
+          <div className="modal-main adm-oc-pro-main">
+            <Card className="adm-oc-pro-card adm-oc-pro-card--general adm-oc-intake-row3">
               <div className="adm-oc-pro-section adm-oc-pro-section--customer">
                 <h3 className="adm-oc-pro-section-title adm-oc-pro-section-title--customer">
                   <Search size={12} strokeWidth={2.4} aria-hidden />
@@ -2304,21 +2295,6 @@ export function OrderCreatePanel({
         </div>
 
             <div className="adm-oc-legacy-center adm-oc-pro-customer-center">
-            {customerMiniLine ? (
-              <div className="adm-oc-legacy-customer-mini" dir="rtl">
-                <span className="adm-oc-legacy-customer-mini-text">{customerMiniLine}</span>
-                {extras ? (
-                  <span dir="ltr" className="adm-oc-legacy-customer-mini-bal">
-                    <CustomerBalanceView
-                      openDebtUsd={extras.openDebtUsd ?? 0}
-                      customerCreditUsd={extras.customerCreditUsd ?? 0}
-                      currency="USD"
-                    />
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
-
             <div className="adm-oc-legacy-search-row">
               {/* ערבית */}
               <div className="adm-oc-legacy-field-wrap">
@@ -2477,6 +2453,20 @@ export function OrderCreatePanel({
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="הערות קצרות…"
               />
+            </div>
+            <div className="adm-oc-legacy-customer-mini adm-oc-intake-balance" dir="rtl">
+              <span className="adm-oc-legacy-customer-mini-text">{customerMiniLine || "חוב / יתרת זכות"}</span>
+              {extras ? (
+                <span dir="ltr" className="adm-oc-legacy-customer-mini-bal">
+                  <CustomerBalanceView
+                    openDebtUsd={extras.openDebtUsd ?? 0}
+                    customerCreditUsd={extras.customerCreditUsd ?? 0}
+                    currency="USD"
+                  />
+                </span>
+              ) : (
+                <span className="adm-oc-intake-balance__empty">—</span>
+              )}
             </div>
           </div>
 

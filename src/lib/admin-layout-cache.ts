@@ -2,9 +2,7 @@ import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { PAYMENT_METHOD_AUTO_ADJUSTED_ACTION, parsePaymentMethodAutoAdjustedAuditMetadata } from "@/lib/payment-method-adjustment-audit";
 import {
-  getCurrentFinancialSettingsWithUser,
-  serializeFinancialSettings,
-  serializeFinancialRowFromDb,
+  loadFinanceSettingsSerialized,
   type SerializedFinancial,
 } from "@/lib/financial-settings";
 import { logFinanceLoadedValues, logFinanceSourceTable } from "@/lib/finance-log";
@@ -12,31 +10,25 @@ import { OrderEditRequestStatus, ApprovalRequestStatus, ApprovalRequestType } fr
 
 export const FINANCIAL_LAYOUT_CACHE_TAG = "wego-admin-financial-layout";
 
-/** הגדרות כספים ל-layout — cache 5 דקות, ללא ensure/insert ב-hot path */
+/** הגדרות כספים ל-layout — אותו מקור כמו קליטה, cache 5 דקות, ללא ensure/insert ב-hot path */
 export const getLayoutFinancialSettings = unstable_cache(
   async (): Promise<SerializedFinancial | null> => {
     logFinanceSourceTable("admin-layout");
-    const row = await getCurrentFinancialSettingsWithUser();
-    const out = serializeFinancialSettings(row);
-    if (out) {
+    try {
+      const out = await loadFinanceSettingsSerialized("admin-layout");
+      const finalN = Number(out.finalDollarRate);
+      if (!Number.isFinite(finalN) || finalN <= 0) return null;
       logFinanceLoadedValues("admin-layout", {
-        id: row?.id ?? null,
+        id: null,
         baseDollarRate: out.baseDollarRate,
         dollarFee: out.dollarFee,
         finalDollarRate: out.finalDollarRate,
         defaultCommissionPercent: out.defaultCommissionPercent,
       });
-    } else {
-      const defaults = serializeFinancialRowFromDb(null);
-      logFinanceLoadedValues("admin-layout", {
-        id: null,
-        baseDollarRate: defaults.baseDollarRate,
-        dollarFee: defaults.dollarFee,
-        finalDollarRate: defaults.finalDollarRate,
-        defaultCommissionPercent: defaults.defaultCommissionPercent,
-      });
+      return out;
+    } catch {
+      return null;
     }
-    return out;
   },
   [FINANCIAL_LAYOUT_CACHE_TAG],
   { revalidate: 300, tags: [FINANCIAL_LAYOUT_CACHE_TAG] },

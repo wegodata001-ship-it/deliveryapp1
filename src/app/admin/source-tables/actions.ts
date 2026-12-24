@@ -518,11 +518,15 @@ export async function upsertSourceTableRowAction(input: SourceTableMutation): Pr
     const base = Number((v.base || "0").replace(",", "."));
     const fee = Number((v.fee || "0").replace(",", "."));
     if (!Number.isFinite(base) || base <= 0) return { ok: false, error: "שער בסיס לא תקין" };
+    const current = await prisma.financialSettings.findFirst({
+      orderBy: { updatedAt: "desc" },
+      select: { defaultCommissionPercent: true },
+    });
     await persistFinanceSettingsRow({
       consumer: "source-tables-exchange-rates",
       baseDollarRate: new Prisma.Decimal(String(base)),
       dollarFee: new Prisma.Decimal(String(Number.isFinite(fee) ? fee : 0)),
-      defaultCommissionPercent: new Prisma.Decimal(0),
+      defaultCommissionPercent: current?.defaultCommissionPercent ?? new Prisma.Decimal(0),
       source: v.source || "MANUAL",
     });
     invalidateCaptureHotPathCache();

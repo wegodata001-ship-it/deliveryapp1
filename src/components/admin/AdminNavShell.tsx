@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { AdminNavLayoutProvider } from "@/components/admin/AdminNavLayoutContext";
 import { AdminFinancialModalProvider } from "@/components/admin/AdminFinancialModalContext";
+import { AdminCashExpenseModalProvider } from "@/components/admin/AdminCashExpenseModalContext";
 import { LoginTraceReporter } from "@/components/admin/LoginTraceReporter";
 import type { SerializedFinancial } from "@/lib/financial-settings.shared";
 
@@ -21,11 +22,13 @@ export function AdminNavShell({
   main,
   financial,
   canManageFinancial,
+  canCreateCashExpense,
 }: {
   sidebar: ReactNode;
   main: ReactNode;
   financial: SerializedFinancial | null;
   canManageFinancial: boolean;
+  canCreateCashExpense: boolean;
 }) {
   const [navOpen, setNavOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; variant?: AdminToastOptions["variant"] } | null>(null);
@@ -49,6 +52,7 @@ export function AdminNavShell({
     >
       <AdminNavLayoutProvider navOpen={navOpen} onNavOpenChange={setNavOpen}>
         <AdminToastContext.Provider value={onToast}>
+        <AdminCashExpenseModalProvider canCreateCashExpense={canCreateCashExpense} onToast={onToast}>
         <LoginTraceReporter />
         <div
           id="adm-root"
@@ -82,6 +86,7 @@ export function AdminNavShell({
             </div>
           ) : null}
         </div>
+        </AdminCashExpenseModalProvider>
         </AdminToastContext.Provider>
       </AdminNavLayoutProvider>
     </AdminFinancialModalProvider>
