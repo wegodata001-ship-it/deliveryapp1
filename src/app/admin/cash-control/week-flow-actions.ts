@@ -80,16 +80,21 @@ export type CashWeekFlowPayload = {
   drawerRemainingUsd: string;
 };
 
-export async function getCashWeekFlowAction(week: string): Promise<CashWeekFlowPayload | null> {
+export async function getCashWeekFlowAction(
+  week: string,
+  workCountry?: string | null,
+): Promise<CashWeekFlowPayload | null> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return null;
   const wk = week.trim();
   const range = getAhWeekRange(wk);
   if (!range) return null;
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
 
   const [payments, expenses, flowRow, drawerRows] = await Promise.all([
     prisma.payment.findMany({
-      where: cashControlWeekReconciliationPaymentsWhere(wk),
+      where: cashControlWeekReconciliationPaymentsWhere(wk, scope.workCountry),
       select: {
         id: true,
         paymentCode: true,
@@ -103,15 +108,15 @@ export async function getCashWeekFlowAction(week: string): Promise<CashWeekFlowP
       },
     }),
     prisma.cashExpense.findMany({
-      where: { weekCode: wk, status: "ACTIVE" },
+      where: { weekCode: wk, status: "ACTIVE", countryCode: scope.workCountry },
       select: { currency: true, amount: true, paymentMethod: true, direction: true },
     }),
     prisma.cashWeekFlow.findUnique({
-      where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+      where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: wk } },
     }),
     // מקור אמת יחיד: ספירות הקופה היומיות (אותו model של אזור «ספירת קופה»)
     prisma.cashDailyDrawerCount.findMany({
-      where: { weekCode: wk },
+      where: { weekCode: wk, countryCode: scope.workCountry },
       select: { cashIls: true, cashUsd: true },
     }),
   ]);
@@ -197,12 +202,15 @@ export async function saveCashWeekFlowAction(input: {
   turkeyTransferUsd?: number | string | null;
   bankBalanceIls?: number | string | null;
   bankBalanceUsd?: number | string | null;
+  workCountry?: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const me = await requireAuth();
   if (!isAdminUser(me)) return { ok: false, error: "רק מנהל יכול לעדכן" };
 
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(input.workCountry);
 
   if (input.fxPurchaseIls !== undefined || input.fxPurchaseUsd !== undefined) {
     return {
@@ -213,9 +221,9 @@ export async function saveCashWeekFlowAction(input: {
 
   const c = input.counted ?? {};
   await prisma.cashWeekFlow.upsert({
-    where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: wk } },
     create: {
-      countryCode: "TR",
+      countryCode: scope.workCountry,
       weekCode: wk,
       countedCashIls: dec(c.CASH_ILS),
       countedCashUsd: dec(c.CASH_USD),

@@ -62,6 +62,7 @@ export type CashExportDeviation = {
 
 export type CashExportData = {
   week: string;
+  workCountry?: string;
   rangeFrom: string | null;
   rangeTo: string | null;
   generatedAt: string;
@@ -86,9 +87,9 @@ export type CashExportData = {
   deviations: CashExportDeviation[];
 };
 
-async function computeDeviations(week: string): Promise<CashExportDeviation[]> {
+async function computeDeviations(week: string, workCountry: import("@prisma/client").WorkCountryCode): Promise<CashExportDeviation[]> {
   const { computeMethodDeviationsLegacy } = await import("@/lib/cash-control-deviations");
-  const rows = await computeMethodDeviationsLegacy(week.trim());
+  const rows = await computeMethodDeviationsLegacy(week.trim(), workCountry);
   return rows.map((r) => ({
     orderNumber: r.orderNumber ?? null,
     plannedLabel: r.plannedLabel,
@@ -99,21 +100,23 @@ async function computeDeviations(week: string): Promise<CashExportDeviation[]> {
 
 type DayBucket = { recIls: Prisma.Decimal; recUsd: Prisma.Decimal; expIls: Prisma.Decimal; expUsd: Prisma.Decimal };
 
-export async function getCashExportData(weekRaw: string): Promise<CashExportData> {
+export async function getCashExportData(weekRaw: string, workCountry?: string | null): Promise<CashExportData> {
   const week = weekRaw.trim();
   const range = getAhWeekRange(week);
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
 
   const [ilsReceipts, usdReceipts, expenseRows, lastCount, countRows, reasonLabels] = await Promise.all([
     prisma.payment.findMany({
-      where: cashControlWeekCashPaymentsWhere(week, "ILS"),
+      where: cashControlWeekCashPaymentsWhere(week, "ILS", scope.workCountry),
       select: { amountIls: true, intakeDate: true, paymentDate: true, createdAt: true },
     }),
     prisma.payment.findMany({
-      where: cashControlWeekCashPaymentsWhere(week, "USD"),
+      where: cashControlWeekCashPaymentsWhere(week, "USD", scope.workCountry),
       select: { amountUsd: true, intakeDate: true, paymentDate: true, createdAt: true },
     }),
     prisma.cashExpense.findMany({
-      where: { weekCode: week, status: "ACTIVE" },
+      where: { weekCode: week, status: "ACTIVE", countryCode: scope.workCountry },
       select: {
         expenseDate: true,
         currency: true,
@@ -126,11 +129,11 @@ export async function getCashExportData(weekRaw: string): Promise<CashExportData
       orderBy: { expenseDate: "asc" },
     }),
     prisma.cashCount.findFirst({
-      where: { weekCode: week },
+      where: { weekCode: week, countryCode: scope.workCountry },
       orderBy: { countedAt: "desc" },
     }),
     prisma.cashCount.findMany({
-      where: { weekCode: week },
+      where: { weekCode: week, countryCode: scope.workCountry },
       orderBy: { countedAt: "desc" },
       take: 50,
       include: {
@@ -211,10 +214,11 @@ export async function getCashExportData(weekRaw: string): Promise<CashExportData
   const countedIls = lastCount ? lastCount.countedIls : null;
   const countedUsd = lastCount ? lastCount.countedUsd : null;
 
-  const deviations = await computeDeviations(week);
+  const deviations = await computeDeviations(week, scope.workCountry);
 
   return {
     week,
+    workCountry: scope.workCountry,
     rangeFrom: range?.from ?? null,
     rangeTo: range?.to ?? null,
     generatedAt: new Date().toISOString(),

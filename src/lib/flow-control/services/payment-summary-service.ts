@@ -13,11 +13,11 @@ export {
 } from "@/lib/flow-control/services/cash-count-summary-service";
 
 /** @deprecated — מחזיר ספירת קופה, לא קליטות תשלום */
-export async function loadFlowWeekPaymentSummary(weekCode: string) {
+export async function loadFlowWeekPaymentSummary(weekCode: string, workCountry: import("@/lib/work-country").WorkCountryCode) {
   const { loadFlowWeekCashCountSummary } = await import(
     "@/lib/flow-control/services/cash-count-summary-service"
   );
-  const summary = await loadFlowWeekCashCountSummary(weekCode);
+  const summary = await loadFlowWeekCashCountSummary(weekCode, workCountry);
   return {
     received: Object.fromEntries(
       Object.entries(summary.approved).map(([k, v]) => [

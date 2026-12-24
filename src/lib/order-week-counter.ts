@@ -3,7 +3,6 @@ import { prisma } from "@/lib/prisma";
 import { ensureOnce } from "@/lib/ensure-tables-once";
 import { DEFAULT_WEEK_CODE } from "@/lib/work-week";
 import {
-  DEFAULT_WORK_COUNTRY,
   formatOrderNumber,
   orderCounterKey,
   orderNumberCountryPrefix,
@@ -178,7 +177,7 @@ async function ensureWeekCounterRow(
 /** הקצאה אטומית — מונה לפי מדינה+שבוע; UPDATE בפעולה אחת כשהשורה קיימת */
 export async function allocateNextOrderNumberFromCounter(
   weekCode: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<OrderNumberAllocation> {
   const wc = weekCode.trim() || DEFAULT_WEEK_CODE;
   const key = orderCounterKey(workCountry, wc);
@@ -204,7 +203,7 @@ export async function allocateNextOrderNumberFromCounter(
  */
 export async function allocateNextOrderNumberResynced(
   weekCode: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<OrderNumberAllocation> {
   const wc = weekCode.trim() || DEFAULT_WEEK_CODE;
   const key = orderCounterKey(workCountry, wc);
@@ -229,7 +228,7 @@ export async function allocateNextOrderNumberResynced(
 
 export async function peekNextOrderNumberFromCounter(
   weekCode: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<OrderNumberAllocation> {
   const wc = weekCode.trim() || DEFAULT_WEEK_CODE;
   const key = orderCounterKey(workCountry, wc);
@@ -257,7 +256,7 @@ export async function peekNextOrderNumberFromCounter(
 /** חימום מונה לשבוע+מדינה — לקריאה מ-/api/orders/next-number או בפתיחת טופס */
 export async function warmOrderWeekCounter(
   weekCode: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<void> {
   await peekNextOrderNumberFromCounter(weekCode, workCountry);
 }

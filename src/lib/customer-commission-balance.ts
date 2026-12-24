@@ -63,6 +63,9 @@ export async function getCustomerCommissionBalancesUsdMany(
   for (const id of ids) out.set(id, 0);
   if (ids.length === 0) return out;
 
+  if (!scope.sourceCountry) throw new Error("חישוב יתרת עמלות דורש מדינה");
+  const { workCountryFromOrderSourceCountry } = await import("@/lib/work-country");
+  const commissionCountry = workCountryFromOrderSourceCountry(scope.sourceCountry);
   const dateFilter = commissionDateFilter(scope);
   const [orderAggs, feeRows] = await Promise.all([
     prisma.order.groupBy({
@@ -70,6 +73,7 @@ export async function getCustomerCommissionBalancesUsdMany(
       where: {
         customerId: { in: ids },
         deletedAt: null,
+        countryCode: commissionCountry,
         ...(dateFilter ? { orderDate: dateFilter } : {}),
       },
       _sum: { commissionUsd: true },
@@ -103,15 +107,19 @@ export async function getCustomerCommissionBalancesUsdMany(
 
 export async function loadCustomerOpenDebtOrdersFifo(
   customerId: string,
+  workCountry?: string | null,
 ): Promise<CustomerOpenDebtOrderRow[]> {
   const cid = customerId.trim();
   if (!cid) return [];
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
 
   const orders = await prisma.order.findMany({
     where: {
       customerId: cid,
       deletedAt: null,
       status: { not: OS.DEBT_WITHDRAWAL },
+      countryCode: scope.workCountry,
     },
     orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
     select: {
@@ -144,7 +152,7 @@ export async function loadCustomerOpenDebtOrdersFifo(
   const { loadCollectibleRemainingUsdByOrderId } = await import(
     "@/lib/orders-list-collectible-remaining"
   );
-  const collectibleByOrder = await loadCollectibleRemainingUsdByOrderId([cid]);
+  const collectibleByOrder = await loadCollectibleRemainingUsdByOrderId([cid], scope.workCountry);
 
   const open: CustomerOpenDebtOrderRow[] = [];
   for (const o of orders) {
@@ -169,13 +177,21 @@ export async function loadCustomerOpenDebtOrdersFifo(
 
 export async function buildCustomerCommissionResetPreview(
   customerId: string,
+  workCountry?: string | null,
 ): Promise<CustomerCommissionResetPreview | null> {
   const cid = customerId.trim();
   if (!cid) return null;
+  const customer = await prisma.customer.findFirst({
+    where: { id: cid, deletedAt: null },
+    select: { countryCode: true },
+  });
+  const country = workCountry ?? customer?.countryCode ?? null;
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(country);
 
   const [commissionBalanceUsd, orders] = await Promise.all([
-    getCustomerCommissionBalanceUsd(cid),
-    loadCustomerOpenDebtOrdersFifo(cid),
+    getCustomerCommissionBalanceUsd(cid, { sourceCountry: scope.sourceCountry }),
+    loadCustomerOpenDebtOrdersFifo(cid, scope.workCountry),
   ]);
 
   const openDebtUsd = roundOrderMoney2(orders.reduce((s, o) => s + o.remainingUsd, 0));

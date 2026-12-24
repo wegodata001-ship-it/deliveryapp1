@@ -12,8 +12,8 @@ import {
   type PaymentMethodTone,
   type PaymentsSourcePreview,
 } from "@/lib/payments-source-shared";
-import { paymentWhereForCountryScope, resolveCountryScopeFromCode } from "@/lib/country-data-scope";
-import { DEFAULT_WORK_COUNTRY, type WorkCountryCode } from "@/lib/work-country";
+import { paymentWhereForCountryScope, requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { type WorkCountryCode } from "@/lib/work-country";
 import { DEFAULT_WEEK_CODE, formatLocalYmd } from "@/lib/work-week";
 
 export {
@@ -103,9 +103,7 @@ function decNum(n: unknown): number {
 
 export function buildPaymentsSourceWhere(filters: PaymentsSourceFilters = {}): Prisma.PaymentWhereInput {
   const and: Prisma.PaymentWhereInput[] = [
-    paymentWhereForCountryScope(
-      resolveCountryScopeFromCode(filters.workCountry ?? DEFAULT_WORK_COUNTRY),
-    ),
+    paymentWhereForCountryScope(requireExplicitCountryScope(filters.workCountry)),
     /** שורה ראשית לקליטה — לא שורות הקצאה להזמנה */
     { paymentCode: { not: null } },
   ];

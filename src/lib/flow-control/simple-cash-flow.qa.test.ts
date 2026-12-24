@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { computeFxUsdReceived } from "@/lib/flow-control/flow-calculation-service";
 import {
   accumulateTurkeySettlement,
+  cashFlowFxPurchasePreview,
   commissionMovement,
   describeWeekActivity,
   emptyBooks,
@@ -618,6 +619,24 @@ describe("cash flow week range", () => {
     assert.equal(computeFxUsdReceived(30000, ilFxRate(10000, 30000)!), 10000);
   });
 
+  it("purchase rate 2000/700 displays as 2.8571 and keeps the entered 700 dollars", () => {
+    const rate = ilFxRate(700, 2000);
+    assert.equal(rate!.toFixed(4), "2.8571");
+    assert.equal(computeFxUsdReceived(2000, rate!), 700);
+    const preview = cashFlowFxPurchasePreview({
+      availableIls: 2830,
+      availableUsd: 822.09,
+      ilsAmount: 2000,
+      usdReceived: 700,
+    });
+    assert.equal(preview.rate!.toFixed(4), "2.8571");
+    assert.equal(preview.ilsAfter, 830);
+    assert.equal(preview.usdAfter, 1522.09);
+    assert.equal(fxPurchaseWithinBalance(2830, 2000), true);
+    assert.equal(fxPurchaseWithinBalance(2830, 2830), true);
+    assert.equal(fxPurchaseWithinBalance(2830, 2830.03), false);
+  });
+
   it("an IL purchase credits the entered dollars once and spends the entered shekels", () => {
     const fx = {
       id: "il-new",
@@ -639,6 +658,30 @@ describe("cash flow week range", () => {
     assert.equal(repeated.books.IL_ILS.closing, 10000);
     assert.equal(fxPurchaseWithinBalance(20000, 30000), false);
     assert.equal(fxPurchaseWithinBalance(30000, 30000), true);
+  });
+
+  it("a PS purchase of 700 dollars spends 2000 shekels on PS only", () => {
+    const first = {
+      id: "ps-1",
+      track: "PS" as const,
+      ilsAmount: 2000,
+      usdReceived: 700,
+      rate: ilFxRate(700, 2000)!,
+      commissionUsd: 0,
+      commissionIls: 0,
+      remainderBankIls: 0,
+    };
+    const opening = { ...emptyBooks(), PS_ILS: 2830, PS_USD: 822.09, IL_ILS: 4280, IL_USD: 4398.87 };
+    const once = projectWeek(week({ week: "AH-1", fx: [first] }), opening);
+    assert.equal(once.books.PS_ILS.closing, 830);
+    assert.equal(once.books.PS_USD.closing, 1522.09);
+    assert.equal(once.books.IL_ILS.closing, 4280);
+    assert.equal(once.books.IL_USD.closing, 4398.87);
+    const second = { ...first, id: "ps-2", ilsAmount: 830, usdReceived: 290.5, rate: ilFxRate(290.5, 830)! };
+    const twice = projectWeek(week({ week: "AH-1", fx: [first, second] }), opening);
+    assert.equal(twice.books.PS_ILS.closing, 0);
+    assert.equal(twice.books.PS_USD.closing, 1812.59);
+    assert.equal(twice.fxPurchasedUsd.PS, 990.5);
   });
 
   it("IL week summary shows the purchase, the weighted rate, and the book balance", () => {
@@ -806,11 +849,11 @@ describe("cash flow week range", () => {
     assert.equal(turkeyTransferUsd({ id: "none", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 100, reference: null }), null);
   });
 
-  it("replaces this week's saved Turkey transfers with the work-screen draft once", () => {
+  it("keeps remaining Turkey due on saved transfers and ignores an unsaved draft", () => {
     const saved = turkeySettlement(4319.54, 0, 0);
     const preview = turkeySettlementWithWeekDraft(saved, { PS: 0, IL: 0 }, { PS: 1203, IL: 50 });
-    assert.equal(preview.transfersUsd, 1253);
-    assert.equal(preview.balanceUsd, 3066.54);
+    assert.equal(preview.transfersUsd, 0);
+    assert.equal(preview.balanceUsd, 4319.54);
     assert.equal(turkeySettlementTone(preview.balanceUsd), "due");
 
     const edited = turkeySettlementWithWeekDraft(
@@ -818,15 +861,16 @@ describe("cash flow week range", () => {
       { PS: 400, IL: 100 },
       { PS: 700, IL: 300 },
     );
-    assert.equal(edited.transfersUsd, 1000);
-    assert.equal(edited.balanceUsd, 0);
-    assert.equal(turkeySettlementTone(0), "done");
+    assert.equal(edited.transfersUsd, 500);
+    assert.equal(edited.balanceUsd, 500);
+    assert.equal(turkeySettlementTone(edited.balanceUsd), "due");
 
     const credit = turkeySettlementWithWeekDraft(
-      turkeySettlement(1000, 400, 100),
-      { PS: 400, IL: 100 },
+      turkeySettlement(1000, 800, 400),
       { PS: 800, IL: 400 },
+      { PS: 900, IL: 500 },
     );
+    assert.equal(credit.transfersUsd, 1200);
     assert.equal(credit.balanceUsd, -200);
     assert.equal(turkeySettlementTone(credit.balanceUsd), "credit");
     assert.equal(turkeyRemainingLabel(-200), "יתרת זכות $200.00");

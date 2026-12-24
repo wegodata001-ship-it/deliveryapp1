@@ -41,6 +41,8 @@ import {
 import { CashExpenseFormModal, type CashExpenseEditable } from "@/components/admin/CashExpenseFormModal";
 import { reconLinesToVariance } from "@/lib/cash-control-variance";
 import { num } from "@/components/admin/cash-flow/shared";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 import { WeeklySummaryCard } from "@/components/admin/cash-flow/WeeklySummaryCard";
 import { PaymentIntakeSection } from "@/components/admin/cash-flow/PaymentIntakeSection";
 import { CashCountSection } from "@/components/admin/cash-flow/CashCountSection";
@@ -71,6 +73,8 @@ export function CashFlowControlClient({
   initialWeek: string;
 }) {
   const { openWindow } = useAdminWindows();
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const weekOptions = useMemo(buildWeekOptions, []);
   const [week, setWeek] = useState(initialWeek || weekOptions[0]);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -118,7 +122,7 @@ export function CashFlowControlClient({
     setMethodDrill(null);
     setMethodRows(null);
     setCountDraft({});
-    void Promise.all([getCashControlWeekSummaryAction(week), getCashWeekFlowAction(week)]).then(
+    void Promise.all([getCashControlWeekSummaryAction(week, workCountry), getCashWeekFlowAction(week, workCountry)]).then(
       ([sum, fl]) => {
         if (cancelled) return;
         setSummary(sum);
@@ -129,7 +133,7 @@ export function CashFlowControlClient({
     return () => {
       cancelled = true;
     };
-  }, [week, refreshTick]);
+  }, [week, refreshTick, workCountry]);
 
   useEffect(() => {
     const onPaymentSaved = (e: Event) => {
@@ -158,13 +162,13 @@ export function CashFlowControlClient({
       setCountDraft({});
       setDayLoading(true);
       try {
-        const detail = await getCashControlDayDetailAction({ week, dateYmd });
+        const detail = await getCashControlDayDetailAction({ week, dateYmd, workCountry });
         setDayDetail(detail);
       } finally {
         setDayLoading(false);
       }
     },
-    [selectedDay, week],
+    [selectedDay, week, workCountry],
   );
 
   const openMethodDrill = useCallback(
@@ -181,7 +185,7 @@ export function CashFlowControlClient({
       setMethodRows(null);
       setMethodLoading(true);
       try {
-        const rows = await listCashControlDayIntakesAction({ week, dateYmd: selectedDay, column: method });
+        const rows = await listCashControlDayIntakesAction({ week, dateYmd: selectedDay, column: method, workCountry });
         setMethodRows(rows);
       } finally {
         setMethodLoading(false);
@@ -215,14 +219,14 @@ export function CashFlowControlClient({
 
   const reloadDay = useCallback(async () => {
     const [detail, sum, fl] = await Promise.all([
-      selectedDay ? getCashControlDayDetailAction({ week, dateYmd: selectedDay }) : Promise.resolve(null),
-      getCashControlWeekSummaryAction(week),
-      getCashWeekFlowAction(week),
+      selectedDay ?       getCashControlDayDetailAction({ week, dateYmd: selectedDay, workCountry }) : Promise.resolve(null),
+      getCashControlWeekSummaryAction(week, workCountry),
+      getCashWeekFlowAction(week, workCountry),
     ]);
     if (selectedDay) setDayDetail(detail);
     setSummary(sum);
     setFlow(fl);
-  }, [selectedDay, week]);
+  }, [selectedDay, week, workCountry]);
 
   const countVal = (method: CashDailyMethodId): string => {
     if (countDraft[method] !== undefined) return countDraft[method]!;
@@ -241,7 +245,7 @@ export function CashFlowControlClient({
           ).trim();
           drawer[id] = raw === "" ? null : raw;
         }
-        const res = await saveCashDailyDrawerAction({ week, dateYmd: selectedDay, drawer });
+        const res = await saveCashDailyDrawerAction({ week, dateYmd: selectedDay, drawer, workCountry });
         if (!res.ok) {
           alert(res.error ?? "שמירה נכשלה");
           return;
@@ -260,12 +264,12 @@ export function CashFlowControlClient({
       if (!caps.canManageFlow) return;
       setFlowSaving(true);
       try {
-        const res = await saveCashWeekFlowAction({ ...patch, week });
+        const res = await saveCashWeekFlowAction({ ...patch, week, workCountry });
         if (!res.ok) {
           alert(res.error ?? "שמירה נכשלה");
           return;
         }
-        const fl = await getCashWeekFlowAction(week);
+        const fl = await getCashWeekFlowAction(week, workCountry);
         setFlow(fl);
       } finally {
         setFlowSaving(false);
@@ -317,7 +321,7 @@ export function CashFlowControlClient({
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ week }),
+        body: JSON.stringify({ week, workCountry }),
       });
       if (!res.ok) {
         const msg = await res.json().then((b) => b?.error).catch(() => null);

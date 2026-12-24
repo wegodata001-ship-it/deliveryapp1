@@ -71,6 +71,7 @@ export async function persistManagerCount(input: {
       allocationIls,
       userId: input.updatedById,
       note: "הקצאה מספירת קופה — PS ($) / IL (₪) נפרדים",
+      workCountry: scope.workCountry,
     });
   });
 
@@ -93,9 +94,13 @@ export async function persistFxPurchase(input: {
   updatedById: string;
   createdByName?: string | null;
   allowOverdraft?: boolean;
+  availableIlsOverride?: number;
+  usdReceived?: number;
+  workCountry?: WorkCountryCode | string | null;
 }): Promise<{ ok: boolean; error?: string; auditId?: string }> {
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
+  const fxScope = requireWorkCountryScope(input.workCountry);
 
   const perf = createFxPerfTimer();
   const res = await executeFxPurchase({
@@ -113,6 +118,9 @@ export async function persistFxPurchase(input: {
     updatedById: input.updatedById,
     createdByName: input.createdByName,
     allowOverdraft: input.allowOverdraft,
+    availableIlsOverride: input.availableIlsOverride,
+    usdReceived: input.usdReceived,
+    workCountry: fxScope.workCountry,
   });
   perf.mark("execute");
 
@@ -188,8 +196,10 @@ export async function persistLegacyWeekFlow(input: {
   fxPurchaseUsd?: number | string | null;
   turkeyTransferUsd?: number | string | null;
   updatedById: string;
+  workCountry?: WorkCountryCode | string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const wk = input.week.trim();
+  const scope = requireWorkCountryScope(input.workCountry);
   if (input.fxPurchaseIls !== undefined || input.fxPurchaseUsd !== undefined) {
     return {
       ok: false,
@@ -198,9 +208,9 @@ export async function persistLegacyWeekFlow(input: {
   }
   const c = input.counted ?? {};
   await prisma.cashWeekFlow.upsert({
-    where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: wk } },
     create: {
-      countryCode: "TR",
+      countryCode: scope.workCountry,
       weekCode: wk,
       countedCashIls: dec(c.CASH_ILS),
       countedCashUsd: dec(c.CASH_USD),
@@ -242,9 +252,11 @@ export async function persistTurkeyActualTransfer(input: {
   transferDate?: string | null;
   userId: string;
   allowOrdersSettlement?: boolean;
+  workCountry?: WorkCountryCode | string | null;
 }): Promise<{ ok: boolean; error?: string; movementId?: string }> {
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
+  const scope = requireWorkCountryScope(input.workCountry);
 
   try {
     const movementId = await prisma.$transaction(async (tx) => {
@@ -260,6 +272,7 @@ export async function persistTurkeyActualTransfer(input: {
         notes: input.notes,
         transferDate: input.transferDate ? new Date(input.transferDate) : undefined,
         allowOrdersSettlement: input.allowOrdersSettlement === true,
+        workCountry: scope.workCountry,
       });
       return res.id;
     });

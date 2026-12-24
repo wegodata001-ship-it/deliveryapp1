@@ -6,6 +6,8 @@ import { loadFlowWeeksOverview } from "@/lib/flow-control/services/flow-weeks-ov
 import { parseAhWeekNumber, toAhWeekCode } from "@/lib/weeks/ah-week-nav";
 import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
 import type { FlowWeeksOverviewPayload } from "@/app/admin/cash-flow/flow-types";
+import { requireWorkCountryScope } from "@/lib/country-work-context.server";
+import type { WorkCountryCode } from "@/lib/work-country";
 
 const READ_PERMS = ["cashflow.view", "view_payment_control"];
 
@@ -14,12 +16,16 @@ const READ_PERMS = ["cashflow.view", "view_payment_control"];
  * בתוספת השבועות האחרונים (12 שבועות) גם אם אין להם נתונים עדיין.
  * משמש לתצוגת "כל השבועות" במסך בקרת תזרים (Source Table).
  */
-export async function getAllFlowWeeksOverviewAction(): Promise<FlowWeeksOverviewPayload> {
+export async function getAllFlowWeeksOverviewAction(
+  workCountry?: WorkCountryCode | string,
+): Promise<FlowWeeksOverviewPayload> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return { weeks: [] };
+  const scope = requireWorkCountryScope(workCountry);
 
   const [dbWeekCodes, recentWeeks] = await Promise.all([
     prisma.cashWeekFlow.findMany({
+      where: { countryCode: scope.workCountry },
       select: { weekCode: true },
       orderBy: { weekCode: "desc" },
       take: 200,
@@ -39,7 +45,7 @@ export async function getAllFlowWeeksOverviewAction(): Promise<FlowWeeksOverview
       return nb - na;
     });
 
-  const rows = await loadFlowWeeksOverview(merged);
+  const rows = await loadFlowWeeksOverview(merged, scope.workCountry);
   return { weeks: rows };
 }
 

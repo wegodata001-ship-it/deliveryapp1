@@ -26,13 +26,14 @@ export async function POST(req: Request): Promise<Response> {
       return NextResponse.json({ ok: false, error: "אין הרשאה" }, { status: 403 });
     }
 
-    const body = (await req.json().catch(() => null)) as { week?: unknown } | null;
+    const body = (await req.json().catch(() => null)) as { week?: unknown; workCountry?: unknown } | null;
     const week = typeof body?.week === "string" ? body.week.trim() : "";
     if (!week) {
       return NextResponse.json({ ok: false, error: "שבוע חסר" }, { status: 400 });
     }
+    const workCountry = typeof body?.workCountry === "string" ? body.workCountry : null;
 
-    const data = await getCashExportData(week);
+    const data = await getCashExportData(week, workCountry);
     const baseName = `Cash_Control_${week.replace(/[^\w-]/g, "_")}`;
 
     const fontBase64 = await loadHebrewFont();

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 import { AlertTriangle, Coins, DollarSign, ExternalLink, FileSpreadsheet, FileText, Minus, ShieldCheck, Wallet, X } from "lucide-react";
 import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
 import { parseAhWeekNumber, toAhWeekCode } from "@/lib/weeks/ah-week-nav";
@@ -93,6 +95,8 @@ function fmtDate(iso: string): string {
 
 export function CashControlClient({ isAdmin, initialWeek }: { isAdmin: boolean; initialWeek: string }) {
   const router = useRouter();
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const weekOptions = useMemo(buildWeekOptions, []);
   const [week, setWeek] = useState(initialWeek || weekOptions[0]);
   const [highlightExpenseId, setHighlightExpenseId] = useState<string | null>(null);
@@ -122,7 +126,7 @@ export function CashControlClient({ isAdmin, initialWeek }: { isAdmin: boolean; 
   const [devTab, setDevTab] = useState<PaymentsControlTab>("required");
 
   async function openDeviations() {
-    const res = await getPaymentsControlAction(week);
+    const res = await getPaymentsControlAction(week, workCountry);
     setDevPayload(res);
     setDevTab("deviation");
     setDevOpen(true);
@@ -151,7 +155,7 @@ export function CashControlClient({ isAdmin, initialWeek }: { isAdmin: boolean; 
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ week }),
+        body: JSON.stringify({ week, workCountry }),
       });
       if (!res.ok) {
         const msg = await res.json().then((b) => b?.error).catch(() => null);
@@ -180,10 +184,10 @@ export function CashControlClient({ isAdmin, initialWeek }: { isAdmin: boolean; 
     let cancelled = false;
     setLoading(true);
     void Promise.all([
-      getCashDashboardAction(week),
-      listCashExpensesAction(week),
-      getPaymentsControlAction(week),
-      listCashControlDeviationsAction(week),
+      getCashDashboardAction(week, workCountry),
+      listCashExpensesAction(week, workCountry),
+      getPaymentsControlAction(week, workCountry),
+      listCashControlDeviationsAction(week, workCountry),
     ]).then(([d, e, pc, cd]) => {
       if (cancelled) return;
       setDash(d);
@@ -196,7 +200,7 @@ export function CashControlClient({ isAdmin, initialWeek }: { isAdmin: boolean; 
     return () => {
       cancelled = true;
     };
-  }, [week, refreshTick]);
+  }, [week, refreshTick, workCountry]);
 
   useEffect(() => {
     const onPaymentSaved = (e: Event) => {
@@ -236,9 +240,9 @@ export function CashControlClient({ isAdmin, initialWeek }: { isAdmin: boolean; 
     setDetail({ currency, rows: [], receipts: "0.00", expenses: "0.00", total: "0.00" });
     if (mode === "variance") {
       setDetailCounts([]);
-      void listCashCountsAction(week).then(setDetailCounts);
+      void listCashCountsAction(week, workCountry).then(setDetailCounts);
     }
-    const payload = await listCashDetailAction(week, currency, day);
+    const payload = await listCashDetailAction(week, currency, day, workCountry);
     setDetail(payload);
   }
 
@@ -420,10 +424,10 @@ export function CashControlClient({ isAdmin, initialWeek }: { isAdmin: boolean; 
       {auditOpen ? <AuditTable rows={audit} isAdmin={isAdmin} onChanged={refresh} /> : null}
 
       {countOpen ? (
-        <CountModal week={week} onClose={() => setCountOpen(false)} onSaved={() => { setCountOpen(false); refresh(); }} />
+        <CountModal week={week} workCountry={workCountry} onClose={() => setCountOpen(false)} onSaved={() => { setCountOpen(false); refresh(); }} />
       ) : null}
       {expenseOpen ? (
-        <ExpenseModal week={week} onClose={() => setExpenseOpen(false)} onSaved={() => { setExpenseOpen(false); refresh(); }} />
+        <ExpenseModal week={week} workCountry={workCountry} onClose={() => setExpenseOpen(false)} onSaved={() => { setExpenseOpen(false); refresh(); }} />
       ) : null}
       {detail ? (
         <DetailModal
@@ -844,7 +848,7 @@ function AuditTable({ rows, isAdmin, onChanged }: { rows: CashCountRow[]; isAdmi
   );
 }
 
-function CountModal({ week, onClose, onSaved }: { week: string; onClose: () => void; onSaved: () => void }) {
+function CountModal({ week, workCountry, onClose, onSaved }: { week: string; workCountry: string; onClose: () => void; onSaved: () => void }) {
   const [countedIls, setCountedIls] = useState("");
   const [countedUsd, setCountedUsd] = useState("");
   const [notes, setNotes] = useState("");
@@ -879,7 +883,7 @@ function CountModal({ week, onClose, onSaved }: { week: string; onClose: () => v
             disabled={busy}
             onClick={async () => {
               setBusy(true);
-              const res = await saveCashCountAction({ week, countedIls: countedIls || 0, countedUsd: countedUsd || 0, notes });
+              const res = await saveCashCountAction({ week, countedIls: countedIls || 0, countedUsd: countedUsd || 0, notes, workCountry });
               setBusy(false);
               if (!res.ok) {
                 alert(res.error ?? "שגיאה");
@@ -896,7 +900,7 @@ function CountModal({ week, onClose, onSaved }: { week: string; onClose: () => v
   );
 }
 
-function ExpenseModal({ week, onClose, onSaved }: { week: string; onClose: () => void; onSaved: () => void }) {
+function ExpenseModal({ week, workCountry, onClose, onSaved }: { week: string; workCountry: string; onClose: () => void; onSaved: () => void }) {
   const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState<CashCurrency>("ILS");
@@ -955,7 +959,7 @@ function ExpenseModal({ week, onClose, onSaved }: { week: string; onClose: () =>
                 return;
               }
               setBusy(true);
-              const res = await saveCashExpenseAction({ week, currency, amount, reason, notes, expenseDate });
+              const res = await saveCashExpenseAction({ week, currency, amount, reason, notes, expenseDate, workCountry });
               setBusy(false);
               if (!res.ok) {
                 alert(res.error ?? "שגיאה");

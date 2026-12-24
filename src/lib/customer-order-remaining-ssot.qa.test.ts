@@ -86,7 +86,7 @@ describe("order remaining reconciles with customer SSOT", () => {
     const scope = currentCustomerFinancialScopeForWorkCountry("TR");
     const [accounts, collectible] = await Promise.all([
       getCustomerAccountBalancesMany(ids, scope),
-      loadCollectibleRemainingUsdByOrderId(ids),
+      loadCollectibleRemainingUsdByOrderId(ids, "TR"),
     ]);
 
     const orders = await prisma.order.findMany({
@@ -134,7 +134,7 @@ describe("order remaining reconciles with customer SSOT", () => {
     const scope = currentCustomerFinancialScopeForWorkCountry("TR");
     const [accounts, collectible] = await Promise.all([
       getCustomerAccountBalancesMany(ids, scope),
-      loadCollectibleRemainingUsdByOrderId(ids),
+      loadCollectibleRemainingUsdByOrderId(ids, "TR"),
     ]);
     const orders = await prisma.order.findMany({
       where: { customerId: { in: ids }, deletedAt: null, status: { not: OS.CANCELLED } },
@@ -217,8 +217,8 @@ describe("order remaining reconciles with customer SSOT", () => {
         customerId: customer.id,
         paymentWorkCountryRaw: "TURKEY",
       }),
-      calculateCustomerBalances([customer.id]),
-      getCustomerCreditBalancesUsdMany([customer.id]),
+      calculateCustomerBalances([customer.id], { sourceCountry: "TURKEY" }),
+      getCustomerCreditBalancesUsdMany([customer.id], { sourceCountry: "TURKEY" }),
     ]);
     assert.equal(intake.ok, true);
     if (!intake.ok) return;

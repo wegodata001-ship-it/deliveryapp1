@@ -14,17 +14,23 @@ const READ_PERMS = ["cashflow.view", "view_payment_control"];
 
 export async function getExchangeProfitWeekSummaryAction(
   week: string,
+  workCountry?: string | null,
 ): Promise<ExchangeProfitWeekSummaryDto | null> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return null;
-  return loadExchangeProfitWeekSummary(week.trim());
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
+  return loadExchangeProfitWeekSummary(week.trim(), scope.workCountry);
 }
 
 export async function getExchangeProfitOrderDetailAction(input: {
   week: string;
   orderId: string;
+  workCountry?: string | null;
 }): Promise<ExchangeProfitOrderDetailDto | null> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return null;
-  return loadExchangeProfitOrderDetail(input.week.trim(), input.orderId.trim());
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(input.workCountry);
+  return loadExchangeProfitOrderDetail(input.week.trim(), input.orderId.trim(), scope.workCountry);
 }

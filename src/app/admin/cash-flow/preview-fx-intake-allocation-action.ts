@@ -11,6 +11,7 @@ export async function previewFxIntakeAllocationAction(input: {
   track: FxPurchaseTrack;
   ilsAmount: number;
   purchaseRate: number;
+  workCountry?: string | null;
 }) {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return null;
@@ -19,6 +20,7 @@ export async function previewFxIntakeAllocationAction(input: {
     track: input.track === "IL" ? "IL" : "PS",
     ilsAmount: input.ilsAmount,
     purchaseRate: input.purchaseRate,
+    workCountry: input.workCountry,
   });
   return {
     lines: preview.lines,

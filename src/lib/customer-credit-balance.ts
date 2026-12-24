@@ -45,18 +45,13 @@ export type CustomerCreditLedgerPayload = {
   movements: CustomerCreditMovementRow[];
 };
 
-function workCountryWhere(scope: CustomerBalanceScope = {}): { countryCode?: WorkCountryCode } {
-  if (!scope.sourceCountry) return {};
-  const wc = normalizeWorkCountryCode(
-    scope.sourceCountry === "TURKEY"
-      ? "TURKEY"
-      : scope.sourceCountry === "CHINA"
-        ? "CHINA"
-        : scope.sourceCountry === "UAE"
-          ? "UAE"
-          : "TURKEY",
-  );
-  return wc ? { countryCode: wc } : {};
+function workCountryWhere(scope: CustomerBalanceScope = {}): { countryCode: WorkCountryCode } {
+  if (!scope.sourceCountry) {
+    throw new Error("חישוב יתרת זכות דורש מדינה");
+  }
+  const wc = normalizeWorkCountryCode(scope.sourceCountry);
+  if (!wc) throw new Error("חישוב יתרת זכות דורש מדינה");
+  return { countryCode: wc };
 }
 
 export function creditScopeFromWorkCountry(workCountry: string | null | undefined): CustomerBalanceScope {

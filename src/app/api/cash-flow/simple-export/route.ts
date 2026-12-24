@@ -18,13 +18,19 @@ export async function POST(req: Request): Promise<Response> {
       return NextResponse.json({ ok: false, error: "טווח לא תקין" }, { status: 400 });
     }
     const kind = body.kind === "pdf" ? "pdf" : "excel";
-    const loaded = await loadSimpleCashFlowRangeAction(body.from, body.to);
+    const loaded = await loadSimpleCashFlowRangeAction(
+      body.from,
+      body.to,
+      typeof body.workCountry === "string" ? body.workCountry : null,
+    );
     if (!loaded.ok) return NextResponse.json({ ok: false, error: loaded.error }, { status: 400 });
 
+    const { workEnvironmentLabelHe } = await import("@/lib/work-country");
+    const countryLabel = workEnvironmentLabelHe(typeof body.workCountry === "string" ? body.workCountry : null);
     const filename = `cash-flow-${loaded.data.from}-${loaded.data.to}`;
     if (kind === "excel") {
       const XLSX = await import("xlsx");
-      const sheet = XLSX.utils.aoa_to_sheet(simpleCashFlowSheet(loaded.data));
+      const sheet = XLSX.utils.aoa_to_sheet(simpleCashFlowSheet(loaded.data, countryLabel));
       const book = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(book, sheet, "תזרים");
       const bytes = XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
@@ -37,7 +43,7 @@ export async function POST(req: Request): Promise<Response> {
       });
     }
 
-    const pdf = await renderHtmlToPdf(simpleCashFlowPdfHtml(loaded.data));
+    const pdf = await renderHtmlToPdf(simpleCashFlowPdfHtml(loaded.data, countryLabel));
     if (!pdf) return NextResponse.json({ ok: false, error: "יצירת PDF נכשלה" }, { status: 500 });
     const pdfBytes = new Uint8Array(pdf.byteLength);
     pdfBytes.set(pdf);

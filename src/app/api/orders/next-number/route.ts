@@ -4,7 +4,7 @@ import { previewNextOrderNumberForWeek } from "@/lib/orders-next-number";
 import { bootPerfLog, bootPerfTimed, bootPerfTimeEnd, bootPerfTimeStart } from "@/lib/orders-boot-perf";
 import { perfError } from "@/lib/perf-log";
 import { adminSessionCookieName, verifySessionToken } from "@/lib/session";
-import { normalizeWorkCountryCode } from "@/lib/work-country";
+import { COUNTRY_SCOPE_REQUIRED_ERROR, requireExplicitCountryScope } from "@/lib/country-data-scope";
 
 export const runtime = "nodejs";
 
@@ -26,9 +26,14 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "חסר weekCode" }, { status: 400 });
     }
 
-    const workCountry =
-      normalizeWorkCountryCode(url.searchParams.get("country") ?? url.searchParams.get("workCountry")) ??
-      undefined;
+    let workCountry;
+    try {
+      workCountry = requireExplicitCountryScope(
+        url.searchParams.get("country") ?? url.searchParams.get("workCountry"),
+      ).workCountry;
+    } catch {
+      return NextResponse.json({ error: COUNTRY_SCOPE_REQUIRED_ERROR }, { status: 400 });
+    }
 
     const payload = await bootPerfTimed("boot.nextOrderNumber", () =>
       previewNextOrderNumberForWeek(weekCode, workCountry),

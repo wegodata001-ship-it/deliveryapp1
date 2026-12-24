@@ -299,6 +299,7 @@ function indexCustomerCodes(
 /** ???? ???? ? SSOT ?? ??calculateCustomerBalances (?? ??? ?????, ?? snapshot ??????). */
 async function attachCustomerBalances(
   rows: ShipmentRecordDto[],
+  workCountry: WorkCountryCode,
 ): Promise<ShipmentRecordDto[]> {
   const codes = [
     ...new Set(
@@ -328,7 +329,10 @@ async function attachCustomerBalances(
   const codeToId = indexCustomerCodes(customers);
 
   const { calculateCustomerBalances } = await import("@/lib/customer-balance-calculator");
-  const balances = await calculateCustomerBalances([...new Set(customers.map((c) => c.id))]);
+  const { orderSourceCountryFromWorkCountry } = await import("@/lib/work-country");
+  const balances = await calculateCustomerBalances([...new Set(customers.map((c) => c.id))], {
+    sourceCountry: orderSourceCountryFromWorkCountry(workCountry),
+  });
 
   return rows.map((r) => {
     const raw = r.customerCode?.trim();
@@ -842,7 +846,7 @@ export async function createShipmentRecord(
 
   const userNames = await loadPaymentUserNames([created]);
   const [mapped] = await mapShipmentRecords([created], userNames);
-  const [withBalance] = await attachCustomerBalances([mapped]);
+  const [withBalance] = await attachCustomerBalances([mapped], workCountry);
   return withBalance ?? mapped;
 }
 
@@ -878,7 +882,7 @@ export async function createShipmentRecordsBulk(
 
   const userNames = await loadPaymentUserNames(created);
   const mapped = await mapShipmentRecords(created, userNames);
-  return attachCustomerBalances(mapped);
+  return attachCustomerBalances(mapped, workCountry);
 }
 
 export async function updateShipmentBatch(
@@ -975,7 +979,7 @@ export async function listShipmentRecords(
   ]);
   const userNames = await loadPaymentUserNames(records);
   const mapped = await mapShipmentRecords(records, userNames, aliasByKey);
-  return attachCustomerBalances(mapped);
+  return attachCustomerBalances(mapped, workCountry);
 }
 
 export async function listShipmentRecordsByBatchIds(
@@ -1002,7 +1006,7 @@ export async function listShipmentRecordsByBatchIds(
   ]);
   const userNames = await loadPaymentUserNames(records);
   const mapped = await mapShipmentRecords(records, userNames, aliasByKey);
-  return attachCustomerBalances(mapped);
+  return attachCustomerBalances(mapped, workCountry);
 }
 
 export async function getShipmentRecordById(
@@ -1016,7 +1020,7 @@ export async function getShipmentRecordById(
   if (!record) return null;
   const userNames = await loadPaymentUserNames([record]);
   const [mapped] = await mapShipmentRecords([record], userNames);
-  const [withBalance] = await attachCustomerBalances([mapped]);
+  const [withBalance] = await attachCustomerBalances([mapped], workCountry);
   return withBalance ?? null;
 }
 
@@ -1085,7 +1089,7 @@ export async function listAllShipmentRecords(
   });
   const userNames = await loadPaymentUserNames(records);
   const mapped = await mapShipmentRecords(records, userNames);
-  return attachCustomerBalances(mapped);
+  return attachCustomerBalances(mapped, workCountry);
 }
 
 export async function assignZone(
@@ -1657,7 +1661,7 @@ export async function saveShipmentPayments(
   });
   const userNames = await loadPaymentUserNames([record]);
   const [mapped] = await mapShipmentRecords([record], userNames);
-  const [withBalance] = await attachCustomerBalances([mapped]);
+  const [withBalance] = await attachCustomerBalances([mapped], workCountry);
   return withBalance!;
 }
 
@@ -1938,8 +1942,8 @@ function resolveCustomerIdForShipmentCode(
 
 /** משלוחים ל-Customer Workspace — קישור דרך customerCode ↔ Customer (SSOT מודול משלוחים) */
 export async function listCustomerWorkspaceShipments(
-  customerId?: string | null,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  customerId: string | null | undefined,
+  workCountry: WorkCountryCode,
 ): Promise<CustomerWorkspaceShipmentRow[]> {
   const cid = customerId?.trim() || null;
   const countrySlug = shipmentCountrySlugFromWorkCountry(workCountry);
@@ -2028,7 +2032,7 @@ export async function listCustomerWorkspaceShipments(
 
 /** Audit — כמה משלוחים מקושרים/לא מקושרים ללקוח (ללא שינוי נתונים) */
 export async function auditShipmentCustomerLinks(
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<ShipmentCustomerLinkAudit> {
   const records = await prisma.shipmentRecord.findMany({
     where: shipmentRecordWhere(workCountry),

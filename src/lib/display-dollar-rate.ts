@@ -29,5 +29,5 @@ export function displayDollarRateTitle(financial: SerializedFinancial | null | u
   const base = formatRateField(financial.baseDollarRate) ?? final;
   const feeN = Number(String(financial.dollarFee ?? "0").replace(",", "."));
   const fee = Number.isFinite(feeN) && feeN >= 0 ? feeN.toFixed(4) : "0.0000";
-  return `בסיס ${base} + עלות שער ${fee} = סופי ${final} ₪/USD`;
+  return `בסיס ${base} + עמלת שער ${fee} = סופי ${final} ₪/USD`;
 }

@@ -7,7 +7,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   cashExpenseWhereForCountryScope,
-  resolveCountryScopeFromCode,
+  requireExplicitCountryScope,
   resolveWorkCountryParam,
 } from "@/lib/country-data-scope";
 import { invalidateWeekBalanceIfBalanced } from "@/lib/cash-control/week-balance-service";
@@ -68,7 +68,7 @@ async function documentCountByExpense(ids: string[]): Promise<Map<string, number
 export async function listCashExpensesFull(
   filter: CashExpenseListFilter = {},
 ): Promise<CashExpenseRowDto[]> {
-  const countryScope = resolveCountryScopeFromCode(resolveWorkCountryParam(filter.workCountry));
+  const countryScope = requireExplicitCountryScope(resolveWorkCountryParam(filter.workCountry));
   const where: Prisma.CashExpenseWhereInput = {
     ...cashExpenseWhereForCountryScope(countryScope),
   };
@@ -145,7 +145,7 @@ export async function getDayExpenseTotals(input: {
 }): Promise<{ ils: number; usd: number }> {
   const wk = input.week.trim();
   const day = input.dateYmd.trim();
-  const countryScope = resolveCountryScopeFromCode(resolveWorkCountryParam(input.workCountry));
+  const countryScope = requireExplicitCountryScope(resolveWorkCountryParam(input.workCountry));
   const rows = await prisma.cashExpense.findMany({
     where: {
       ...cashExpenseWhereForCountryScope(countryScope),
@@ -189,7 +189,7 @@ export async function createCashExpense(input: {
   const dateYmd = period.dateYmd;
   const weekCode = period.weekCode;
   const paymentMethod = normalizePaymentMethod(input.paymentMethod);
-  const countryScope = resolveCountryScopeFromCode(resolveWorkCountryParam(input.workCountry));
+  const countryScope = requireExplicitCountryScope(resolveWorkCountryParam(input.workCountry));
   await ensureCashExpenseTypesTable();
 
   let reasonCode = "";
@@ -231,6 +231,7 @@ export async function createCashExpense(input: {
       userId: input.createdById,
       reason: "הוצאה חדשה נרשמה",
       trigger: created.id,
+      workCountry: countryScope.workCountry,
     });
   }
 
@@ -356,6 +357,7 @@ export async function updateCashExpense(input: {
       userId: input.updatedById,
       reason: "הוצאה עודכנה",
       trigger: id,
+      workCountry: existing.countryCode,
     });
   }
 
@@ -373,6 +375,7 @@ export async function deleteCashExpense(input: {
   try {
     let alreadyDeleted = false;
     let deletedWeekCode: string | null = null;
+    let expenseCountry: string | null = null;
     await prisma.$transaction(async (tx) => {
       const expense = await tx.cashExpense.findUnique({ where: { id } });
       if (!expense) throw new Error("NOT_FOUND");
@@ -381,6 +384,7 @@ export async function deleteCashExpense(input: {
         return;
       }
       deletedWeekCode = expense.weekCode?.trim() || null;
+      expenseCountry = expense.countryCode;
 
       const deletedAt = new Date();
       await tx.cashExpense.update({
@@ -421,6 +425,7 @@ export async function deleteCashExpense(input: {
         userId: input.deletedById,
         reason: "הוצאה נמחקה",
         trigger: id,
+        workCountry: expenseCountry,
       });
     }
     return { ok: true, alreadyDeleted };

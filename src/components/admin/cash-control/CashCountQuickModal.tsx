@@ -18,6 +18,7 @@ export type CashCountQuickModalProps = {
   editable: boolean;
   balancedWeekLabel?: string | null;
   onSaved: () => void | Promise<void>;
+  workCountry?: string | null;
 };
 
 function emptyDraft(): Partial<Record<CashDailyMethodId, string>> {
@@ -44,6 +45,7 @@ export function CashCountQuickModal({
   editable,
   balancedWeekLabel = null,
   onSaved,
+  workCountry,
 }: CashCountQuickModalProps) {
   const [draft, setDraft] = useState<Partial<Record<CashDailyMethodId, string>>>(emptyDraft);
   const [saving, setSaving] = useState(false);
@@ -91,6 +93,7 @@ export function CashCountQuickModal({
         week,
         dateYmd: dayDetail.dateYmd,
         drawer,
+        workCountry,
       });
       if (!res.ok) {
         setErr(res.error ?? "שמירה נכשלה");

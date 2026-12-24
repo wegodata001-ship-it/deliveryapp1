@@ -20,6 +20,7 @@ import {
 import { getOrderStatusLabelMap, labelFromMap } from "@/lib/order-status-registry";
 import { computeOrderLedgerView } from "@/lib/order-remaining-debt";
 import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
+import { resolveCountryScope } from "@/lib/country-data-scope";
 import { groupByActivePayments } from "@/lib/payment-record-status";
 
 const EXPORT_MAX_ROWS = 15_000;
@@ -119,6 +120,7 @@ export async function exportOrdersListExcelCsvAction(
   }
   const collectibleRemainingByOrderId = await loadCollectibleRemainingUsdByOrderId(
     rows.map((r) => r.customerId).filter((id): id is string => !!id),
+    resolveCountryScope(sp).workCountry,
   );
 
   const intakeLocationNameById = (id: string | null | undefined): string | null => {

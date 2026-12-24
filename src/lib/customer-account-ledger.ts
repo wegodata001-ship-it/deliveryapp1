@@ -316,14 +316,14 @@ export async function buildCustomerAccountLedger(params: {
   const from = fromFilterSet ? parseLocalDate(params.fromYmd!.trim()) : new Date(2000, 0, 1);
   const to = params.toYmd?.trim() ? endOfLocalDay(params.toYmd.trim()) : new Date(2999, 11, 31, 23, 59, 59, 999);
   const countryNorm = normalizeOrderSourceCountry(params.sourceCountry?.trim() || null);
-  const sourceCountry = countryNorm ? (countryNorm as OrderSourceCountry) : null;
-  const workCountry: WorkCountryCode | null = sourceCountry
-    ? workCountryFromOrderSourceCountry(sourceCountry)
-    : null;
+  if (!countryNorm) throw new Error("כרטסת לקוח דורשת מדינה");
+  const sourceCountry = countryNorm as OrderSourceCountry;
+  const workCountry: WorkCountryCode = workCountryFromOrderSourceCountry(sourceCountry);
   const orderScopeWhere = {
     customerId: id,
     deletedAt: null,
-    ...(sourceCountry ? { sourceCountry, countryCode: workCountry! } : {}),
+    sourceCountry,
+    countryCode: workCountry,
   } satisfies Prisma.OrderWhereInput;
   const paymentActiveScopeWhere = workCountry
     ? ({

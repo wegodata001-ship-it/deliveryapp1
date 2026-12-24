@@ -8,6 +8,8 @@ import type { CashReconciliationDetailRow } from "@/app/admin/cash-control/audit
 import { CashControlDeviationsHierarchy } from "@/components/admin/CashControlDeviationsHierarchy";
 import type { CashControlDeviationRow } from "@/app/admin/cash-control/actions";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 import {
   fmtReconciliationAmount,
   fmtReconciliationDiff,
@@ -53,6 +55,8 @@ export function CashControlReconciliationTable({
   onOpenIntake: (customerId: string | null, orderId: string | null) => void;
 }) {
   const { openWindow } = useAdminWindows();
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const [counted, setCounted] = useState<Partial<Record<CashReconciliationLineId, string>>>({});
   const [drillLine, setDrillLine] = useState<{
     lineId: CashReconciliationLineId;
@@ -116,7 +120,7 @@ export function CashControlReconciliationTable({
       setOnlyUnchecked(false);
       setDrillLoading(true);
       try {
-        const detail = await listCashReconciliationDetailAction(week, lineId);
+        const detail = await listCashReconciliationDetailAction(week, lineId, workCountry);
         setDrillRows(detail);
       } finally {
         setDrillLoading(false);

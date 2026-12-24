@@ -12,7 +12,8 @@ import {
   type OrdersSourceFilters,
   type OrdersSourceListQuery,
 } from "@/lib/orders-source-table";
-import { DEFAULT_WORK_COUNTRY, type WorkCountryCode } from "@/lib/work-country";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { workEnvironmentLabelHe, type WorkCountryCode } from "@/lib/work-country";
 import { isValidOrderStatusId, resolveOrderStatusFromDisplayText } from "@/lib/order-status-registry";
 import { OS } from "@/lib/order-status-slugs";
 import { executeOrderCancellation } from "@/lib/order-cancellation";
@@ -34,15 +35,16 @@ export async function listOrdersSourceTableAction(
   query: OrdersSourceListQuery & { search?: string; workCountry?: WorkCountryCode },
 ): Promise<OrdersSourceListPayload> {
   await ensureOrdersTableAccess();
-  const { search, workCountry = DEFAULT_WORK_COUNTRY, ...rest } = query;
+  const { search, workCountry, ...rest } = query;
+  const scopedCountry = requireExplicitCountryScope(workCountry).workCountry;
   const filters: OrdersSourceFilters = {
     ...(rest.filters ?? {}),
-    workCountry,
+    workCountry: scopedCountry,
     ...(search?.trim() ? { search: search.trim() } : {}),
   };
   const [list, kpis] = await Promise.all([
     listOrdersSourceTable({ ...rest, filters }),
-    getOrdersSourceKpisCached(workCountry),
+    getOrdersSourceKpisCached(scopedCountry),
   ]);
   return { ...list, kpis };
 }
@@ -114,10 +116,11 @@ export async function exportOrdersSourceAction(
 ): Promise<{ ok: true; base64: string; filename: string; mime: string } | { ok: false; error: string }> {
   try {
     await ensureOrdersTableAccess();
-    const { search, workCountry = DEFAULT_WORK_COUNTRY, ...rest } = query;
+    const { search, workCountry, ...rest } = query;
+    const scopedCountry = requireExplicitCountryScope(workCountry).workCountry;
     const filters: OrdersSourceFilters = {
       ...(rest.filters ?? {}),
-      workCountry,
+      workCountry: scopedCountry,
       ...(search?.trim() ? { search: search.trim() } : {}),
     };
     const { page: _page, limit: _limit, ...exportQuery } = rest;
@@ -151,7 +154,7 @@ export async function exportOrdersSourceAction(
 
     if (kind === "excel") {
       const { generateExcel } = await import("@/lib/reports-excel");
-      const buf = generateExcel(headers, data, [[`דוח הזמנות · ${stamp}`]]);
+      const buf = generateExcel(headers, data, [[`דוח הזמנות · ${workEnvironmentLabelHe(scopedCountry)} · ${stamp}`]]);
       return {
         ok: true,
         base64: Buffer.from(buf).toString("base64"),

@@ -25,6 +25,7 @@ export async function POST(req: Request): Promise<Response> {
       customerId: text(body.customerId),
       paymentQuery: text(body.paymentQuery),
       orderQuery: text(body.orderQuery),
+      workCountry: text(body.workCountry),
     };
     const loaded = await loadFxDifferenceReportAction(filters);
     if (!loaded.ok) return NextResponse.json({ ok: false, error: loaded.error }, { status: 400 });

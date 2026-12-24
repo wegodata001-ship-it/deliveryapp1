@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { cashControlWeekReconciliationPaymentsWhere } from "@/lib/cash-control-week-payments";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
 import type { FxPurchaseTrack } from "@/app/admin/cash-flow/flow-types";
 import {
   groupIntakePaymentsByBankTarget,
@@ -38,11 +39,12 @@ async function loadPaymentLocations(): Promise<PaymentLocationRow[]> {
 export async function resolveFxRemainderBankTargets(
   weekCode: string,
   track: FxPurchaseTrack,
+  workCountry?: string | null,
 ): Promise<FxRemainderBankTarget[]> {
   const wk = weekCode.trim();
   const [payments, locations] = await Promise.all([
     prisma.payment.findMany({
-      where: cashControlWeekReconciliationPaymentsWhere(wk),
+      where: cashControlWeekReconciliationPaymentsWhere(wk, requireExplicitCountryScope(workCountry).workCountry),
       select: paymentSelect,
     }),
     loadPaymentLocations(),

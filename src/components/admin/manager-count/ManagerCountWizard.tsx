@@ -376,7 +376,7 @@ export function ManagerCountWizard({
         alert(saveResult.error ?? "יש לשמור את ספירת הקופה לפני רכישת מט״ח");
         return;
       }
-      const refreshed = await getFlowWeekAction(week);
+      const refreshed = await getFlowWeekAction(week, workCountry);
       if (!refreshed) return;
       setFlow(refreshed);
       setForm((prev) => mergeFormFromFlow(refreshed, prev));
@@ -918,6 +918,7 @@ export function ManagerCountWizard({
             setFxTrack(null);
             setFxEditPurchase(null);
           }}
+          workCountry={workCountry}
           onSaved={() => void handleFxSaved()}
         />
       ) : null}

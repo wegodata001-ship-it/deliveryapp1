@@ -20,6 +20,7 @@ import { computeFromUsdAmount } from "@/lib/financial-calc";
 import { loadFinanceSettingsSerialized } from "@/lib/financial-settings";
 import { prismaVatRatePercent } from "@/lib/vat-prisma";
 import { normalizeWorkCountryCode } from "@/lib/work-country";
+import { assertSameCountryAllocation } from "@/lib/country-data-scope";
 import { resolvePaymentIntakeAccountingPeriod } from "@/lib/payment-intake-accounting-period";
 import { parseLocalDateTime } from "@/lib/work-week";
 import {
@@ -147,15 +148,18 @@ export async function executePaymentIntake(params: {
     return { ok: false, error: paymentMethodMismatchMessage(methodViolations) };
   }
 
+  const intakeCountry = normalizeWorkCountryCode(input.workCountry);
+  if (!intakeCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני קליטת תשלום" };
   const orders = await prisma.order.findMany({
     where: {
       customerId: cid,
       deletedAt: null,
       status: { not: OS.DEBT_WITHDRAWAL },
+      countryCode: intakeCountry,
       ...(weekDateWhere ?? {}),
     },
     orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
-    select: { id: true, orderNumber: true, totalUsd: true, amountUsd: true, commissionUsd: true },
+    select: { id: true, orderNumber: true, totalUsd: true, amountUsd: true, commissionUsd: true, countryCode: true },
   });
 
   const selected =
@@ -184,7 +188,7 @@ export async function executePaymentIntake(params: {
   }
 
   // B: rebuild allocates against effective remaining → collectible, not leftover.
-  const collectible = await loadCollectibleRemainingUsdByOrderId([cid]);
+  const collectible = await loadCollectibleRemainingUsdByOrderId([cid], intakeCountry);
   const bases = toPaymentIntakeBases(
     filteredOrders.map((o) => {
       const deal = o.amountUsd ?? new Prisma.Decimal(0);
@@ -302,9 +306,8 @@ export async function executePaymentIntake(params: {
   const totalIlsDec = totalIls > INTAKE_EPS ? new Prisma.Decimal(totalIls.toFixed(4)) : null;
 
   const firstOrderId = byOrderId.keys().next().value ?? feeAllocEntries[0]?.[0] ?? null;
-  const payWorkCountry =
-    normalizeWorkCountryCode(input.workCountry) ??
-    (await resolvePaymentWorkCountry({ orderId: firstOrderId, customerId: cid }));
+  const payWorkCountry = intakeCountry;
+  void firstOrderId;
   const allocated = await allocateNextPaymentCapture(payWorkCountry);
   const primaryCode = allocated.code;
 
@@ -321,12 +324,17 @@ export async function executePaymentIntake(params: {
     (
       allocOrderIds.length > 0
         ? await prisma.order.findMany({
-            where: { id: { in: allocOrderIds }, customerId: cid, deletedAt: null },
-            select: { id: true, orderNumber: true },
+            where: { id: { in: allocOrderIds }, customerId: cid, deletedAt: null, countryCode: payWorkCountry },
+            select: { id: true, orderNumber: true, countryCode: true },
           })
         : []
     ).map((o) => [o.id, o] as const),
   );
+  for (const id of allocOrderIds) {
+    const order = ordersById.get(id);
+    if (!order) return { ok: false, error: "לא ניתן להקצות תשלום להזמנה במדינה אחרת" };
+    assertSameCountryAllocation(payWorkCountry, order.countryCode);
+  }
 
   const flatChecks = input.methods
     .filter((m) => m.method === "CHECK")
@@ -609,6 +617,7 @@ export async function executePaymentIntake(params: {
     userId,
     reason: "קליטת תשלום",
     trigger: primaryPaymentId,
+    workCountry: intakeCountry,
   });
   scheduleRevalidateAfterPaymentSave();
 

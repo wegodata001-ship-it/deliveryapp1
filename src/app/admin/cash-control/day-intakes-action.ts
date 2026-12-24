@@ -11,8 +11,11 @@ export async function listCashControlDayIntakesAction(input: {
   week: string;
   dateYmd: string;
   column: CashDailyMethodId;
+  workCountry?: string | null;
 }): Promise<CashDailyMethodDetailRow[]> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return [];
-  return loadCashControlDayIntakes(input);
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(input.workCountry);
+  return loadCashControlDayIntakes({ ...input, workCountry: scope.workCountry });
 }

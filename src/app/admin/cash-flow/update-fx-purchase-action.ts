@@ -19,6 +19,7 @@ export async function updateFxPurchaseAction(input: {
   remainderBankLabel?: string | null;
   remainderBankAccountId?: string | null;
   note?: string | null;
+  workCountry?: string | null;
 }): Promise<{ ok: boolean; error?: string; auditId?: string }> {
   const me = await requireAuth();
   if (!isAdminUser(me) && !userHasAnyPermission(me, WRITE_PERMS)) {

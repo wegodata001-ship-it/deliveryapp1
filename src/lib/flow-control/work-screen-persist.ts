@@ -2,32 +2,28 @@ import "server-only";
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import {
-  computeFxUsdReceived,
-  parseFxPurchasesJson,
-  sumFxPurchases,
-} from "@/lib/flow-control/flow-calculation-service";
+import { parseFxPurchasesJson, sumFxPurchases } from "@/lib/flow-control/flow-calculation-service";
 import type { FxPurchaseRecord } from "@/app/admin/cash-flow/flow-types";
 import {
   createTurkeyTransferInTx,
   reverseTurkeyTransferInTx,
 } from "@/lib/flow-control/turkey-transfer-balance-service";
 import { resolveCashExpenseBusinessPeriod } from "@/lib/cash-expense-period";
-import { resolveCountryScopeFromCode } from "@/lib/country-data-scope";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
-import { roundMoney } from "@/lib/flow-control/simple-cash-flow";
+import { requireExplicitCountryScope, type CountryScope } from "@/lib/country-data-scope";
+import type { WorkCountryCode } from "@/lib/work-country";
+import { roundMoney, type WeekFacts } from "@/lib/flow-control/simple-cash-flow";
 import {
   WORK_CASH_OUT_NOTE,
   WORK_COMMISSION_IN_TURKEY_NOTE,
-  WORK_FX_NOTE,
   WORK_TRANSFER_ILS_NOTE,
   WORK_TRANSFER_USD_NOTE,
+  buildWeekWorkState,
   isWorkCommissionNote,
+  pendingCommissionUsd,
+  pendingFxUsd,
+  planWorkSide,
+  unassignedFxPurchases,
   WORK_COMMISSION_NOTE,
-  planWorkScreen,
-  purchaseRateFromAmounts,
-  purchaseRateFromDraft,
-  purchasedUsdFromDraft,
   type WorkSideDraft,
 } from "@/lib/flow-control/work-screen-plan";
 
@@ -43,6 +39,7 @@ export type WorkSaveInput = {
   ilAvailableIls: number;
   userId: string;
   userName: string | null;
+  workCountry: WorkCountryCode | string;
 };
 
 function moneyDec(amount: number): Prisma.Decimal {
@@ -51,77 +48,6 @@ function moneyDec(amount: number): Prisma.Decimal {
 
 function trackOf(row: FxPurchaseRecord): "PS" | "IL" {
   return row.track === "IL" ? "IL" : "PS";
-}
-
-async function writeWorkFx(
-  tx: Tx,
-  input: {
-    week: string;
-    track: "PS" | "IL";
-    ilsAmount: number;
-    rate: number;
-    usdReceived?: number;
-    availableIls: number;
-    userId: string;
-    userName: string | null;
-  },
-): Promise<void> {
-  const scope = resolveCountryScopeFromCode(DEFAULT_WORK_COUNTRY);
-  const flow = await tx.cashWeekFlow.findUnique({
-    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: input.week } },
-  });
-  const current = parseFxPurchasesJson(flow?.fxPurchases ?? null);
-  const kept = current.filter((row) => trackOf(row) !== input.track);
-  const existing = current.filter((row) => trackOf(row) === input.track);
-  const next = [...kept];
-  if (input.ilsAmount > 0 && (input.rate > 0 || (input.usdReceived ?? 0) > 0)) {
-    const previous = existing[0];
-    const rate = input.rate > 0 ? input.rate : purchaseRateFromAmounts(input.usdReceived ?? 0, input.ilsAmount);
-    const usdReceived =
-      input.usdReceived && input.usdReceived > 0
-        ? roundMoney(input.usdReceived)
-        : computeFxUsdReceived(input.ilsAmount, rate);
-    const remainderAfter = roundMoney(input.availableIls - input.ilsAmount);
-    next.push({
-      id: previous?.id ?? `fx-work-${input.track}-${input.week}`,
-      track: input.track,
-      ilsAmount: input.ilsAmount,
-      usdReceived,
-      rate,
-      remainderCashIls: Math.max(0, remainderAfter),
-      remainderBankIls: 0,
-      remainderAction: "CASH",
-      availableIlsBefore: input.availableIls,
-      remainingIlsAfter: remainderAfter,
-      commissionUsd: 0,
-      commissionIls: 0,
-      note: WORK_FX_NOTE,
-      createdById: previous?.createdById ?? input.userId,
-      createdByName: previous?.createdByName ?? input.userName ?? undefined,
-      createdAt: previous?.createdAt ?? new Date().toISOString(),
-      editedAt: previous ? new Date().toISOString() : undefined,
-      editedById: previous ? input.userId : undefined,
-      editedByName: previous ? input.userName ?? undefined : undefined,
-    });
-  }
-  const totals = sumFxPurchases(next, "PS");
-  await tx.cashWeekFlow.upsert({
-    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: input.week } },
-    create: {
-      countryCode: scope.workCountry,
-      weekCode: input.week,
-      fxPurchases: next as unknown as Prisma.InputJsonValue,
-      fxPurchaseIls: moneyDec(totals.ils),
-      fxPurchaseUsd: moneyDec(totals.usd),
-      updatedById: input.userId,
-    },
-    update: {
-      fxPurchases: next as unknown as Prisma.InputJsonValue,
-      fxPurchaseIls: moneyDec(totals.ils),
-      fxPurchaseUsd: moneyDec(totals.usd),
-      updatedById: input.userId,
-    },
-  });
 }
 
 async function upsertExpense(
@@ -135,9 +61,10 @@ async function upsertExpense(
     paymentMethod: "CASH" | "BANK_TRANSFER";
     notes: string;
     userId: string;
+    workCountry: WorkCountryCode | string;
   },
 ): Promise<void> {
-  const scope = resolveCountryScopeFromCode(DEFAULT_WORK_COUNTRY);
+  const scope = requireExplicitCountryScope(input.workCountry);
   const period = resolveCashExpenseBusinessPeriod({ dateYmd: input.weekStartYmd });
   const [keep, ...extra] = input.existingIds;
   for (const id of extra) {
@@ -182,6 +109,7 @@ export async function syncPsTurkeyFromSavedWork(input: {
   weekStartYmd: string;
   amount: number;
   userId: string;
+  workCountry: WorkCountryCode | string;
 }): Promise<void> {
   await prisma.$transaction(async (tx) => {
     await syncTurkey(tx, {
@@ -190,6 +118,7 @@ export async function syncPsTurkeyFromSavedWork(input: {
       source: "PS",
       amount: input.amount,
       userId: input.userId,
+      workCountry: input.workCountry,
     });
   });
 }
@@ -199,6 +128,7 @@ export async function syncIlTurkeyFromSavedWork(input: {
   weekStartYmd: string;
   amount: number;
   userId: string;
+  workCountry: WorkCountryCode | string;
 }): Promise<void> {
   await prisma.$transaction(async (tx) => {
     await syncTurkey(tx, {
@@ -207,8 +137,183 @@ export async function syncIlTurkeyFromSavedWork(input: {
       source: "IL",
       amount: input.amount,
       userId: input.userId,
+      workCountry: input.workCountry,
     });
   });
+}
+
+async function loadWeekFacts(tx: Tx, week: string, workCountry: WorkCountryCode | string): Promise<WeekFacts> {
+  const scope = requireExplicitCountryScope(workCountry);
+  const [flow, expenses, turkey] = await Promise.all([
+    tx.cashWeekFlow.findUnique({
+      where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: week } },
+      select: { fxPurchases: true },
+    }),
+    loadWeekExpenses(tx, week, workCountry),
+    tx.turkeyTransferMovement.findMany({
+      where: { countryCode: scope.workCountry, weekCode: week },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { id: true, type: true, currency: true, amount: true, reference: true, metadata: true },
+    }),
+  ]);
+  return {
+    week,
+    intake: {},
+    expenses: expenses.map((row) => ({
+      id: row.id,
+      amount: Number(row.amount),
+      currency: row.currency === "ILS" ? "ILS" : "USD",
+      paymentMethod: row.paymentMethod,
+      notes: row.notes,
+    })),
+    fx: parseFxPurchasesJson(flow?.fxPurchases ?? null).map((row) => ({
+      id: row.id,
+      track: row.track === "IL" ? "IL" : "PS",
+      ilsAmount: Number(row.ilsAmount) || 0,
+      usdReceived: Number(row.usdReceived) || 0,
+      rate: Number(row.rate) || 0,
+      commissionUsd: Number(row.commissionUsd) || 0,
+      commissionIls: Number(row.commissionIls) || 0,
+      remainderBankIls: Number(row.remainderBankIls) || 0,
+      note: row.note ?? null,
+      turkeyTransferId: row.turkeyTransferId ?? null,
+    })),
+    turkey: turkey.map((row) => ({
+      id: row.id,
+      type: row.type,
+      currency: row.currency === "ILS" ? "ILS" : "USD",
+      amount: Number(row.amount),
+      reference: row.reference,
+      metadata: turkeyAssignment(row.metadata),
+    })),
+  };
+}
+
+function turkeyAssignment(raw: Prisma.JsonValue | null | undefined): WeekFacts["turkey"][number]["metadata"] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  return {
+    assignedFxIds: Array.isArray(value.assignedFxIds)
+      ? value.assignedFxIds.map((id) => String(id)).filter(Boolean)
+      : undefined,
+    assignedFxUsd: Number.isFinite(Number(value.assignedFxUsd)) ? Number(value.assignedFxUsd) : undefined,
+    assignedCommissionUsd: Number.isFinite(Number(value.assignedCommissionUsd))
+      ? Number(value.assignedCommissionUsd)
+      : undefined,
+    fromUsd: Number.isFinite(Number(value.fromUsd)) ? Number(value.fromUsd) : undefined,
+  };
+}
+
+async function assignFxPurchases(
+  tx: Tx,
+  input: { week: string; track: "PS" | "IL"; purchaseIds: string[]; transferId: string; userId: string; workCountry: WorkCountryCode | string },
+): Promise<void> {
+  if (input.purchaseIds.length === 0) return;
+  const scope = requireExplicitCountryScope(input.workCountry);
+  const flow = await tx.cashWeekFlow.findUnique({
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: input.week } },
+  });
+  const current = parseFxPurchasesJson(flow?.fxPurchases ?? null);
+  const ids = new Set(input.purchaseIds);
+  const next = current.map((row) =>
+    ids.has(row.id) && trackOf(row) === input.track ? { ...row, turkeyTransferId: input.transferId } : row,
+  );
+  const totals = sumFxPurchases(next, "PS");
+  await tx.cashWeekFlow.upsert({
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: input.week } },
+    create: {
+      countryCode: scope.workCountry,
+      weekCode: input.week,
+      fxPurchases: next as unknown as Prisma.InputJsonValue,
+      fxPurchaseIls: moneyDec(totals.ils),
+      fxPurchaseUsd: moneyDec(totals.usd),
+      updatedById: input.userId,
+    },
+    update: {
+      fxPurchases: next as unknown as Prisma.InputJsonValue,
+      fxPurchaseIls: moneyDec(totals.ils),
+      fxPurchaseUsd: moneyDec(totals.usd),
+      updatedById: input.userId,
+    },
+  });
+}
+
+async function clearFxAssignments(tx: Tx, week: string, userId: string, workCountry: WorkCountryCode | string): Promise<void> {
+  const scope = requireExplicitCountryScope(workCountry);
+  const flow = await tx.cashWeekFlow.findUnique({
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: week } },
+  });
+  const current = parseFxPurchasesJson(flow?.fxPurchases ?? null);
+  if (!current.some((row) => row.turkeyTransferId)) return;
+  const next = current.map((row) => {
+    const { turkeyTransferId: _assigned, ...rest } = row;
+    return rest;
+  });
+  const totals = sumFxPurchases(next, "PS");
+  await tx.cashWeekFlow.update({
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: week } },
+    data: {
+      fxPurchases: next as unknown as Prisma.InputJsonValue,
+      fxPurchaseIls: moneyDec(totals.ils),
+      fxPurchaseUsd: moneyDec(totals.usd),
+      updatedById: userId,
+    },
+  });
+}
+
+async function appendTurkeyTransfer(
+  tx: Tx,
+  input: {
+    week: string;
+    weekStartYmd: string;
+    source: "PS" | "IL";
+    amount: number;
+    userId: string;
+    metadata: Prisma.InputJsonValue;
+    workCountry: WorkCountryCode | string;
+  },
+): Promise<string | null> {
+  if (!(input.amount > 0)) return null;
+  const created = await createTurkeyTransferInTx(tx, {
+    weekCode: input.week,
+    currency: "USD",
+    amount: input.amount,
+    userId: input.userId,
+    reference: input.source,
+    notes: "בקרת תזרים",
+    transferDate: resolveCashExpenseBusinessPeriod({ dateYmd: input.weekStartYmd }).expenseDate,
+    allowOrdersSettlement: true,
+    metadata: input.metadata,
+    workCountry: requireExplicitCountryScope(input.workCountry).workCountry,
+  });
+  return created.id;
+}
+
+async function reverseOpenTurkeyTransfers(
+  tx: Tx,
+  week: string,
+  userId: string,
+  workCountry: WorkCountryCode | string,
+): Promise<void> {
+  const scope = requireExplicitCountryScope(workCountry);
+  const rows = await tx.turkeyTransferMovement.findMany({
+    where: { countryCode: scope.workCountry, weekCode: week, currency: "USD" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  const reversed = new Set<string>();
+  for (const row of rows) {
+    if (row.type !== "TRANSFER_REVERSAL") continue;
+    const meta = row.metadata as { reversedMovementId?: string } | null;
+    if (meta?.reversedMovementId) reversed.add(meta.reversedMovementId);
+  }
+  for (const row of rows) {
+    if (row.type !== "TRANSFER_TO_TURKEY" || reversed.has(row.id)) continue;
+    await reverseTurkeyTransferInTx(tx, {
+      movementId: row.id,
+      userId,
+      reason: "ביטול מסך עבודה",
+    });
+  }
 }
 
 async function syncTurkey(
@@ -219,44 +324,17 @@ async function syncTurkey(
     source: "PS" | "IL";
     amount: number;
     userId: string;
+    workCountry: WorkCountryCode | string;
   },
 ): Promise<void> {
-  const rows = await tx.turkeyTransferMovement.findMany({
-    where: { countryCode: "TR", weekCode: input.week, currency: "USD", reference: input.source },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  await appendTurkeyTransfer(tx, {
+    ...input,
+    metadata: { assignedFxUsd: 0, assignedCommissionUsd: 0, fromUsd: input.amount },
   });
-  const reversed = new Set<string>();
-  for (const row of rows) {
-    if (row.type !== "TRANSFER_REVERSAL") continue;
-    const meta = row.metadata as { reversedMovementId?: string } | null;
-    if (meta?.reversedMovementId) reversed.add(meta.reversedMovementId);
-  }
-  const open = rows.filter((row) => row.type === "TRANSFER_TO_TURKEY" && !reversed.has(row.id));
-  const current = roundMoney(open.reduce((sum, row) => sum + Number(row.amount), 0));
-  if (Math.abs(current - input.amount) <= 0.001 && open.length <= 1) return;
-  for (const row of open) {
-    await reverseTurkeyTransferInTx(tx, {
-      movementId: row.id,
-      userId: input.userId,
-      reason: "עדכון מסך עבודה",
-    });
-  }
-  if (input.amount > 0) {
-    await createTurkeyTransferInTx(tx, {
-      weekCode: input.week,
-      currency: "USD",
-      amount: input.amount,
-      userId: input.userId,
-      reference: input.source,
-      notes: "בקרת תזרים",
-      transferDate: resolveCashExpenseBusinessPeriod({ dateYmd: input.weekStartYmd }).expenseDate,
-      allowOrdersSettlement: true,
-    });
-  }
 }
 
-async function loadWeekExpenses(tx: Tx, week: string) {
-  const scope = resolveCountryScopeFromCode(DEFAULT_WORK_COUNTRY);
+async function loadWeekExpenses(tx: Tx, week: string, workCountry: WorkCountryCode | string) {
+  const scope = requireExplicitCountryScope(workCountry);
   return tx.cashExpense.findMany({
     where: { countryCode: scope.workCountry, weekCode: week, status: "ACTIVE" },
     select: { id: true, amount: true, currency: true, paymentMethod: true, notes: true },
@@ -264,43 +342,13 @@ async function loadWeekExpenses(tx: Tx, week: string) {
 }
 
 export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
-  const psRate = purchaseRateFromDraft(input.ps, "PS");
-  const ilRate = purchaseRateFromDraft(input.il, "IL");
-  if (input.ps.fxIls > 0 && !(psRate > 0)) throw new Error("יש להזין סכום בשקלים ושער לרכישת מט״ח ב-PS");
-  if (input.il.fxIls > 0 && !(ilRate > 0) && !(input.il.fxUsd > 0)) throw new Error("יש להזין דולר ושקלים לרכישת מט״ח ב-IL");
-  const plan = planWorkScreen({
-    psAvailable: { usd: 0, ils: 0 },
-    ilAvailable: { usd: 0, ils: 0 },
-    ps: input.ps,
-    il: input.il,
-  });
-
   await prisma.$transaction(
     async (tx) => {
-      const expenses = await loadWeekExpenses(tx, input.week);
+      const facts = await loadWeekFacts(tx, input.week, input.workCountry);
+      const work = buildWeekWorkState(facts, 0);
+      const expenses = await loadWeekExpenses(tx, input.week, input.workCountry);
       const ids = (predicate: (row: (typeof expenses)[number]) => boolean) =>
         expenses.filter(predicate).map((row) => row.id);
-
-      await writeWorkFx(tx, {
-        week: input.week,
-        track: "PS",
-        ilsAmount: input.ps.fxIls,
-        rate: psRate,
-        usdReceived: purchasedUsdFromDraft(input.ps, "PS"),
-        availableIls: input.psAvailableIls,
-        userId: input.userId,
-        userName: input.userName,
-      });
-      await writeWorkFx(tx, {
-        week: input.week,
-        track: "IL",
-        ilsAmount: input.il.fxIls,
-        rate: ilRate,
-        usdReceived: purchasedUsdFromDraft(input.il, "IL"),
-        availableIls: input.ilAvailableIls,
-        userId: input.userId,
-        userName: input.userName,
-      });
 
       await upsertExpense(tx, {
         week: input.week,
@@ -311,8 +359,14 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         paymentMethod: "CASH",
         notes: WORK_COMMISSION_IN_TURKEY_NOTE,
         userId: input.userId,
+        workCountry: input.workCountry,
       });
-      const ilCommissionIls = plan.il.commissionIls;
+      const ilCommissionIls =
+        input.il.commissionIls > 0
+          ? input.il.commissionDirection === "IN"
+            ? -roundMoney(Math.abs(input.il.commissionIls))
+            : roundMoney(Math.abs(input.il.commissionIls))
+          : 0;
       const keepHistoricalIlUsd = ilCommissionIls === 0 && input.il.commissionUsd > 0;
       await upsertExpense(tx, {
         week: input.week,
@@ -323,6 +377,7 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         paymentMethod: "BANK_TRANSFER",
         notes: keepHistoricalIlUsd ? WORK_COMMISSION_IN_TURKEY_NOTE : WORK_COMMISSION_NOTE,
         userId: input.userId,
+        workCountry: input.workCountry,
       });
       await upsertExpense(tx, {
         week: input.week,
@@ -333,6 +388,7 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         paymentMethod: "CASH",
         notes: WORK_TRANSFER_USD_NOTE,
         userId: input.userId,
+        workCountry: input.workCountry,
       });
       await upsertExpense(tx, {
         week: input.week,
@@ -343,6 +399,7 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         paymentMethod: "CASH",
         notes: WORK_TRANSFER_ILS_NOTE,
         userId: input.userId,
+        workCountry: input.workCountry,
       });
       await upsertExpense(tx, {
         week: input.week,
@@ -353,6 +410,7 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         paymentMethod: "CASH",
         notes: WORK_CASH_OUT_NOTE,
         userId: input.userId,
+        workCountry: input.workCountry,
       });
       await upsertExpense(tx, {
         week: input.week,
@@ -363,22 +421,92 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         paymentMethod: "CASH",
         notes: WORK_CASH_OUT_NOTE,
         userId: input.userId,
+        workCountry: input.workCountry,
       });
 
-      await syncTurkey(tx, {
+      const psDraft: WorkSideDraft = {
+        ...work.ps,
+        fromUsd: roundMoney(input.ps.fromUsd),
+        commissionUsd: roundMoney(input.ps.commissionUsd),
+        transferUsd: roundMoney(input.ps.transferUsd),
+        transferIls: roundMoney(input.ps.transferIls),
+        cashOutUsd: roundMoney(input.ps.cashOutUsd),
+        cashOutIls: roundMoney(input.ps.cashOutIls),
+      };
+      const ilDraft: WorkSideDraft = {
+        ...work.il,
+        fromUsd: roundMoney(input.il.fromUsd),
+        commissionUsd: roundMoney(input.il.commissionUsd),
+        commissionIls: roundMoney(input.il.commissionIls),
+        commissionDirection: input.il.commissionDirection,
+        commissionInTurkey: input.il.commissionInTurkey || work.il.commissionInTurkey,
+      };
+      const psPlan = planWorkSide({ usd: 0, ils: 0 }, psDraft, "PS");
+      const ilPlan = planWorkSide({ usd: 0, ils: 0 }, ilDraft, "IL");
+      const psFx = facts.fx.filter((row) => row.track !== "IL");
+      const ilFx = facts.fx.filter((row) => row.track === "IL");
+      const psUnassigned = unassignedFxPurchases(
+        psFx,
+        facts.turkey,
+        "PS",
+        work.ps.savedTurkeyUsd,
+        work.ps.assignedCommissionUsd,
+      );
+      const ilUnassigned = unassignedFxPurchases(
+        ilFx,
+        facts.turkey,
+        "IL",
+        work.il.savedTurkeyUsd,
+        work.il.assignedCommissionUsd,
+      );
+      const psTransferId = await appendTurkeyTransfer(tx, {
         week: input.week,
         weekStartYmd: input.weekStartYmd,
         source: "PS",
-        amount: plan.turkeyPs,
+        amount: psPlan.turkeyUsd,
         userId: input.userId,
+        metadata: {
+          assignedFxIds: psUnassigned.map((row) => row.id),
+          assignedFxUsd: pendingFxUsd(psDraft, "PS"),
+          assignedCommissionUsd: pendingCommissionUsd(psDraft, "PS"),
+          fromUsd: psDraft.fromUsd,
+        },
+        workCountry: input.workCountry,
       });
-      await syncTurkey(tx, {
+      const ilTransferId = await appendTurkeyTransfer(tx, {
         week: input.week,
         weekStartYmd: input.weekStartYmd,
         source: "IL",
-        amount: plan.turkeyIl,
+        amount: ilPlan.turkeyUsd,
         userId: input.userId,
+        metadata: {
+          assignedFxIds: ilUnassigned.map((row) => row.id),
+          assignedFxUsd: pendingFxUsd(ilDraft, "IL"),
+          assignedCommissionUsd: pendingCommissionUsd(ilDraft, "IL"),
+          fromUsd: ilDraft.fromUsd,
+        },
+        workCountry: input.workCountry,
       });
+      if (psTransferId) {
+        await assignFxPurchases(tx, {
+          week: input.week,
+          track: "PS",
+          purchaseIds: psUnassigned.map((row) => row.id),
+          transferId: psTransferId,
+          userId: input.userId,
+          workCountry: input.workCountry,
+        });
+      }
+      if (ilTransferId) {
+        await assignFxPurchases(tx, {
+          week: input.week,
+          track: "IL",
+          purchaseIds: ilUnassigned.map((row) => row.id),
+          transferId: ilTransferId,
+          userId: input.userId,
+          workCountry: input.workCountry,
+        });
+      }
 
       try {
         await tx.auditLog.create({
@@ -391,10 +519,10 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
               week: input.week,
               ps: input.ps,
               il: input.il,
-              turkeyPs: plan.turkeyPs,
-              turkeyIl: plan.turkeyIl,
-              purchasedPs: purchasedUsdFromDraft(input.ps, "PS"),
-              purchasedIl: purchasedUsdFromDraft(input.il, "IL"),
+              turkeyPs: psPlan.turkeyUsd,
+              turkeyIl: ilPlan.turkeyUsd,
+              purchasedPs: work.ps.fxUsd,
+              purchasedIl: work.il.fxUsd,
             } as Prisma.InputJsonValue,
           },
         });
@@ -411,31 +539,82 @@ export async function cancelWorkScreen(input: {
   weekStartYmd: string;
   userId: string;
   userName: string | null;
+  workCountry: WorkCountryCode | string;
 }): Promise<void> {
-  const empty: WorkSideDraft = {
-    fromUsd: 0,
-    fxUsd: 0,
-    fxIls: 0,
-    fxRate: 0,
-    commissionUsd: 0,
-    commissionIls: 0,
-    commissionDirection: "OUT",
-    turkeyUsd: 0,
-    transferUsd: 0,
-    transferIls: 0,
-    cashOutUsd: 0,
-    cashOutIls: 0,
-    commissionInTurkey: false,
-  };
-  await persistWorkScreen({
-    week: input.week,
-    weekStartYmd: input.weekStartYmd,
-    expectedRevision: "",
-    ps: empty,
-    il: empty,
-    psAvailableIls: 0,
-    ilAvailableIls: 0,
-    userId: input.userId,
-    userName: input.userName,
-  });
+  await prisma.$transaction(
+    async (tx) => {
+      const expenses = await loadWeekExpenses(tx, input.week, input.workCountry);
+      const ids = (predicate: (row: (typeof expenses)[number]) => boolean) =>
+        expenses.filter(predicate).map((row) => row.id);
+      await upsertExpense(tx, {
+        week: input.week,
+        weekStartYmd: input.weekStartYmd,
+        existingIds: ids((row) => isWorkCommissionNote(row.notes) && row.paymentMethod.trim().toUpperCase() === "CASH"),
+        amount: 0,
+        currency: "USD",
+        paymentMethod: "CASH",
+        notes: WORK_COMMISSION_IN_TURKEY_NOTE,
+        userId: input.userId,
+        workCountry: input.workCountry,
+      });
+      await upsertExpense(tx, {
+        week: input.week,
+        weekStartYmd: input.weekStartYmd,
+        existingIds: ids((row) => isWorkCommissionNote(row.notes) && row.paymentMethod.trim().toUpperCase() !== "CASH"),
+        amount: 0,
+        currency: "ILS",
+        paymentMethod: "BANK_TRANSFER",
+        notes: WORK_COMMISSION_NOTE,
+        userId: input.userId,
+        workCountry: input.workCountry,
+      });
+      await upsertExpense(tx, {
+        week: input.week,
+        weekStartYmd: input.weekStartYmd,
+        existingIds: ids((row) => (row.notes ?? "").trim() === WORK_TRANSFER_USD_NOTE),
+        amount: 0,
+        currency: "USD",
+        paymentMethod: "CASH",
+        notes: WORK_TRANSFER_USD_NOTE,
+        userId: input.userId,
+        workCountry: input.workCountry,
+      });
+      await upsertExpense(tx, {
+        week: input.week,
+        weekStartYmd: input.weekStartYmd,
+        existingIds: ids((row) => (row.notes ?? "").trim() === WORK_TRANSFER_ILS_NOTE),
+        amount: 0,
+        currency: "ILS",
+        paymentMethod: "CASH",
+        notes: WORK_TRANSFER_ILS_NOTE,
+        userId: input.userId,
+        workCountry: input.workCountry,
+      });
+      await upsertExpense(tx, {
+        week: input.week,
+        weekStartYmd: input.weekStartYmd,
+        existingIds: ids((row) => (row.notes ?? "").trim() === WORK_CASH_OUT_NOTE && row.currency === "USD"),
+        amount: 0,
+        currency: "USD",
+        paymentMethod: "CASH",
+        notes: WORK_CASH_OUT_NOTE,
+        userId: input.userId,
+        workCountry: input.workCountry,
+      });
+      await upsertExpense(tx, {
+        week: input.week,
+        weekStartYmd: input.weekStartYmd,
+        existingIds: ids((row) => (row.notes ?? "").trim() === WORK_CASH_OUT_NOTE && row.currency !== "USD"),
+        amount: 0,
+        currency: "ILS",
+        paymentMethod: "CASH",
+        notes: WORK_CASH_OUT_NOTE,
+        userId: input.userId,
+        workCountry: input.workCountry,
+      });
+      await reverseOpenTurkeyTransfers(tx, input.week, input.userId, input.workCountry);
+      await clearFxAssignments(tx, input.week, input.userId, input.workCountry);
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
 }

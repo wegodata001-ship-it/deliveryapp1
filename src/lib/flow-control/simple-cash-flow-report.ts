@@ -13,7 +13,7 @@ function escapeHtml(value: string | number): string {
     .replace(/>/g, "&gt;");
 }
 
-export function simpleCashFlowSheet(range: SimpleCashFlowRange): (string | number)[][] {
+export function simpleCashFlowSheet(range: SimpleCashFlowRange, countryLabel = ""): (string | number)[][] {
   const header = [
     "שבוע",
     "תאריך",
@@ -84,6 +84,7 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange): (string | numbe
   ]);
   const summary = range.summary;
   rows.push([]);
+  if (countryLabel) rows.push(["מדינה", countryLabel]);
   rows.push(["סיכום פעילות בטווח", `${range.from} עד ${range.to}`]);
   rows.push(["הזמנות $", summary.ordersUsd]);
   rows.push(["התקבל $", summary.receivedUsd]);
@@ -112,7 +113,7 @@ function table(title: string, headers: string[], body: string[][]): string {
   return `<h2>${escapeHtml(title)}</h2><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-export function simpleCashFlowPdfHtml(range: SimpleCashFlowRange): string {
+export function simpleCashFlowPdfHtml(range: SimpleCashFlowRange, countryLabel = ""): string {
   const summary = range.summary;
   const auto = range.weeks.map((row) => [
     row.week,
@@ -177,7 +178,7 @@ export function simpleCashFlowPdfHtml(range: SimpleCashFlowRange): string {
   </style>
 </head>
 <body>
-  <h1>WEGO DELIVER — בקרת תזרים</h1>
+  <h1>WEGO DELIVER — בקרת תזרים${countryLabel ? ` — ${escapeHtml(countryLabel)}` : ""}</h1>
   <p>${escapeHtml(range.from)} עד ${escapeHtml(range.to)}</p>
   <p class="note">סיכום הפעילות הוא סכום התנועות בטווח. יתרות הסגירה הן של ${escapeHtml(summary.closingWeek)} בלבד, ולא חיבור של סגירות שבועיות.</p>
   <p>הזמנות ${escapeHtml(money(summary.ordersUsd, "USD"))} · התקבל ${escapeHtml(money(summary.receivedUsd, "USD"))} · מזומן ${escapeHtml(money(summary.receivedCashIls, "ILS"))}</p>

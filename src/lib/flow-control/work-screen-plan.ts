@@ -38,6 +38,8 @@ export type WorkSideDraft = {
   cashOutUsd: number;
   cashOutIls: number;
   commissionInTurkey: boolean;
+  assignedFxUsd: number;
+  assignedCommissionUsd: number;
 };
 
 export type WorkSideAvailable = {
@@ -79,6 +81,8 @@ export function emptyWorkSideDraft(): WorkSideDraft {
     cashOutUsd: 0,
     cashOutIls: 0,
     commissionInTurkey: false,
+    assignedFxUsd: 0,
+    assignedCommissionUsd: 0,
   };
 }
 
@@ -131,16 +135,31 @@ export function purchaseRateFromDraft(
   return draft.fxRate > 0 ? parseWorkRate(String(draft.fxRate)) : 0;
 }
 
-export function psTurkeyUsd(draft: Pick<WorkSideDraft, "fromUsd" | "commissionUsd">, purchasedUsd: number): number {
-  return roundMoney(draft.fromUsd + purchasedUsd + draft.commissionUsd);
+export function pendingFxUsd(draft: Pick<WorkSideDraft, "fxUsd" | "fxIls" | "fxRate" | "assignedFxUsd">, side: "PS" | "IL"): number {
+  return roundMoney(Math.max(0, purchasedUsdFromDraft(draft, side) - roundMoney(draft.assignedFxUsd ?? 0)));
+}
+
+export function pendingCommissionUsd(
+  draft: Pick<WorkSideDraft, "commissionUsd" | "commissionInTurkey" | "assignedCommissionUsd">,
+  side: "PS" | "IL",
+): number {
+  const commissionUsd =
+    side === "PS" ? roundMoney(draft.commissionUsd) : draft.commissionInTurkey ? roundMoney(draft.commissionUsd) : 0;
+  return roundMoney(Math.max(0, commissionUsd - roundMoney(draft.assignedCommissionUsd ?? 0)));
+}
+
+export function psTurkeyUsd(
+  draft: Pick<WorkSideDraft, "fromUsd" | "commissionUsd" | "assignedCommissionUsd" | "commissionInTurkey">,
+  purchasedUsd: number,
+): number {
+  return roundMoney(draft.fromUsd + purchasedUsd + pendingCommissionUsd({ ...draft, commissionInTurkey: true }, "PS"));
 }
 
 export function ilTurkeyUsd(
-  draft: Pick<WorkSideDraft, "fromUsd" | "commissionUsd" | "commissionInTurkey">,
+  draft: Pick<WorkSideDraft, "fromUsd" | "commissionUsd" | "commissionInTurkey" | "assignedCommissionUsd">,
   purchasedUsd: number,
 ): number {
-  const commissionUsd = draft.commissionInTurkey ? roundMoney(draft.commissionUsd) : 0;
-  return roundMoney(draft.fromUsd + purchasedUsd + commissionUsd);
+  return roundMoney(draft.fromUsd + purchasedUsd + pendingCommissionUsd(draft, "IL"));
 }
 
 function signedCommissionIls(draft: WorkSideDraft): number {
@@ -155,12 +174,13 @@ export function planWorkSide(
   side: "PS" | "IL",
 ): WorkSidePlan {
   const purchasedUsd = purchasedUsdFromDraft(draft, side);
+  const pendingPurchasedUsd = pendingFxUsd(draft, side);
   const commissionUsd = side === "PS" ? roundMoney(draft.commissionUsd) : 0;
   const commissionIls = side === "IL" ? signedCommissionIls(draft) : 0;
   const turkeyUsd =
     side === "PS"
-      ? psTurkeyUsd({ fromUsd: draft.fromUsd, commissionUsd }, purchasedUsd)
-      : ilTurkeyUsd(draft, purchasedUsd);
+      ? psTurkeyUsd(draft, pendingPurchasedUsd)
+      : ilTurkeyUsd(draft, pendingPurchasedUsd);
   const usdIn = side === "IL" ? roundMoney(draft.transferUsd) : 0;
   const usdOut =
     turkeyUsd + (side === "PS" ? roundMoney(draft.transferUsd + draft.cashOutUsd) : 0);
@@ -170,7 +190,7 @@ export function planWorkSide(
     roundMoney(draft.fxIls) +
     (side === "PS" ? roundMoney(draft.transferIls + draft.cashOutIls) : 0) +
     (commissionIls > 0 ? commissionIls : 0);
-  const usdAfter = roundMoney(available.usd + usdIn + purchasedUsd - usdOut);
+  const usdAfter = roundMoney(available.usd + usdIn + pendingPurchasedUsd - usdOut);
   const ilsAfter = roundMoney(available.ils + ilsIn - ilsOut);
   return {
     purchasedUsd,
@@ -216,14 +236,12 @@ export function restoreAvailableBeforeSavedWork(
   commissionAlreadyInTurkey: boolean,
   incoming?: { transferUsd: number; transferIls: number },
 ): WorkSideAvailable {
-  const purchasedUsd = purchasedUsdFromDraft(saved, side);
-  const turkeyOut = roundMoney(saved.savedTurkeyUsd ?? 0);
+  const pendingPurchasedUsd = pendingFxUsd(saved, side);
   if (side === "PS") {
     return {
       usd: roundMoney(
         closing.usd -
-          purchasedUsd +
-          turkeyOut +
+          pendingPurchasedUsd +
           saved.transferUsd +
           saved.cashOutUsd +
           (commissionAlreadyInTurkey ? 0 : saved.commissionUsd),
@@ -238,8 +256,7 @@ export function restoreAvailableBeforeSavedWork(
     usd: roundMoney(
       closing.usd -
         transferUsd -
-        purchasedUsd +
-        turkeyOut +
+        pendingPurchasedUsd +
         (commissionAlreadyInTurkey ? 0 : saved.commissionUsd),
     ),
     ils: roundMoney(closing.ils - transferIls + saved.fxIls + commissionIls),
@@ -271,6 +288,7 @@ export type WeekWorkState = {
     cashOutIlsId: string | null;
     savedTurkeyUsd: number;
     commissionInTurkey: boolean;
+    pendingTurkeyUsd: number;
   };
   il: WorkSideDraft & {
     fxId: string | null;
@@ -278,6 +296,7 @@ export type WeekWorkState = {
     turkeyId: string | null;
     savedTurkeyUsd: number;
     commissionInTurkey: boolean;
+    pendingTurkeyUsd: number;
   };
 };
 
@@ -325,16 +344,29 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
   const psCommissionInTurkey = psCommission.some((row) => commissionIncludedInTurkey(row.notes));
   const ilCommissionInTurkey = ilCommission.some((row) => commissionIncludedInTurkey(row.notes));
   const ilCommissionForTurkey = ilCommissionInTurkey && ilCommissionUsd > 0 ? ilCommissionUsd : 0;
+  const psAssignedCommissionUsd = assignedCommissionUsd(facts.turkey, "PS", psTurkeyUsd, Math.abs(psCommissionUsd));
+  const ilAssignedCommissionUsd = assignedCommissionUsd(facts.turkey, "IL", ilTurkeyUsd, ilCommissionForTurkey);
+  const psAssignedFxUsd = assignedPurchasedUsd(psFx, facts.turkey, "PS", psTurkeyUsd, psAssignedCommissionUsd);
+  const ilAssignedFxUsd = assignedPurchasedUsd(ilFx, facts.turkey, "IL", ilTurkeyUsd, ilAssignedCommissionUsd);
+  const psPendingTurkeyUsd = roundMoney(
+    Math.max(0, psFxUsd - psAssignedFxUsd) + Math.max(0, Math.abs(psCommissionUsd) - psAssignedCommissionUsd),
+  );
+  const ilPendingTurkeyUsd = roundMoney(
+    Math.max(0, ilFxUsd - ilAssignedFxUsd) + Math.max(0, ilCommissionForTurkey - ilAssignedCommissionUsd),
+  );
 
   return {
     weekRate,
     ps: {
       ...emptyWorkSideDraft(),
-      fromUsd: reconstructFromUsd(psTurkeyUsd, psFxUsd, psCommissionUsd),
+      fromUsd: 0,
       fxUsd: psFxUsd,
       fxIls: psFxIls,
       fxRate: psFxIls > 0 ? psRate : 0,
       commissionUsd: Math.abs(psCommissionUsd),
+      assignedFxUsd: psAssignedFxUsd,
+      assignedCommissionUsd: psAssignedCommissionUsd,
+      pendingTurkeyUsd: psPendingTurkeyUsd,
       turkeyUsd: psTurkeyUsd,
       transferUsd: roundMoney(transferUsd.reduce((sum, row) => sum + row.amount, 0)),
       transferIls: roundMoney(transferIls.reduce((sum, row) => sum + row.amount, 0)),
@@ -352,13 +384,16 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
     },
     il: {
       ...emptyWorkSideDraft(),
-      fromUsd: reconstructFromUsd(ilTurkeyUsd, ilFxUsd, ilCommissionInTurkey ? ilCommissionForTurkey : 0),
+      fromUsd: 0,
       fxUsd: ilFxUsd,
       fxIls: ilFxIls,
       fxRate: ilFxIls > 0 ? ilRate : 0,
       commissionUsd: ilCommissionUsd,
       commissionIls: Math.abs(ilCommissionIlsSigned),
       commissionDirection: ilCommissionIlsSigned < 0 ? "IN" : "OUT",
+      assignedFxUsd: ilAssignedFxUsd,
+      assignedCommissionUsd: ilAssignedCommissionUsd,
+      pendingTurkeyUsd: ilPendingTurkeyUsd,
       turkeyUsd: ilTurkeyUsd,
       commissionInTurkey: ilCommissionInTurkey,
       fxId: firstId(ilFx),
@@ -367,6 +402,68 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
       savedTurkeyUsd: ilTurkeyUsd,
     },
   };
+}
+
+export function fxPurchaseUsd(row: WeekFacts["fx"][number]): number {
+  return roundMoney(row.usdReceived || purchasedUsdFromIls(row.ilsAmount, row.rate));
+}
+
+export function assignedPurchasedUsd(
+  purchases: WeekFacts["fx"],
+  turkey: WeekFacts["turkey"],
+  source: "PS" | "IL",
+  savedTurkeyUsd: number,
+  assignedCommissionUsd: number,
+): number {
+  const explicit = roundMoney(
+    purchases.filter((row) => Boolean(row.turkeyTransferId)).reduce((sum, row) => sum + fxPurchaseUsd(row), 0),
+  );
+  if (purchases.some((row) => Boolean(row.turkeyTransferId))) return explicit;
+  const savedAssignedFx = turkey
+    .filter((row) => row.reference === source && row.metadata?.assignedFxUsd != null)
+    .reduce((sum, row) => sum + (row.metadata?.assignedFxUsd ?? 0), 0);
+  if (savedAssignedFx > 0) return roundMoney(savedAssignedFx);
+  const purchasedUsd = roundMoney(purchases.reduce((sum, row) => sum + fxPurchaseUsd(row), 0));
+  return roundMoney(Math.min(purchasedUsd, Math.max(0, savedTurkeyUsd - assignedCommissionUsd)));
+}
+
+export function unassignedFxPurchases(
+  purchases: WeekFacts["fx"],
+  turkey: WeekFacts["turkey"],
+  source: "PS" | "IL",
+  savedTurkeyUsd: number,
+  assignedCommissionUsd: number,
+): WeekFacts["fx"] {
+  if (purchases.some((row) => Boolean(row.turkeyTransferId))) {
+    return purchases.filter((row) => !row.turkeyTransferId);
+  }
+  let remainingAssigned = assignedPurchasedUsd(purchases, turkey, source, savedTurkeyUsd, assignedCommissionUsd);
+  const unassigned: WeekFacts["fx"] = [];
+  for (const row of purchases) {
+    const usd = fxPurchaseUsd(row);
+    if (remainingAssigned > 0.001) {
+      remainingAssigned = roundMoney(Math.max(0, remainingAssigned - usd));
+      continue;
+    }
+    unassigned.push(row);
+  }
+  return unassigned;
+}
+
+function assignedCommissionUsd(
+  turkey: WeekFacts["turkey"],
+  source: "PS" | "IL",
+  savedTurkeyUsd: number,
+  commissionUsd: number,
+): number {
+  const explicit = turkey
+    .filter((row) => row.reference === source && row.metadata?.assignedCommissionUsd != null)
+    .reduce((sum, row) => sum + (row.metadata?.assignedCommissionUsd ?? 0), 0);
+  if (turkey.some((row) => row.reference === source && row.metadata?.assignedCommissionUsd != null)) {
+    return roundMoney(explicit);
+  }
+  if (!(commissionUsd > 0) || !(savedTurkeyUsd > 0)) return 0;
+  return roundMoney(Math.min(commissionUsd, savedTurkeyUsd));
 }
 
 export function workTransferNote(notes: string | null | undefined): boolean {

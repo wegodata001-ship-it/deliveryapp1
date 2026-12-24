@@ -9,12 +9,14 @@ const READ_PERMS = ["view_payment_control", "cashflow.view"];
 export async function getFxPurchaseContextAction(input: {
   week: string;
   track: FxPurchaseTrack;
+  workCountry?: string | null;
 }) {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return null;
   const ctx = await getFxPurchaseContext(
     input.week.trim(),
     input.track === "IL" ? "IL" : "PS",
+    input.workCountry,
   );
   return {
     weekCode: ctx.weekCode,

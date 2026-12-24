@@ -100,7 +100,7 @@ export function FlowWeekDrillPanel({
     dayName: "",
     dateDisplay: 'סה"כ שבוע',
     weekCode: drill.week,
-    countryLabel: "טורקיה",
+    countryLabel: dayRows[0]?.countryLabel ?? "—",
     intake: drill.paymentIntake,
     drawer: {},
     totalReceived: drill.flow.kpis.totalReceivedIls,

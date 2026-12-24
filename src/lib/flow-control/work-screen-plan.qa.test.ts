@@ -241,10 +241,13 @@ describe("work screen plan", () => {
   it("restores available balances before a saved work action", () => {
     const saved = {
       ...emptyWorkSideDraft(),
-      fromUsd: 50,
+      fromUsd: 0,
       fxIls: 360,
       fxRate: 3.6,
+      fxUsd: 100,
       commissionUsd: 10,
+      assignedFxUsd: 100,
+      assignedCommissionUsd: 10,
     };
     const restored = restoreAvailableBeforeSavedWork(
       { usd: 340, ils: 360 },
@@ -252,7 +255,7 @@ describe("work screen plan", () => {
       "PS",
       true,
     );
-    assert.equal(restored.usd, 400);
+    assert.equal(restored.usd, 340);
     assert.equal(restored.ils, 720);
     assert.equal(reconstructFromUsd(160, 100, 10), 50);
   });
@@ -271,11 +274,13 @@ describe("work screen plan", () => {
       },
       3.6,
     );
-    assert.equal(work.ps.fromUsd, 50);
+    assert.equal(work.ps.fromUsd, 0);
     assert.equal(work.ps.fxIls, 360);
     assert.equal(work.ps.fxUsd, 100);
     assert.equal(work.ps.commissionUsd, 10);
     assert.equal(work.ps.savedTurkeyUsd, 160);
+    assert.equal(work.ps.pendingTurkeyUsd, 0);
+    assert.equal(work.ps.assignedFxUsd, 100);
     assert.equal(work.ps.transferUsd, 70);
     const available = availableBeforeWork(
       {
@@ -286,9 +291,17 @@ describe("work screen plan", () => {
       },
       work,
     );
-    assert.equal(available.ps.usd, 400);
+    assert.equal(available.ps.usd, 340);
     assert.equal(available.ps.ils, 720);
     assert.equal(available.il.usd, 0);
+    const plan = planWorkScreen({
+      psAvailable: available.ps,
+      ilAvailable: available.il,
+      ps: work.ps,
+      il: work.il,
+    });
+    assert.equal(plan.ps.turkeyUsd, 0);
+    assert.equal(plan.ps.usdAfter, 270);
   });
 
   it("keeps a historical PS cash-out expense separate from the Turkey cash amount", () => {
@@ -302,22 +315,64 @@ describe("work screen plan", () => {
       },
       3.6,
     );
-    assert.equal(work.ps.fromUsd, 50);
+    assert.equal(work.ps.fromUsd, 0);
     assert.equal(work.ps.cashOutUsd, 40);
+    assert.equal(work.ps.savedTurkeyUsd, 50);
+    assert.equal(work.ps.pendingTurkeyUsd, 0);
     const restored = restoreAvailableBeforeSavedWork(
       { usd: 110, ils: 0 },
       { ...work.ps, savedTurkeyUsd: 50 },
       "PS",
       true,
     );
-    assert.equal(restored.usd, 200);
+    assert.equal(restored.usd, 150);
     const plan = planWorkScreen({
       psAvailable: restored,
       ilAvailable: { usd: 0, ils: 0 },
       ps: work.ps,
       il: work.il,
     });
-    assert.equal(plan.ps.turkeyUsd, 50);
+    assert.equal(plan.ps.turkeyUsd, 0);
     assert.equal(plan.ps.usdAfter, 110);
+  });
+
+  it("keeps a later FX purchase pending after an earlier saved Turkey transfer", () => {
+    const work = buildWeekWorkState(
+      {
+        week: "AH-154",
+        intake: {},
+        expenses: [],
+        fx: [
+          { id: "fx-il-1", track: "IL", ilsAmount: 3600, usdReceived: 1200, rate: 3, commissionUsd: 0, commissionIls: 0, remainderBankIls: 0, turkeyTransferId: "tr-il-1" },
+          { id: "fx-il-2", track: "IL", ilsAmount: 2100, usdReceived: 700, rate: 3, commissionUsd: 0, commissionIls: 0, remainderBankIls: 0 },
+        ],
+        turkey: [{ id: "tr-il-1", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 1200, reference: "IL", metadata: { assignedFxUsd: 1200, assignedCommissionUsd: 0, fromUsd: 0 } }],
+      },
+      3,
+    );
+    assert.equal(work.il.fromUsd, 0);
+    assert.equal(work.il.savedTurkeyUsd, 1200);
+    assert.equal(work.il.assignedFxUsd, 1200);
+    assert.equal(work.il.pendingTurkeyUsd, 700);
+    const plan = planWorkScreen({
+      psAvailable: { usd: 0, ils: 0 },
+      ilAvailable: { usd: 700, ils: 0 },
+      ps: emptyWorkSideDraft(),
+      il: work.il,
+    });
+    assert.equal(plan.il.turkeyUsd, 700);
+    assert.equal(plan.il.purchasedUsd, 1900);
+  });
+
+  it("does not reuse a purchase already assigned to a saved transfer", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 300, ils: 0 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: { ...emptyWorkSideDraft(), fxUsd: 100, fxIls: 360, fxRate: 3.6, assignedFxUsd: 100 },
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(plan.ps.purchasedUsd, 100);
+    assert.equal(plan.ps.turkeyUsd, 0);
+    assert.equal(plan.ps.usdAfter, 300);
   });
 });

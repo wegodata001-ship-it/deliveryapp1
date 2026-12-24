@@ -146,6 +146,9 @@ export async function getCustomerAccountBalances(
   scope?: CustomerFinancialScope | CustomerBalanceScope,
 ): Promise<CustomerAccountBalances> {
   const { financial, calc } = normalizeCustomerAccountBalanceQuery(scope);
+  if (!calc.sourceCountry) {
+    throw new Error("חישוב יתרת לקוח דורש מדינה");
+  }
   const cid = customerId.trim();
   if (!cid) return emptyAccounts("", financial);
 
@@ -174,6 +177,9 @@ export async function getCustomerAccountBalancesMany(
   scope?: CustomerFinancialScope | CustomerBalanceScope,
 ): Promise<Map<string, CustomerAccountBalances>> {
   const { financial, calc } = normalizeCustomerAccountBalanceQuery(scope);
+  if (!calc.sourceCountry) {
+    throw new Error("חישוב יתרת לקוח דורש מדינה");
+  }
   const ids = Array.from(new Set(customerIds.map((id) => id.trim()).filter(Boolean)));
   const out = new Map<string, CustomerAccountBalances>();
   if (ids.length === 0) return out;

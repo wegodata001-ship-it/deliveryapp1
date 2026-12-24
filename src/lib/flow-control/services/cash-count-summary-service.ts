@@ -19,9 +19,8 @@ import {
 } from "@/lib/cash-control-daily";
 import { formatAhWeekLabel, getAhWeekRange, listWeekDayYmds } from "@/lib/weeks/ah-week";
 import type { CashDailySummaryRowDto, CashDailyWeekSummaryPayload } from "@/app/admin/cash-control/daily-types";
-import { cashDrawerCountWhere, resolveCountryScopeFromCode } from "@/lib/country-data-scope";
-import type { WorkCountryCode } from "@/lib/work-country";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
+import { cashDrawerCountWhere, requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { workEnvironmentLabelHe, type WorkCountryCode } from "@/lib/work-country";
 import { cashControlKpiService } from "@/lib/finance-data";
 
 export const FLOW_COUNTRY_LABEL = "טורקיה";
@@ -118,10 +117,10 @@ function methodToLineId(method: CashDailyMethodId): CashWeekFlowLineId | null {
 
 export async function loadFlowWeekCashCountSummary(
   weekCode: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<FlowWeekCashCountSummary> {
   const wk = weekCode.trim();
-  const scope = resolveCountryScopeFromCode(workCountry);
+  const scope = requireExplicitCountryScope(workCountry);
   const drawerRows = await prisma.cashDailyDrawerCount.findMany({
     where: cashDrawerCountWhere(scope, wk),
   });
@@ -165,13 +164,16 @@ export async function loadFlowWeekCashCountSummary(
 }
 
 /** טבלה שבועית — נתונים מאושרים מספירת קופה בלבד */
-export async function loadFlowWeekApprovedSummary(week: string): Promise<CashDailyWeekSummaryPayload | null> {
+export async function loadFlowWeekApprovedSummary(
+  week: string,
+  workCountry: WorkCountryCode,
+): Promise<CashDailyWeekSummaryPayload | null> {
   const wk = week.trim();
   const range = getAhWeekRange(wk);
   if (!range) return null;
 
   const drawerRows = await prisma.cashDailyDrawerCount.findMany({
-    where: { weekCode: wk, countryCode: "TR" },
+    where: { weekCode: wk, countryCode: workCountry },
   });
   const drawerByDay = new Map(drawerRows.map((d) => [d.countDate, drawerFromDb(d)]));
 
@@ -192,7 +194,7 @@ export async function loadFlowWeekApprovedSummary(week: string): Promise<CashDai
       dayName: dayNameHe(dateYmd),
       dateDisplay: formatDailyDateDisplay(dateYmd),
       weekCode: wk,
-      countryLabel: FLOW_COUNTRY_LABEL,
+      countryLabel: workEnvironmentLabelHe(workCountry),
       intake: Object.fromEntries(allCashControlChannels().map((id) => [id, money(totals[id])])) as Record<
         CashDailyMethodId,
         string
@@ -217,7 +219,7 @@ export async function loadFlowWeekApprovedSummary(week: string): Promise<CashDai
     dayName: "",
     dateDisplay: 'סה"כ שבוע',
     weekCode: wk,
-    countryLabel: FLOW_COUNTRY_LABEL,
+    countryLabel: workEnvironmentLabelHe(workCountry),
     intake: Object.fromEntries(allCashControlChannels().map((id) => [id, money(weekTotals[id])])) as Record<
       CashDailyMethodId,
       string

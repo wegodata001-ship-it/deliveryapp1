@@ -25,7 +25,7 @@ import { formatVatPercentLabel } from "@/lib/vat";
 import { formatMoneyAmount, formatIlsDisplay, formatUsdDisplay, sanitizeMoneyInput } from "@/lib/money-format";
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
 import { MoneyInput } from "@/components/ui/MoneyInput";
-import { CreditCard, X } from "lucide-react";
+import { ChevronDown, ChevronUp, CreditCard, X } from "lucide-react";
 import { usePaymentMethodCatalog } from "@/components/admin/PaymentMethodCatalogProvider";
 
 const fmtFooterAmount = formatMoneyAmount;
@@ -202,7 +202,17 @@ export type PaymentLineDualCardProps = {
   onEnterInFirstAmount?: () => void;
   /** הגבלת אמצעי תשלום לפי חלוקת "תשלום מורכב" של ההזמנות. null = ללא הגבלה */
   allowedMethods?: string[] | null;
+  collapsed?: boolean;
+  collapsible?: boolean;
+  onToggleCollapsed?: () => void;
 };
+
+function slotAmountLabel(slot: PaymentAmountSlot): string | null {
+  if (slot.amount === "" || slot.amount == null) return null;
+  const n = typeof slot.amount === "number" ? slot.amount : Number(slot.amount);
+  if (!Number.isFinite(n) || n === 0) return null;
+  return slot.currency === "ILS" ? `₪${fmtFooterAmount(n)}` : `$${fmtFooterAmount(n)}`;
+}
 
 export function PaymentLineDualCard({
   line,
@@ -216,6 +226,9 @@ export function PaymentLineDualCard({
   onRemove,
   onEnterInFirstAmount,
   allowedMethods,
+  collapsed = false,
+  collapsible = false,
+  onToggleCollapsed,
 }: PaymentLineDualCardProps) {
   const { optionsForValue: paymentMethodOptionsForValue } = usePaymentMethodCatalog();
   const p = normalizePaymentLine(line);
@@ -298,6 +311,39 @@ export function PaymentLineDualCard({
       <option value="ILS">₪ שקלים</option>
     </>
   );
+  const methodLabel =
+    paymentMethodOptionsForValue(payMethod).find((o) => o.value === payMethod)?.label ?? payMethod;
+  const collapsedAmounts = [slotAmountLabel(slot1), ilsOnly ? null : slotAmountLabel(slot2)]
+    .filter(Boolean)
+    .join(" · ");
+
+  if (collapsed) {
+    return (
+      <div
+        className={`payment-upd-linecard payment-upd-linecard--collapsed${isLatest ? " payment-upd-linecard--latest" : ""}`}
+      >
+        <button
+          type="button"
+          className="payment-upd-linecard-collapsed"
+          onClick={onToggleCollapsed}
+          aria-expanded="false"
+        >
+          <span className="payment-upd-linecard-collapsed-ord">תשלום {ordinal}</span>
+          <span className="payment-upd-linecard-collapsed-method">{methodLabel}</span>
+          <span className="payment-upd-linecard-collapsed-amt" dir="ltr">
+            {collapsedAmounts || "—"}
+          </span>
+          <span className="payment-upd-linecard-collapsed-usd" dir="ltr">
+            {formatUsdDisplay(calc.finalUsd)}
+          </span>
+          <ChevronDown size={14} strokeWidth={2} aria-hidden />
+        </button>
+        <button type="button" className="payment-upd-del" aria-label="מחיקת תשלום" onClick={onRemove}>
+          <X size={16} strokeWidth={1.75} aria-hidden />
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className={`payment-upd-linecard${isLatest ? " payment-upd-linecard--latest" : ""}`}>
@@ -309,12 +355,25 @@ export function PaymentLineDualCard({
             <span className="payment-upd-linecard-tag payment-upd-linecard-tag--saved">שמור</span>
           ) : null}
         </div>
-        <button type="button" className="payment-upd-del" aria-label="מחיקת תשלום" onClick={onRemove}>
-          <X size={16} strokeWidth={1.75} aria-hidden />
-        </button>
+        <div className="payment-upd-linecard-head-actions">
+          {collapsible ? (
+            <button
+              type="button"
+              className="payment-upd-collapse"
+              aria-label="סגירת כרטיס תשלום"
+              aria-expanded="true"
+              onClick={onToggleCollapsed}
+            >
+              <ChevronUp size={14} strokeWidth={2} aria-hidden />
+            </button>
+          ) : null}
+          <button type="button" className="payment-upd-del" aria-label="מחיקת תשלום" onClick={onRemove}>
+            <X size={16} strokeWidth={1.75} aria-hidden />
+          </button>
+        </div>
       </div>
 
-      <div className="payment-upd-grid">
+      <div className="payment-upd-amt-row">
         <label className="payment-modal-lbl payment-upd-lbl">
           {ilsOnly ? "סכום" : "סכום 1"}
           <MoneyInput
@@ -329,7 +388,7 @@ export function PaymentLineDualCard({
             }}
           />
         </label>
-        <label className="payment-modal-lbl payment-upd-lbl">
+        <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--ccy">
           מטבע
           <select
             className="payment-modal-inp"
@@ -340,31 +399,55 @@ export function PaymentLineDualCard({
             {currencyOptions}
           </select>
         </label>
+      </div>
 
-        {ilsOnly ? null : (
-          <>
-            <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--slot2">
-              סכום 2
-              <MoneyInput
-                className="payment-modal-inp payment-modal-inp--num payment-modal-inp--amount"
-                value={slot2.amount === "" ? null : slot2.amount}
-                onChange={(n) => updateSlot(2, { amount: n == null ? "" : n })}
-              />
-            </label>
-            <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--slot2">
-              מטבע
-              <select
-                className="payment-modal-inp"
-                value={slot2.currency}
-                onChange={(e) => updateSlot(2, { currency: e.target.value as PaymentLineCurrency })}
-              >
-                <option value="USD">$ דולרים</option>
-                <option value="ILS">₪ שקלים</option>
-              </select>
-            </label>
-          </>
-        )}
+      {ilsOnly ? null : (
+        <div className="payment-upd-amt-row">
+          <label className="payment-modal-lbl payment-upd-lbl">
+            סכום 2
+            <MoneyInput
+              className="payment-modal-inp payment-modal-inp--num payment-modal-inp--amount"
+              value={slot2.amount === "" ? null : slot2.amount}
+              onChange={(n) => updateSlot(2, { amount: n == null ? "" : n })}
+            />
+          </label>
+          <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--ccy">
+            מטבע
+            <select
+              className="payment-modal-inp"
+              value={slot2.currency}
+              onChange={(e) => updateSlot(2, { currency: e.target.value as PaymentLineCurrency })}
+            >
+              <option value="USD">$ דולרים</option>
+              <option value="ILS">₪ שקלים</option>
+            </select>
+          </label>
+        </div>
+      )}
 
+      <div className="payment-upd-method-row">
+        <label className="payment-modal-lbl payment-upd-lbl">
+          צורת תשלום
+          <select
+            className="payment-modal-inp"
+            value={payMethod}
+            onChange={(e) => setPaymentMethod(e.target.value)}
+          >
+            {paymentMethodOptionsForValue(payMethod)
+              .filter(
+                (o) =>
+                  !allowedMethods ||
+                  allowedMethods.length === 0 ||
+                  allowedMethods.includes(o.value) ||
+                  o.value === payMethod,
+              )
+              .map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+          </select>
+        </label>
         <label className="payment-modal-lbl payment-upd-lbl">
           מע״מ
           <select
@@ -389,163 +472,155 @@ export function PaymentLineDualCard({
             )}
           </select>
         </label>
-        <label className="payment-modal-lbl payment-upd-lbl">
-          צורת תשלום
-          <select
-            className="payment-modal-inp"
-            value={payMethod}
-            onChange={(e) => setPaymentMethod(e.target.value)}
-          >
-            {paymentMethodOptionsForValue(payMethod)
-              .filter(
-                (o) =>
-                  !allowedMethods ||
-                  allowedMethods.length === 0 ||
-                  allowedMethods.includes(o.value) ||
-                  o.value === payMethod,
-              )
-              .map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-          </select>
-        </label>
-
-        {payMethod === "CHECK" && ilsEntered ? (
-          <PaymentCheckBlock
-            currencySym="₪"
-            checks={p.ilsChecks ?? []}
-            highlightInvalid={highlightInvalidChecks}
-            onAdd={() => ensureCheckRow("ils")}
-            onRemove={(id) =>
-              patchChecks("ils", (cur) => (cur.length > 1 ? cur.filter((c) => c.id !== id) : cur))
-            }
-            onUpdate={(id, patch) =>
-              patchChecks("ils", (cur) => cur.map((c) => (c.id === id ? { ...c, ...patch } : c)))
-            }
-          />
-        ) : null}
-
-        <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--full">
-          הערה
-          <textarea
-            className="payment-modal-ta"
-            rows={2}
-            value={sharedNote}
-            onChange={(e) => onUpdate({ note: e.target.value, usdNote: "", ilsNote: "" })}
-            placeholder="הערה קצרה…"
-          />
-        </label>
       </div>
 
+      {payMethod === "CHECK" && ilsEntered ? (
+        <PaymentCheckBlock
+          currencySym="₪"
+          checks={p.ilsChecks ?? []}
+          highlightInvalid={highlightInvalidChecks}
+          onAdd={() => ensureCheckRow("ils")}
+          onRemove={(id) =>
+            patchChecks("ils", (cur) => (cur.length > 1 ? cur.filter((c) => c.id !== id) : cur))
+          }
+          onUpdate={(id, patch) =>
+            patchChecks("ils", (cur) => cur.map((c) => (c.id === id ? { ...c, ...patch } : c)))
+          }
+        />
+      ) : null}
+
+      <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--full">
+        הערה
+        <textarea
+          className="payment-modal-ta payment-modal-ta--compact"
+          rows={1}
+          value={sharedNote}
+          onChange={(e) => onUpdate({ note: e.target.value, usdNote: "", ilsNote: "" })}
+          placeholder="הערה קצרה…"
+        />
+      </label>
+
       {hasCalc ? (
-        <div className="payment-upd-calc" dir="rtl" aria-live="polite">
-          {hasUsd ? (
-            <>
-              <div className="payment-upd-calc-row payment-upd-calc-row--tier">
-                <span>הוזן</span>
-                <AnimatedMoneyValue
-                  className="payment-upd-calc-val payment-upd-calc-val--tier"
-                  dir="ltr"
-                  value={`$${fmtFooterAmount(typeof p.usdAmount === "number" ? p.usdAmount : 0)}`}
-                />
-              </div>
-              {usesCloaking ? (
-                <>
-                  <div className="payment-upd-calc-row payment-upd-calc-row--tier">
-                    <span>בסיס לפני מע״מ</span>
-                    <AnimatedMoneyValue
-                      className="payment-upd-calc-val payment-upd-calc-val--tier"
-                      dir="ltr"
-                      value={`$${fmtFooterAmount(calc.usd.baseAmount)}`}
-                    />
-                  </div>
-                  <div className="payment-upd-calc-row payment-upd-calc-row--tier">
-                    <span>{formatVatPercentLabel()}</span>
-                    <AnimatedMoneyValue
-                      className="payment-upd-calc-val payment-upd-calc-val--tier"
-                      dir="ltr"
-                      value={`$${fmtFooterAmount(calc.usd.vatAmount)}`}
-                    />
-                  </div>
-                </>
-              ) : null}
-            </>
-          ) : null}
-          {hasIls ? (
-            <>
-              <div className="payment-upd-calc-row payment-upd-calc-row--tier">
-                <span>הוזן (שקל)</span>
-                <AnimatedMoneyValue
-                  className="payment-upd-calc-val payment-upd-calc-val--tier"
-                  dir="ltr"
-                  value={`₪${fmtFooterAmount(typeof p.ilsAmount === "number" ? p.ilsAmount : 0)}`}
-                />
-              </div>
-              {usesCloaking ? (
-                <>
-                  <div className="payment-upd-calc-row payment-upd-calc-row--tier">
-                    <span>בסיס לפני מע״מ (שקל)</span>
-                    <AnimatedMoneyValue
-                      className="payment-upd-calc-val payment-upd-calc-val--tier"
-                      dir="ltr"
-                      value={`₪${fmtFooterAmount(calc.ils.baseAmount)}`}
-                    />
-                  </div>
-                  <div className="payment-upd-calc-row payment-upd-calc-row--tier">
-                    <span>{formatVatPercentLabel()} (שקל)</span>
-                    <AnimatedMoneyValue
-                      className="payment-upd-calc-val payment-upd-calc-val--tier"
-                      dir="ltr"
-                      value={`₪${fmtFooterAmount(calc.ils.vatAmount)}`}
-                    />
-                  </div>
-                </>
-              ) : null}
-            </>
-          ) : null}
-          {calc.finalUsd > 0 ? (
-            <div className="payment-upd-calc-row payment-upd-calc-row--net payment-upd-calc-row--hero">
-              <span>סה״כ לתשלום</span>
-              <AnimatedMoneyValue
-                className="payment-upd-calc-val payment-upd-calc-val--net money-amount"
-                dir="ltr"
-                value={formatUsdDisplay(calc.finalUsd)}
-              />
-            </div>
-          ) : null}
-          {calc.convertedIlsUsd > 0 ? (
-            <div className="payment-upd-calc-row payment-upd-calc-row--usd">
-              <span>שקל מומר לדולר</span>
-              <AnimatedMoneyValue
-                className="payment-upd-calc-val payment-upd-calc-val--usd money-amount"
-                dir="ltr"
-                value={formatUsdDisplay(calc.convertedIlsUsd)}
-              />
-            </div>
-          ) : null}
-          {calc.finalUsd > 0 && hasUsd ? (
-            <div className="payment-upd-calc-row payment-upd-calc-row--usd">
-              <span>רכיב דולר</span>
-              <AnimatedMoneyValue
-                className="payment-upd-calc-val payment-upd-calc-val--usd money-amount"
-                dir="ltr"
-                value={formatUsdDisplay(typeof p.usdAmount === "number" ? p.usdAmount : 0)}
-              />
-            </div>
-          ) : null}
-          {calc.finalIls > 0 ? (
-            <div className="payment-upd-calc-row payment-upd-calc-row--ils payment-upd-calc-row--hero">
-              <span>סכום סופי בשקל</span>
-              <AnimatedMoneyValue
-                className="payment-upd-calc-val payment-upd-calc-val--ils money-amount"
-                dir="ltr"
-                value={formatIlsDisplay(calc.finalIls)}
-              />
-            </div>
-          ) : null}
+        <div className="payment-upd-calc-compact" dir="rtl" aria-live="polite">
+          <span>סה״כ</span>
+          <AnimatedMoneyValue
+            className="payment-upd-calc-val payment-upd-calc-val--net money-amount"
+            dir="ltr"
+            value={formatUsdDisplay(calc.finalUsd)}
+          />
         </div>
+      ) : null}
+
+      {hasCalc ? (
+        <details className="payment-upd-calc-more">
+          <summary>פירוט חישוב</summary>
+          <div className="payment-upd-calc" dir="rtl">
+            {hasUsd ? (
+              <>
+                <div className="payment-upd-calc-row payment-upd-calc-row--tier">
+                  <span>הוזן</span>
+                  <AnimatedMoneyValue
+                    className="payment-upd-calc-val payment-upd-calc-val--tier"
+                    dir="ltr"
+                    value={`$${fmtFooterAmount(typeof p.usdAmount === "number" ? p.usdAmount : 0)}`}
+                  />
+                </div>
+                {usesCloaking ? (
+                  <>
+                    <div className="payment-upd-calc-row payment-upd-calc-row--tier">
+                      <span>בסיס לפני מע״מ</span>
+                      <AnimatedMoneyValue
+                        className="payment-upd-calc-val payment-upd-calc-val--tier"
+                        dir="ltr"
+                        value={`$${fmtFooterAmount(calc.usd.baseAmount)}`}
+                      />
+                    </div>
+                    <div className="payment-upd-calc-row payment-upd-calc-row--tier">
+                      <span>{formatVatPercentLabel()}</span>
+                      <AnimatedMoneyValue
+                        className="payment-upd-calc-val payment-upd-calc-val--tier"
+                        dir="ltr"
+                        value={`$${fmtFooterAmount(calc.usd.vatAmount)}`}
+                      />
+                    </div>
+                  </>
+                ) : null}
+              </>
+            ) : null}
+            {hasIls ? (
+              <>
+                <div className="payment-upd-calc-row payment-upd-calc-row--tier">
+                  <span>הוזן (שקל)</span>
+                  <AnimatedMoneyValue
+                    className="payment-upd-calc-val payment-upd-calc-val--tier"
+                    dir="ltr"
+                    value={`₪${fmtFooterAmount(typeof p.ilsAmount === "number" ? p.ilsAmount : 0)}`}
+                  />
+                </div>
+                {usesCloaking ? (
+                  <>
+                    <div className="payment-upd-calc-row payment-upd-calc-row--tier">
+                      <span>בסיס לפני מע״מ (שקל)</span>
+                      <AnimatedMoneyValue
+                        className="payment-upd-calc-val payment-upd-calc-val--tier"
+                        dir="ltr"
+                        value={`₪${fmtFooterAmount(calc.ils.baseAmount)}`}
+                      />
+                    </div>
+                    <div className="payment-upd-calc-row payment-upd-calc-row--tier">
+                      <span>{formatVatPercentLabel()} (שקל)</span>
+                      <AnimatedMoneyValue
+                        className="payment-upd-calc-val payment-upd-calc-val--tier"
+                        dir="ltr"
+                        value={`₪${fmtFooterAmount(calc.ils.vatAmount)}`}
+                      />
+                    </div>
+                  </>
+                ) : null}
+              </>
+            ) : null}
+            {calc.finalUsd > 0 ? (
+              <div className="payment-upd-calc-row payment-upd-calc-row--net payment-upd-calc-row--hero">
+                <span>סה״כ לתשלום</span>
+                <AnimatedMoneyValue
+                  className="payment-upd-calc-val payment-upd-calc-val--net money-amount"
+                  dir="ltr"
+                  value={formatUsdDisplay(calc.finalUsd)}
+                />
+              </div>
+            ) : null}
+            {calc.convertedIlsUsd > 0 ? (
+              <div className="payment-upd-calc-row payment-upd-calc-row--usd">
+                <span>שקל מומר לדולר</span>
+                <AnimatedMoneyValue
+                  className="payment-upd-calc-val payment-upd-calc-val--usd money-amount"
+                  dir="ltr"
+                  value={formatUsdDisplay(calc.convertedIlsUsd)}
+                />
+              </div>
+            ) : null}
+            {calc.finalUsd > 0 && hasUsd ? (
+              <div className="payment-upd-calc-row payment-upd-calc-row--usd">
+                <span>רכיב דולר</span>
+                <AnimatedMoneyValue
+                  className="payment-upd-calc-val payment-upd-calc-val--usd money-amount"
+                  dir="ltr"
+                  value={formatUsdDisplay(typeof p.usdAmount === "number" ? p.usdAmount : 0)}
+                />
+              </div>
+            ) : null}
+            {calc.finalIls > 0 ? (
+              <div className="payment-upd-calc-row payment-upd-calc-row--ils payment-upd-calc-row--hero">
+                <span>סכום סופי בשקל</span>
+                <AnimatedMoneyValue
+                  className="payment-upd-calc-val payment-upd-calc-val--ils money-amount"
+                  dir="ltr"
+                  value={formatIlsDisplay(calc.finalIls)}
+                />
+              </div>
+            ) : null}
+          </div>
+        </details>
       ) : null}
     </div>
   );

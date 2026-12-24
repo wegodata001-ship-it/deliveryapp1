@@ -11,11 +11,8 @@ import {
   normalizeAhWeekCode,
   parseLocalDate,
 } from "@/lib/work-week";
-import {
-  DEFAULT_WORK_COUNTRY,
-  normalizeWorkCountryCode,
-  orderSourceCountryFromWorkCountry,
-} from "@/lib/work-country";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { orderSourceCountryFromWorkCountry } from "@/lib/work-country";
 
 /** תואם CustomerBalanceScope — בלי לייבא את מנוע החישוב (server-only). */
 export type CustomerFinancialCalcScope = {
@@ -50,11 +47,10 @@ export function currentCustomerFinancialScope(
 export function currentCustomerFinancialScopeForWorkCountry(
   workCountry?: string | null,
 ): CustomerFinancialScope {
+  const scope = requireExplicitCountryScope(workCountry);
   return {
     kind: "CURRENT",
-    sourceCountry: orderSourceCountryFromWorkCountry(
-      normalizeWorkCountryCode(workCountry) ?? DEFAULT_WORK_COUNTRY,
-    ),
+    sourceCountry: orderSourceCountryFromWorkCountry(scope.workCountry),
   };
 }
 

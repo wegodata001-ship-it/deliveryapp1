@@ -41,24 +41,37 @@ export function cashControlWeekMembershipWhere(week: string): Prisma.PaymentWher
 }
 
 /** כל קליטות התשלום הפעילות בשבוע העבודה */
-export function cashControlWeekPaymentsWhere(week: string): Prisma.PaymentWhereInput {
+export function cashControlWeekPaymentsWhere(week: string, workCountry: string): Prisma.PaymentWhereInput {
+  const country = workCountry.trim();
+  if (!country) {
+    throw new Error("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+  }
   return {
     AND: [
       activePaidPaymentWhere,
       cashControlWeekMembershipWhere(week),
       { amountUsd: { not: null } },
       cashControlExcludeInternalPaymentsWhere,
+      { countryCode: country as never },
     ],
   };
 }
 
 /** כל קליטות התשלום הפעילות בשבוע — להתאמת קופה (כולל ₪ בלבד) */
-export function cashControlWeekReconciliationPaymentsWhere(week: string): Prisma.PaymentWhereInput {
+export function cashControlWeekReconciliationPaymentsWhere(
+  week: string,
+  workCountry: string,
+): Prisma.PaymentWhereInput {
+  const country = workCountry.trim();
+  if (!country) {
+    throw new Error("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+  }
   return {
     AND: [
       activePaidPaymentWhere,
       cashControlWeekMembershipWhere(week),
       cashControlExcludeInternalPaymentsWhere,
+      { countryCode: country as never },
     ],
   };
 }
@@ -67,8 +80,9 @@ export function cashControlWeekReconciliationPaymentsWhere(week: string): Prisma
 export function cashControlReconciliationLineWhere(
   week: string,
   lineId: CashReconciliationLineId,
+  workCountry: string,
 ): Prisma.PaymentWhereInput {
-  const base = cashControlWeekReconciliationPaymentsWhere(week);
+  const base = cashControlWeekReconciliationPaymentsWhere(week, workCountry);
   switch (lineId) {
     case "CASH_ILS":
       return { AND: [base, { ilsPaymentMethod: "CASH" }] };
@@ -155,7 +169,12 @@ export function cashControlReconciliationLineWhere(
 export function cashControlWeekCashPaymentsWhere(
   week: string,
   currency: "ILS" | "USD",
+  workCountry: string,
 ): Prisma.PaymentWhereInput {
+  const country = workCountry.trim();
+  if (!country) {
+    throw new Error("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+  }
   const methodField = currency === "ILS" ? "ilsPaymentMethod" : "usdPaymentMethod";
   return {
     AND: [
@@ -163,6 +182,7 @@ export function cashControlWeekCashPaymentsWhere(
       cashControlWeekMembershipWhere(week),
       { [methodField]: "CASH" },
       cashControlExcludeInternalPaymentsWhere,
+      { countryCode: country as never },
     ],
   };
 }

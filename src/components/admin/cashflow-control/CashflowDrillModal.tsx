@@ -67,6 +67,7 @@ export function CashflowDrillModal({
   onEdit,
   onOpenOrder,
   onOpenPayment,
+  workCountry,
 }: {
   stack: DrillStackItem[];
   snapshots: SimpleCashFlowSnapshot[];
@@ -77,6 +78,7 @@ export function CashflowDrillModal({
   onEdit: (week: string, side: "PS" | "IL") => void;
   onOpenOrder: (orderId: string) => void;
   onOpenPayment: (paymentId: string) => void;
+  workCountry?: string | null;
 }) {
   const current = stack[stack.length - 1];
   const titleId = useId();
@@ -115,7 +117,7 @@ export function CashflowDrillModal({
     setPage(0);
     const { mode: _mode, ...request } = current;
     void _mode;
-    void loadSimpleCashFlowDrillAction(request).then((res) => {
+    void loadSimpleCashFlowDrillAction({ ...request, workCountry }).then((res) => {
       if (cancelled) return;
       setLoading(false);
       if (!res.ok) {
@@ -127,7 +129,7 @@ export function CashflowDrillModal({
     return () => {
       cancelled = true;
     };
-  }, [current, requestKey]);
+  }, [current, requestKey, workCountry]);
 
   useEffect(() => {
     const root = panelRef.current;

@@ -13,7 +13,7 @@ import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collecti
 import { paymentRecordUsdEquivalent as paymentUsd } from "@/lib/payment-usd-equivalent";
 import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import { OS } from "@/lib/order-status-slugs";
-import { DEFAULT_WORK_COUNTRY, normalizeWorkCountryCode } from "@/lib/work-country";
+import { normalizeWorkCountryCode } from "@/lib/work-country";
 import { formatLocalYmd } from "@/lib/work-week";
 
 const EPS = 0.02;
@@ -78,7 +78,8 @@ export async function buildCustomerDebtBreakdown(input: {
   });
   if (!cust) return { ok: false, error: "לקוח לא נמצא" };
 
-  const paymentWorkCountry = normalizeWorkCountryCode(input.country) ?? DEFAULT_WORK_COUNTRY;
+  const paymentWorkCountry = normalizeWorkCountryCode(input.country);
+  if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
   const scope = openDebtScopeForWorkCountry(paymentWorkCountry);
   const weekCode = input.weekCode?.trim() || null;
   const weekDateWhere = paymentIntakeOrderDateThroughAhWeekEnd(weekCode);
@@ -175,7 +176,7 @@ export async function buildCustomerDebtBreakdown(input: {
         order: { select: { orderNumber: true } },
       },
     }),
-    loadCollectibleRemainingUsdByOrderId([customerId]),
+    loadCollectibleRemainingUsdByOrderId([customerId], paymentWorkCountry),
   ]);
 
   const orderIds = orders.map((o) => o.id);

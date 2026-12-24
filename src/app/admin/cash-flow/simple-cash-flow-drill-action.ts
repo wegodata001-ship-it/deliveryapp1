@@ -4,7 +4,7 @@ import { isAdminUser, requireAuth, userHasAnyPermission } from "@/lib/admin-auth
 import { paymentDayKeyJerusalem } from "@/lib/cash-control-daily";
 import { cashControlExcludeInternalPaymentsWhere } from "@/lib/cash-control-internal-payments";
 import { getOfficialOrderStatusDisplayLabel } from "@/constants/order-status";
-import { cashExpenseWhereForCountryScope, mergeOrderWhere, mergePaymentWhere, resolveCountryScopeFromCode } from "@/lib/country-data-scope";
+import { cashExpenseWhereForCountryScope, mergeOrderWhere, mergePaymentWhere, requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { parseFxPurchasesJson } from "@/lib/flow-control/flow-calculation-service";
 import { FLOW_WEEK_PAYMENT_SELECT } from "@/lib/flow-control/flow-week-payments-cache";
 import {
@@ -37,13 +37,14 @@ import { getAhWeekRange } from "@/lib/weeks/ah-week";
 import { parseAhWeekNumber } from "@/lib/weeks/ah-week-nav";
 import { loadTurkeyBalanceForWeek } from "@/lib/flow-control/turkey-transfer-balance-service";
 import { TURKEY_MOVEMENT_TYPE_LABELS } from "@/lib/flow-control/turkey-transfer-balance-types";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
 
 const VIEW_PERMS = ["cashflow.view", "view_payment_control"];
 const MAX_WEEKS = 60;
 const MAX_ROWS = 2000;
 
-export type DrillActionRequest = DrillRequest | { kind: "turkeyObligation"; weeks: string[]; expected?: number | null };
+export type DrillActionRequest = (DrillRequest | { kind: "turkeyObligation"; weeks: string[]; expected?: number | null }) & {
+  workCountry?: string | null;
+};
 
 function hebrewDate(value: Date | null | undefined): string {
   if (!value) return "—";
@@ -87,7 +88,7 @@ export async function loadSimpleCashFlowDrillAction(
 
   try {
     if (request.kind === "fxDifference") {
-      const scope = resolveCountryScopeFromCode(DEFAULT_WORK_COUNTRY);
+      const scope = requireExplicitCountryScope(request.workCountry);
       const movements = fxDifferenceMovementsForWeeks(
         await loadPaymentFxDifferenceMovements({ scope, weekCodes: weeks }),
         weeks,
@@ -148,7 +149,7 @@ export async function loadSimpleCashFlowDrillAction(
     if (request.kind === "turkeySettlement") {
       const week = weeks[weeks.length - 1];
       if (!week) return { ok: false, error: "שבוע לא תקין" };
-      const scope = resolveCountryScopeFromCode(DEFAULT_WORK_COUNTRY);
+      const scope = requireExplicitCountryScope(request.workCountry);
       const settlement = await loadCumulativeTurkeySettlement(week, scope);
       const tone = turkeySettlementTone(settlement.balanceUsd);
       const shown = tone === "credit" ? roundMoney(-settlement.balanceUsd) : settlement.balanceUsd;
@@ -195,7 +196,7 @@ export async function loadSimpleCashFlowDrillAction(
     if (request.kind === "turkeyObligation") {
       const week = weeks[0];
       if (!week || weeks.length !== 1) return { ok: false, error: "יתרת טורקיה נפתחת לשבוע אחד" };
-      const balance = await loadTurkeyBalanceForWeek(week, DEFAULT_WORK_COUNTRY);
+      const balance = await loadTurkeyBalanceForWeek(week, requireExplicitCountryScope(request.workCountry).workCountry);
       const closing = balance.usd.status === "NO_COUNT" ? null : balance.usd.closingBalance;
       const card = request.expected ?? closing ?? 0;
       const gap = closing == null ? null : Math.round((card - closing) * 100) / 100;
@@ -239,7 +240,7 @@ export async function loadSimpleCashFlowDrillAction(
       };
     }
 
-    const scope = resolveCountryScopeFromCode(DEFAULT_WORK_COUNTRY);
+    const scope = requireExplicitCountryScope(request.workCountry);
     const needsOrders = request.kind === "orders";
     const needsPayments =
       request.kind === "orders"
@@ -329,7 +330,7 @@ export async function loadSimpleCashFlowDrillAction(
         : Promise.resolve([]),
       needsManual
         ? prisma.turkeyTransferMovement.findMany({
-            where: { countryCode: "TR", weekCode: { in: weeks } },
+            where: { countryCode: scope.workCountry, weekCode: { in: weeks } },
             orderBy: [{ createdAt: "asc" }, { id: "asc" }],
             select: {
               id: true,

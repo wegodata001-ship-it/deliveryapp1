@@ -1,4 +1,5 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type WorkCountryCode } from "@prisma/client";
+import { workEnvironmentLabelHe } from "@/lib/work-country";
 import { prisma } from "@/lib/prisma";
 import { invalidateWeekBalanceIfBalanced } from "@/lib/cash-control/week-balance-service";
 import { ensureDocumentsTable } from "@/lib/documents/ensure";
@@ -235,15 +236,16 @@ export type CashControlWeekAggregates = {
 
 type CashControlWeekRaw = {
   wk: string;
+  workCountry: WorkCountryCode;
   range: { from: string; to: string };
   payments: Awaited<ReturnType<typeof loadCashControlWeekPayments>>;
   drawerRows: Awaited<ReturnType<typeof loadCashControlWeekDrawerRows>>;
   expenseRows: Awaited<ReturnType<typeof loadCashControlWeekExpenseRows>>;
 };
 
-async function loadCashControlWeekPayments(weekCode: string) {
+async function loadCashControlWeekPayments(weekCode: string, workCountry: WorkCountryCode) {
   return prisma.payment.findMany({
-    where: cashControlWeekReconciliationPaymentsWhere(weekCode),
+    where: cashControlWeekReconciliationPaymentsWhere(weekCode, workCountry),
     select: {
       id: true,
       paymentCode: true,
@@ -262,32 +264,32 @@ async function loadCashControlWeekPayments(weekCode: string) {
   });
 }
 
-async function loadCashControlWeekDrawerRows(weekCode: string) {
+async function loadCashControlWeekDrawerRows(weekCode: string, workCountry: WorkCountryCode) {
   return prisma.cashDailyDrawerCount.findMany({
-    where: { weekCode: weekCode, countryCode: "TR" },
+    where: { weekCode: weekCode, countryCode: workCountry },
     include: { updatedBy: { select: { fullName: true } } },
   });
 }
 
-async function loadCashControlWeekExpenseRows(weekCode: string) {
+async function loadCashControlWeekExpenseRows(weekCode: string, workCountry: WorkCountryCode) {
   return prisma.cashExpense.findMany({
-    where: { weekCode: weekCode, status: "ACTIVE" },
+    where: { weekCode: weekCode, status: "ACTIVE", countryCode: workCountry },
     select: { expenseDate: true, currency: true, amount: true, paymentMethod: true, direction: true },
   });
 }
 
-async function loadCashControlWeekRaw(week: string): Promise<CashControlWeekRaw | null> {
+async function loadCashControlWeekRaw(week: string, workCountry: WorkCountryCode): Promise<CashControlWeekRaw | null> {
   const wk = week.trim();
   const range = getAhWeekRange(wk);
   if (!range) return null;
 
   const [payments, drawerRows, expenseRows] = await Promise.all([
-    loadCashControlWeekPayments(wk),
-    loadCashControlWeekDrawerRows(wk),
-    loadCashControlWeekExpenseRows(wk),
+    loadCashControlWeekPayments(wk, workCountry),
+    loadCashControlWeekDrawerRows(wk, workCountry),
+    loadCashControlWeekExpenseRows(wk, workCountry),
   ]);
 
-  return { wk, range, payments, drawerRows, expenseRows };
+  return { wk, workCountry, range, payments, drawerRows, expenseRows };
 }
 
 function buildCashControlWeekAggregates(raw: CashControlWeekRaw): CashControlWeekAggregates {
@@ -318,7 +320,8 @@ function buildCashControlWeekAggregates(raw: CashControlWeekRaw): CashControlWee
 }
 
 function buildCashControlWeekSummary(raw: CashControlWeekRaw): CashDailyWeekSummaryPayload {
-  const { wk, range, payments, drawerRows, expenseRows } = raw;
+  const { wk, workCountry, range, payments, drawerRows, expenseRows } = raw;
+  const countryLabel = workEnvironmentLabelHe(workCountry);
 
   const intakeByDay = aggregateDailyIntakes(payments);
   const drawerRowByDay = new Map(drawerRows.map((d) => [d.countDate, d]));
@@ -350,7 +353,7 @@ function buildCashControlWeekSummary(raw: CashControlWeekRaw): CashDailyWeekSumm
       dayName: dayNameHe(dateYmd),
       dateDisplay: formatDailyDateDisplay(dateYmd),
       weekCode: wk,
-      countryLabel: CASH_CONTROL_COUNTRY_LABEL,
+      countryLabel,
       intake: intakeToDto(intake),
       drawer: drawerToDto(drawer),
       totalReceived: money(totalReceivedIls),
@@ -373,7 +376,7 @@ function buildCashControlWeekSummary(raw: CashControlWeekRaw): CashDailyWeekSumm
     dayName: "",
     dateDisplay: 'סה"כ שבוע',
     weekCode: wk,
-    countryLabel: CASH_CONTROL_COUNTRY_LABEL,
+    countryLabel,
     intake: intakeToDto(weekIntake),
     drawer: drawerToDto(weekDrawer),
     totalReceived: money(weekTotalReceivedIls),
@@ -405,21 +408,22 @@ function buildCashControlWeekSummary(raw: CashControlWeekRaw): CashDailyWeekSumm
 
 export async function loadCashControlWeekAggregates(
   week: string,
+  workCountry: WorkCountryCode,
 ): Promise<CashControlWeekAggregates | null> {
-  const raw = await loadCashControlWeekRaw(week);
+  const raw = await loadCashControlWeekRaw(week, workCountry);
   return raw ? buildCashControlWeekAggregates(raw) : null;
 }
 
-export async function loadCashControlWeekSummary(week: string): Promise<CashDailyWeekSummaryPayload | null> {
-  const raw = await loadCashControlWeekRaw(week);
+export async function loadCashControlWeekSummary(week: string, workCountry: WorkCountryCode): Promise<CashDailyWeekSummaryPayload | null> {
+  const raw = await loadCashControlWeekRaw(week, workCountry);
   return raw ? buildCashControlWeekSummary(raw) : null;
 }
 
-export async function loadCashControlWeekPageData(week: string): Promise<{
+export async function loadCashControlWeekPageData(week: string, workCountry: WorkCountryCode): Promise<{
   summary: CashDailyWeekSummaryPayload | null;
   aggregates: CashControlWeekAggregates | null;
 }> {
-  const raw = await loadCashControlWeekRaw(week);
+  const raw = await loadCashControlWeekRaw(week, workCountry);
   if (!raw) return { summary: null, aggregates: null };
   return {
     summary: buildCashControlWeekSummary(raw),
@@ -430,13 +434,15 @@ export async function loadCashControlWeekPageData(week: string): Promise<{
 export async function loadCashControlDayDetail(input: {
   week: string;
   dateYmd: string;
+  workCountry: WorkCountryCode;
 }): Promise<CashDailyDayDetailPayload | null> {
   const wk = input.week.trim();
   const dateYmd = input.dateYmd.trim();
+  const workCountry = input.workCountry;
 
   const [payments, drawerRow, expenseRows, reasonLabels] = await Promise.all([
     prisma.payment.findMany({
-      where: cashControlWeekReconciliationPaymentsWhere(wk),
+      where: cashControlWeekReconciliationPaymentsWhere(wk, workCountry),
       select: {
         id: true,
         paymentCode: true,
@@ -454,11 +460,11 @@ export async function loadCashControlDayDetail(input: {
       },
     }),
     prisma.cashDailyDrawerCount.findUnique({
-      where: { countryCode_weekCode_countDate: { countryCode: "TR", weekCode: wk, countDate: dateYmd } },
+      where: { countryCode_weekCode_countDate: { countryCode: workCountry, weekCode: wk, countDate: dateYmd } },
       include: { updatedBy: { select: { fullName: true } } },
     }),
     prisma.cashExpense.findMany({
-      where: { weekCode: wk, status: "ACTIVE" },
+      where: { weekCode: wk, status: "ACTIVE", countryCode: workCountry },
       orderBy: { expenseDate: "asc" },
       include: { createdBy: { select: { fullName: true } } },
     }),
@@ -543,13 +549,14 @@ export async function loadCashControlDayIntakes(input: {
   week: string;
   dateYmd: string;
   column: CashDailyMethodId;
+  workCountry: WorkCountryCode;
 }): Promise<CashDailyMethodDetailRow[]> {
   const wk = input.week.trim();
   const dateYmd = input.dateYmd.trim();
   const column = input.column;
 
   const payments = await prisma.payment.findMany({
-    where: cashControlWeekReconciliationPaymentsWhere(wk),
+    where: cashControlWeekReconciliationPaymentsWhere(wk, input.workCountry),
     orderBy: [{ paymentDate: "asc" }, { createdAt: "asc" }],
     select: {
       id: true,
@@ -619,6 +626,7 @@ export async function persistCashDailyDrawer(input: {
   dateYmd: string;
   drawer: Partial<Record<CashDailyMethodId, number | string | null>>;
   updatedById: string;
+  workCountry: WorkCountryCode;
 }): Promise<{ ok: boolean; error?: string }> {
   const wk = input.week.trim();
   const dateYmd = input.dateYmd.trim();
@@ -639,7 +647,7 @@ export async function persistCashDailyDrawer(input: {
     return { ok: false, error: "לא נשלחו שדות לעדכון" };
   }
   const createData = {
-    countryCode: "TR" as const,
+    countryCode: input.workCountry,
     weekCode: wk,
     countDate: dateYmd,
     ...fieldValues,
@@ -647,7 +655,7 @@ export async function persistCashDailyDrawer(input: {
   };
   await prisma.cashDailyDrawerCount.upsert({
     where: {
-      countryCode_weekCode_countDate: { countryCode: "TR", weekCode: wk, countDate: dateYmd },
+      countryCode_weekCode_countDate: { countryCode: input.workCountry, weekCode: wk, countDate: dateYmd },
     },
     create: createData,
     update: {
@@ -661,6 +669,7 @@ export async function persistCashDailyDrawer(input: {
     userId: input.updatedById,
     reason: "ספירת קופה עודכנה",
     trigger: dateYmd,
+    workCountry: input.workCountry,
   });
 
   return { ok: true };
@@ -669,12 +678,13 @@ export async function persistCashDailyDrawer(input: {
 export async function loadCashControlDayPayments(input: {
   week: string;
   dateYmd: string;
+  workCountry: WorkCountryCode;
 }): Promise<CashDailyPaymentRowDto[]> {
   const wk = input.week.trim();
   const dateYmd = input.dateYmd.trim();
 
   const payments = await prisma.payment.findMany({
-    where: cashControlWeekReconciliationPaymentsWhere(wk),
+    where: cashControlWeekReconciliationPaymentsWhere(wk, input.workCountry),
     orderBy: [{ paymentDate: "asc" }, { createdAt: "asc" }],
     select: {
       id: true,

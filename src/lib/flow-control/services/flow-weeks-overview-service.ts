@@ -19,11 +19,10 @@ import { summarizeCustomerBooks } from "@/lib/flow-control/customer-books-displa
 import { OrderStatus as OS } from "@prisma/client";
 import {
   mergeOrderWhere,
-  resolveCountryScopeFromCode,
+  requireExplicitCountryScope,
   type CountryScope,
 } from "@/lib/country-data-scope";
 import type { WorkCountryCode } from "@/lib/work-country";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
 
 function money(n: number): string {
   return (Math.round(n * 100) / 100).toFixed(2);
@@ -79,7 +78,7 @@ async function loadOneWeekOverview(
   const customerIds = [
     ...new Set(orderRows.map((o) => o.customerId).filter((id): id is string => Boolean(id))),
   ];
-  const collectibleByOrder = await loadCollectibleRemainingUsdByOrderId(customerIds);
+  const collectibleByOrder = await loadCollectibleRemainingUsdByOrderId(customerIds, scope.workCountry);
 
   let totalOrdersUsd = 0;
   let remainingToPayUsd = 0;
@@ -186,9 +185,9 @@ async function loadOneWeekOverview(
 
 export async function loadFlowWeeksOverview(
   weekCodes: string[],
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<FlowWeekOverviewRow[]> {
-  const scope = resolveCountryScopeFromCode(workCountry);
+  const scope = requireExplicitCountryScope(workCountry);
   const unique = [...new Set(weekCodes.map((w) => w.trim()).filter(Boolean))];
   const results = await Promise.all(unique.map((w) => loadOneWeekOverview(w, scope)));
   return results.filter((r): r is FlowWeekOverviewRow => r != null);

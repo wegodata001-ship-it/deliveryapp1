@@ -73,7 +73,7 @@ export function getFlowWeekPaymentsCached(
 
   const promise = prisma.payment
     .findMany({
-      where: mergePaymentWhere(cashControlWeekReconciliationPaymentsWhere(wk), scope),
+      where: mergePaymentWhere(cashControlWeekReconciliationPaymentsWhere(wk, scope.workCountry), scope),
       select: FLOW_WEEK_PAYMENT_SELECT,
     })
     .catch((err) => {

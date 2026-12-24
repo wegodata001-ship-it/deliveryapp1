@@ -15,7 +15,7 @@ import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import type { PaymentIntakeCustomerPaymentRow } from "@/lib/payment-intake-customer-kpi";
 import { paymentIntakeOrderDateThroughAhWeekEnd } from "@/lib/payment-intake-order-filter";
 import { loadPaymentPlanSummariesByOrderId } from "@/lib/payment-plan-service";
-import { DEFAULT_WORK_COUNTRY, normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
+import { normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
 import { formatLocalYmd } from "@/lib/work-week";
 import { findActiveCustomerPayments, groupByActivePayments } from "@/lib/payment-record-status";
 import { OS } from "@/lib/order-status-slugs";
@@ -412,7 +412,8 @@ export async function loadPaymentIntakeOrdersForCustomer(
   const intakeWeekCode = params.weekCodeForOpenBalances?.trim() || null;
   /** שבוע מקור ההזמנות — סינון orderDate עד סוף שבוע AH (לא שבוע הקליטה) */
   const weekDateWhere = paymentIntakeOrderDateThroughAhWeekEnd(intakeWeekCode);
-  const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw) ?? DEFAULT_WORK_COUNTRY;
+  const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw);
+  if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
   const baseWhere = intakeOrderBaseWhere(cid, paymentWorkCountry);
 
   const weekOrders = await prisma.order.findMany({
@@ -490,7 +491,8 @@ export async function loadPaymentIntakeCustomerPaymentsForCustomer(
   const cid = params.customerId.trim();
   if (!cid) return { ok: false, error: "חסר לקוח" };
 
-  const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw) ?? DEFAULT_WORK_COUNTRY;
+  const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw);
+  if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
   const customerPaymentRows = await findActiveCustomerPayments({
     where: { customerId: cid, countryCode: paymentWorkCountry },
     select: {
@@ -541,7 +543,8 @@ export async function loadPaymentIntakeBalancesForCustomer(
   const cid = params.customerId.trim();
   if (!cid) return { ok: false, error: "חסר לקוח" };
 
-  const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw) ?? DEFAULT_WORK_COUNTRY;
+  const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw);
+  if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
   const { getCustomerOpenDebt, openDebtScopeForWorkCountry } = await import("@/lib/customer-open-debt");
   const { getCustomerAccountBalances, financialStateFromAccounts } = await import(
     "@/lib/customer-account-balances"

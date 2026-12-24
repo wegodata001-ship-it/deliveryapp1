@@ -3,6 +3,11 @@
  */
 
 import { Prisma } from "@prisma/client";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+
+function requireWorkCountry(workCountry?: string | null) {
+  return requireExplicitCountryScope(workCountry).workCountry;
+}
 import { prisma } from "@/lib/prisma";
 import {
   computeFxRemainderAfterPurchase,
@@ -120,9 +125,10 @@ export { loadFxPurchases };
 export async function getFxPurchaseContext(
   weekCode: string,
   track: FxPurchaseTrack,
+  workCountry?: string | null,
 ): Promise<FxPurchaseContext> {
   const normalizedTrack = normalizeFxTrack(track);
-  const snapshot = await loadCashControlSnapshot(weekCode);
+  const snapshot = await loadCashControlSnapshot(weekCode, prisma, workCountry);
   const balances = computeFxAvailableBalances(snapshot);
   return {
     weekCode: snapshot.weekCode,
@@ -140,8 +146,9 @@ export async function previewFxPurchaseFromDb(input: {
   rate: number;
   remainderCashIls: number;
   remainderBankIls: number;
+  workCountry?: string | null;
 }): Promise<FxPurchasePreviewResult | null> {
-  const ctx = await getFxPurchaseContext(input.weekCode, input.track);
+  const ctx = await getFxPurchaseContext(input.weekCode, input.track, input.workCountry);
   const usdReceived = computeFxUsdReceived(input.ilsAmount, input.rate);
   const remainderAfter = computeFxRemainderAfterPurchase(ctx.availableIls, input.ilsAmount);
   const splitSum = Math.round((input.remainderCashIls + input.remainderBankIls) * 100) / 100;
@@ -163,12 +170,15 @@ export async function previewFxAllocationFromDb(input: {
   track: FxPurchaseTrack;
   ilsAmount: number;
   purchaseRate: number;
+  workCountry?: string | null;
 }): Promise<FxAllocationPreview> {
-  const snapshot = await loadCashControlSnapshot(input.weekCode);
+  const snapshot = await loadCashControlSnapshot(input.weekCode, prisma, input.workCountry);
   const receipts = await loadWeekIntakeReceipts(
     input.weekCode,
     normalizeFxTrack(input.track),
     snapshot,
+    prisma,
+    input.workCountry,
   );
   return allocateFxIntakeReceipts(receipts, input.ilsAmount, input.purchaseRate);
 }
@@ -237,10 +247,14 @@ export async function executeFxPurchase(
       const result = await prisma.$transaction(
         async (tx) => {
           let step = Date.now();
-          const snapshot = await loadCashControlSnapshot(wk, tx);
+          const snapshot = await loadCashControlSnapshot(wk, tx, input.workCountry);
           txnTimings.snapshotMs = Date.now() - step;
           const balances = computeFxAvailableBalances(snapshot);
-          const availableBefore = availableIlsForTrack(balances, track);
+          const snapshotAvailable = availableIlsForTrack(balances, track);
+          const availableBefore =
+            input.availableIlsOverride != null && Number.isFinite(input.availableIlsOverride)
+              ? round2(input.availableIlsOverride)
+              : snapshotAvailable;
           const sourceAudit = buildBalanceSourceAudit(snapshot);
 
           auditFxBalanceSource({
@@ -342,7 +356,10 @@ export async function executeFxPurchase(
             id: auditId,
             track,
             ilsAmount: input.ilsAmount,
-            usdReceived: computeFxUsdReceived(input.ilsAmount, input.rate),
+            usdReceived:
+              input.usdReceived != null && Number.isFinite(input.usdReceived) && input.usdReceived > 0
+                ? round2(input.usdReceived)
+                : computeFxUsdReceived(input.ilsAmount, input.rate),
             rate: input.rate,
             remainderCashIls: input.remainderCashIls,
             remainderBankIls: input.remainderBankIls,
@@ -370,9 +387,9 @@ export async function executeFxPurchase(
 
           step = Date.now();
           await tx.cashWeekFlow.upsert({
-            where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+            where: { countryCode_weekCode: { countryCode: requireWorkCountry(input.workCountry), weekCode: wk } },
             create: {
-              countryCode: "TR",
+              countryCode: requireWorkCountry(input.workCountry),
               weekCode: wk,
               fxPurchases: all as unknown as Prisma.InputJsonValue,
               fxPurchaseIls: new Prisma.Decimal(totals.ils),
@@ -511,7 +528,7 @@ export async function updateFxPurchase(
       try {
         const result = await prisma.$transaction(
           async (tx) => {
-            const snapshot = await loadCashControlSnapshot(wk, tx);
+            const snapshot = await loadCashControlSnapshot(wk, tx, input.workCountry);
             const existing = snapshot.fxPurchases.find((p) => p.id === input.purchaseId);
             if (!existing) {
               return { ok: false as const, error: "רכישה לא נמצאה" };
@@ -520,7 +537,7 @@ export async function updateFxPurchase(
             const totals = sumFxPurchases(all, "PS");
             const lastFx = [...all].reverse().find((p) => normalizeFxTrack(p.track) === track);
             await tx.cashWeekFlow.update({
-              where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+              where: { countryCode_weekCode: { countryCode: requireWorkCountry(input.workCountry), weekCode: wk } },
               data: {
                 fxPurchases: all as unknown as Prisma.InputJsonValue,
                 fxPurchaseIls: new Prisma.Decimal(totals.ils),
@@ -578,7 +595,7 @@ export async function updateFxPurchase(
     try {
       const result = await prisma.$transaction(
         async (tx) => {
-          const snapshot = await loadCashControlSnapshot(wk, tx);
+          const snapshot = await loadCashControlSnapshot(wk, tx, input.workCountry);
           const existing = snapshot.fxPurchases.find((p) => p.id === input.purchaseId);
           if (!existing) {
             return { ok: false as const, error: "רכישה לא נמצאה" };
@@ -640,7 +657,7 @@ export async function updateFxPurchase(
           );
 
           const flowRow = await tx.cashWeekFlow.findUnique({
-            where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+            where: { countryCode_weekCode: { countryCode: requireWorkCountry(input.workCountry), weekCode: wk } },
           });
 
           if (track === "IL") {
@@ -702,7 +719,7 @@ export async function updateFxPurchase(
           const totals = sumFxPurchases(all, "PS");
 
           await tx.cashWeekFlow.update({
-            where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+            where: { countryCode_weekCode: { countryCode: requireWorkCountry(input.workCountry), weekCode: wk } },
             data: {
               fxPurchases: all as unknown as Prisma.InputJsonValue,
               fxPurchaseIls: new Prisma.Decimal(totals.ils),

@@ -1,4 +1,5 @@
 import type { CashExportData } from "@/app/admin/cash-control/export-data";
+import { workEnvironmentLabelHe } from "@/lib/work-country";
 
 export type HtmlFont = { family: string; mimeType: string; base64: string };
 
@@ -200,7 +201,7 @@ export function buildCashControlPdfHtml(data: CashExportData, font: HtmlFont): s
 <body>
   <div class="head">
     <div>
-      <h1>בקרת קופה</h1>
+      <h1>בקרת קופה${data.workCountry ? ` — ${esc(workEnvironmentLabelHe(data.workCountry))}` : ""}</h1>
       <div class="meta">שבוע עבודה: <b>${esc(data.week)}</b> · טווח: <b>${esc(rangeLabel)}</b> · הופק: <b>${esc(fmtDate(data.generatedAt))}</b></div>
     </div>
     <div class="brand-en">WEGO</div>

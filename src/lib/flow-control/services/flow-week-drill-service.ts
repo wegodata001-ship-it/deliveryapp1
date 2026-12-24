@@ -13,10 +13,9 @@ import { buildFlowPaymentDailyRows } from "@/lib/flow-control/services/cashflow-
 import { normalizePaymentMethod, paymentMethodLabel } from "@/lib/cash-expense-payment-method";
 import { formatAhWeekLabel, formatYmdJerusalem } from "@/lib/weeks/ah-week";
 import { prisma } from "@/lib/prisma";
-import { cashExpenseWhereForCountryScope, resolveCountryScopeFromCode } from "@/lib/country-data-scope";
+import { cashExpenseWhereForCountryScope, requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { flowWeekCompositeKey, type FlowWorkScope } from "@/lib/flow-control/flow-country-scope";
 import type { WorkCountryCode } from "@/lib/work-country";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
 import { loadFlowWeekCached } from "@/lib/flow-control/flow-week-load-cache";
 import { getFlowWeekPaymentsCached } from "@/lib/flow-control/flow-week-payments-cache";
 import { cashFlowPerfTimed } from "@/lib/flow-control/cash-flow-perf";
@@ -28,15 +27,16 @@ function money(n: number | Prisma.Decimal): string {
 
 export async function loadFlowWeekDrill(
   week: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<FlowWeekDrillPayload | null> {
   const wk = week.trim();
-  const scope = resolveCountryScopeFromCode(workCountry);
+  const scope = requireExplicitCountryScope(workCountry);
+  workCountry = scope.workCountry;
   const flowScope: FlowWorkScope = { workCountry: scope.workCountry };
 
   const [flow, dailySummary, expenses, payments, flowRow, reasonLabels] = await Promise.all([
     loadFlowWeekCached(wk, workCountry),
-    loadFlowWeekApprovedSummary(wk),
+    loadFlowWeekApprovedSummary(wk, scope.workCountry),
     cashFlowPerfTimed("cashFlow.weeklyMovements", () =>
       prisma.cashExpense.findMany({
         where: { ...cashExpenseWhereForCountryScope(scope), weekCode: wk, status: "ACTIVE" },
@@ -89,7 +89,7 @@ export async function loadFlowWeekDrill(
   });
 
   const dailyCounts = dailySummary?.rows.filter((r) => !r.isTotal && r.dateYmd) ?? [];
-  const paymentDailyRows = buildFlowPaymentDailyRows(wk, payments);
+  const paymentDailyRows = buildFlowPaymentDailyRows(wk, payments, scope.workCountry);
 
   const meta = {
     updatedByName: flowRow?.updatedBy?.fullName ?? null,

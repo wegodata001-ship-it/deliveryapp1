@@ -3,8 +3,7 @@
 import { isAdminUser, requireAuth, userHasAnyPermission } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { primaryCustomerDisplayName } from "@/lib/customer-names";
-import { resolveCountryScopeFromCode } from "@/lib/country-data-scope";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { loadPaymentFxDifferenceMovements } from "@/lib/payment-fx-difference-load";
 import {
   filterFxDifferenceMovements,
@@ -41,12 +40,15 @@ function canExportFx(me: NonNullable<Awaited<ReturnType<typeof requireFxViewer>>
   return isAdminUser(me) || userHasAnyPermission(me, ["view_payment_control", "cashflow.export"]);
 }
 
-export async function listFxDifferenceCustomersAction(): Promise<FxDifferenceCustomerOption[]> {
+export async function listFxDifferenceCustomersAction(
+  workCountry?: string | null,
+): Promise<FxDifferenceCustomerOption[]> {
   const me = await requireFxViewer();
   if (!me) return [];
   try {
+  const scope = requireExplicitCountryScope(workCountry);
   const customers = await prisma.customer.findMany({
-    where: { deletedAt: null, isActive: true },
+    where: { deletedAt: null, isActive: true, countryCode: scope.workCountry },
     take: 500,
     orderBy: { customerCode: "asc" },
     select: {
@@ -85,7 +87,7 @@ export async function loadFxDifferenceReportAction(
   if (weekCodes == null) return { ok: false, error: "טווח השבועות אינו תקין" };
 
   try {
-    const scope = resolveCountryScopeFromCode(DEFAULT_WORK_COUNTRY);
+    const scope = requireExplicitCountryScope(filters.workCountry);
     const loaded = await loadPaymentFxDifferenceMovements({
       scope,
       customerId: filters.customerId,

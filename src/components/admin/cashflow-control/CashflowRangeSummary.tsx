@@ -9,6 +9,8 @@ import {
   CashflowKpiDrillModal,
   type CashflowKpiUiKind,
 } from "@/components/admin/cashflow-control/CashflowKpiDrillModal";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 
 const CARD_TONE: Partial<Record<CashflowKpiUiKind, string>> = {
   receipts: "cfc-range-summary__card--in",
@@ -58,6 +60,8 @@ export function CashflowRangeSummary({
   focusRow?: FlowWeekOverviewRow | null;
   loading?: boolean;
 }) {
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const single = agg.fromWeek === agg.toWeek;
   const [drillKind, setDrillKind] = useState<CashflowKpiUiKind | null>(null);
   const weekCodes = useMemo(() => weekRows.map((r) => r.week), [weekRows]);
@@ -189,6 +193,7 @@ export function CashflowRangeSummary({
         kind={drillKind}
         weekCodes={weekCodes}
         weekRows={weekRows}
+        workCountry={workCountry}
         onClose={() => setDrillKind(null)}
       />
     </section>

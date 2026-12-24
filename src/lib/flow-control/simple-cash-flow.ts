@@ -36,6 +36,7 @@ export type SimpleFx = {
   /** יתרה שעברה לבנק אחרי הרכישה. אינה חלק מסכום ההמרה. */
   remainderBankIls: number;
   note?: string | null;
+  turkeyTransferId?: string | null;
 };
 
 export type SimpleTurkey = {
@@ -44,6 +45,12 @@ export type SimpleTurkey = {
   currency: "USD" | "ILS";
   amount: number;
   reference: string | null;
+  metadata?: {
+    assignedFxIds?: string[];
+    assignedFxUsd?: number;
+    assignedCommissionUsd?: number;
+    fromUsd?: number;
+  } | null;
 };
 
 export type WeekFacts = {
@@ -162,6 +169,22 @@ export function ilFxRate(purchasedUsd: number, amountIls: number): number | null
   return Number.isFinite(rate) && rate > 0 ? rate : null;
 }
 
+/** תצוגת חלון רכישת מט״ח: שער, יתרת שקל ויתרת דולר אחרי הרכישה. */
+export function cashFlowFxPurchasePreview(input: {
+  availableIls: number;
+  availableUsd: number;
+  ilsAmount: number;
+  usdReceived: number;
+}): { rate: number | null; ilsAfter: number; usdAfter: number } {
+  const ilsAmount = Number.isFinite(input.ilsAmount) && input.ilsAmount > 0 ? input.ilsAmount : 0;
+  const usdReceived = Number.isFinite(input.usdReceived) && input.usdReceived > 0 ? input.usdReceived : 0;
+  return {
+    rate: ilFxRate(usdReceived, ilsAmount),
+    ilsAfter: roundMoney(input.availableIls - ilsAmount),
+    usdAfter: roundMoney(input.availableUsd + usdReceived),
+  };
+}
+
 export type TurkeySettlement = {
   ordersUsd: number;
   psUsd: number;
@@ -187,17 +210,13 @@ export function turkeySettlement(ordersUsd: number, psUsd: number, ilUsd: number
   return { ordersUsd: orders, psUsd: ps, ilUsd: il, transfersUsd: transfers, balanceUsd: roundMoney(orders - transfers) };
 }
 
-/** מחליף את העברות השבוע השמורות בטיוטת מסך העבודה, בלי לספור רכישת מט״ח פעמיים. */
+/** יתרה לטורקיה נשענת על העברות שנשמרו. סכום ממתין שטרם נשמר אינו נספר כהועבר. */
 export function turkeySettlementWithWeekDraft(
   settlement: TurkeySettlement,
-  savedWeek: { PS: number; IL: number },
-  draftWeek: { PS: number; IL: number },
+  _savedWeek: { PS: number; IL: number },
+  _draftWeek: { PS: number; IL: number },
 ): TurkeySettlement {
-  return turkeySettlement(
-    settlement.ordersUsd,
-    roundMoney(settlement.psUsd - savedWeek.PS + draftWeek.PS),
-    roundMoney(settlement.ilUsd - savedWeek.IL + draftWeek.IL),
-  );
+  return turkeySettlement(settlement.ordersUsd, settlement.psUsd, settlement.ilUsd);
 }
 
 export function turkeyRemainingLabel(balanceUsd: number): string {

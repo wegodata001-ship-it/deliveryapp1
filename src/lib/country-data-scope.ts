@@ -22,10 +22,42 @@ export function resolveCountryScope(
   };
 }
 
+export const COUNTRY_SCOPE_REQUIRED_ERROR = "יש לבחור מדינה תקינה לפני פעולה פיננסית";
+
+export class CountryScopeError extends Error {
+  constructor(message = COUNTRY_SCOPE_REQUIRED_ERROR) {
+    super(message);
+    this.name = "CountryScopeError";
+  }
+}
+
 export function resolveCountryScopeFromCode(
   workCountry: WorkCountryCode | string | null | undefined,
 ): CountryScope {
   const wc = normalizeWorkCountryCode(workCountry != null ? String(workCountry) : null) ?? DEFAULT_WORK_COUNTRY;
+  return {
+    workCountry: wc,
+    sourceCountry: orderSourceCountryFromWorkCountry(wc),
+  };
+}
+
+/** Financial operations: missing or invalid country stops the action. */
+export function requireExplicitCountryScope(
+  workCountry: WorkCountryCode | string | null | undefined,
+): CountryScope {
+  const wc = normalizeWorkCountryCode(workCountry != null ? String(workCountry) : null);
+  if (!wc) throw new CountryScopeError();
+  return {
+    workCountry: wc,
+    sourceCountry: orderSourceCountryFromWorkCountry(wc),
+  };
+}
+
+export function tryExplicitCountryScope(
+  workCountry: WorkCountryCode | string | null | undefined,
+): CountryScope | null {
+  const wc = normalizeWorkCountryCode(workCountry != null ? String(workCountry) : null);
+  if (!wc) return null;
   return {
     workCountry: wc,
     sourceCountry: orderSourceCountryFromWorkCountry(wc),
@@ -129,5 +161,78 @@ export function assertWriteCountryScope(
 export function resolveWorkCountryParam(
   workCountry: WorkCountryCode | string | null | undefined,
 ): WorkCountryCode {
-  return normalizeWorkCountryCode(workCountry != null ? String(workCountry) : null) ?? DEFAULT_WORK_COUNTRY;
+  return requireExplicitCountryScope(workCountry).workCountry;
+}
+
+export function countryCacheKey(
+  scope: CountryScope,
+  ...parts: Array<string | number | null | undefined>
+): string {
+  return [scope.workCountry, ...parts.map((part) => String(part ?? "").trim()).filter(Boolean)].join(":");
+}
+
+export function recordWorkCountry(
+  record: { countryCode?: string | null; sourceCountry?: string | null } | null | undefined,
+): WorkCountryCode | null {
+  if (!record) return null;
+  return (
+    normalizeWorkCountryCode(record.countryCode) ??
+    normalizeWorkCountryCode(record.sourceCountry)
+  );
+}
+
+export function recordMatchesCountryScope(
+  record: { countryCode?: string | null; sourceCountry?: string | null } | null | undefined,
+  scope: CountryScope,
+): boolean {
+  const country = recordWorkCountry(record);
+  if (!country) return false;
+  if (country !== scope.workCountry) return false;
+  const source = record?.sourceCountry?.trim();
+  if (source && normalizeWorkCountryCode(source) && normalizeWorkCountryCode(source) !== scope.workCountry) {
+    return false;
+  }
+  return true;
+}
+
+export function assertRecordCountryScope(
+  record: { countryCode?: string | null; sourceCountry?: string | null } | null | undefined,
+  scope: CountryScope,
+  label = "הרשומה",
+): void {
+  if (!recordMatchesCountryScope(record, scope)) {
+    throw new CountryScopeError(`${label} אינה שייכת למדינה הפעילה (${scope.workCountry})`);
+  }
+}
+
+export function assertSameCountryAllocation(
+  paymentCountry: WorkCountryCode | string | null | undefined,
+  orderCountry: WorkCountryCode | string | null | undefined,
+): void {
+  const payment = requireExplicitCountryScope(paymentCountry);
+  const order = normalizeWorkCountryCode(orderCountry != null ? String(orderCountry) : null);
+  if (!order || order !== payment.workCountry) {
+    throw new CountryScopeError("לא ניתן להקצות תשלום להזמנה במדינה אחרת");
+  }
+}
+
+export function classifyCountryAssignment<T extends { countryCode?: string | null; sourceCountry?: string | null }>(
+  rows: T[],
+): { scoped: T[]; unscoped: T[] } {
+  const scoped: T[] = [];
+  const unscoped: T[] = [];
+  for (const row of rows) {
+    if (recordWorkCountry(row)) scoped.push(row);
+    else unscoped.push(row);
+  }
+  return { scoped, unscoped };
+}
+
+export function isStaleCountryResponse(
+  requestedCountry: WorkCountryCode | string | null | undefined,
+  activeCountry: WorkCountryCode | string | null | undefined,
+): boolean {
+  const requested = normalizeWorkCountryCode(requestedCountry != null ? String(requestedCountry) : null);
+  const active = normalizeWorkCountryCode(activeCountry != null ? String(activeCountry) : null);
+  return !requested || !active || requested !== active;
 }

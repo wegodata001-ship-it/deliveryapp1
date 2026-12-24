@@ -70,7 +70,9 @@ import {
 } from "@/components/admin/cash-control/WeekExpensesPanel";
 import { SHIPPING_CASH_TABLE_METHODS, SHIPPING_CASH_METHOD_LABELS } from "@/components/admin/cash-control/shipping-table-config";
 import { num } from "@/components/admin/cash-flow/shared";
-import { DEFAULT_WORK_COUNTRY, type WorkCountryCode } from "@/lib/work-country";
+import { DEFAULT_WORK_COUNTRY, workCountryFromOrderSourceCountry, type WorkCountryCode } from "@/lib/work-country";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { COUNTRY_SCOPE_REQUIRED_ERROR } from "@/lib/country-data-scope";
 
 export type CashControlMode = "regular" | "shipping";
 
@@ -114,6 +116,10 @@ export function CashControlClient({
   shipmentWorkCountry?: WorkCountryCode;
 }) {
   const isShipping = mode === "shipping";
+  const { globalCountry } = useAdminGlobal();
+  const activeWorkCountry = isShipping
+    ? (shipmentWorkCountry ?? DEFAULT_WORK_COUNTRY)
+    : workCountryFromOrderSourceCountry(globalCountry);
   const shippingCountry = shipmentWorkCountry ?? DEFAULT_WORK_COUNTRY;
   const { openWindow } = useAdminWindows();
   const weekOptions = useMemo(buildWeekOptions, []);
@@ -188,7 +194,7 @@ export function CashControlClient({
     if (isShipping) return;
     setWeekBalanceLoading(true);
     try {
-      const state = await getWeekBalanceStateAction(week);
+      const state = await getWeekBalanceStateAction(week, activeWorkCountry);
       setWeekBalance(state);
       if (state?.status !== "READY") {
         setWeekBalanceDismissed(false);
@@ -201,7 +207,7 @@ export function CashControlClient({
     } finally {
       setWeekBalanceLoading(false);
     }
-  }, [isShipping, week]);
+  }, [isShipping, week, activeWorkCountry]);
 
   const reloadSummary = useCallback(async () => {
     if (isShipping) {
@@ -215,15 +221,22 @@ export function CashControlClient({
       if (detail) setDayDetail(detail);
       return;
     }
-    const [pageData, detail] = await Promise.all([
-      getCashControlWeekPageDataAction(week),
-      selectedDay ? getCashControlDayDetailAction({ week, dateYmd: selectedDay }) : Promise.resolve(null),
-    ]);
-    setSummary(pageData.summary);
-    setWeekBalance(pageData.weekBalance);
-    setWeekBalanceLoading(false);
-    if (detail) setDayDetail(detail);
-  }, [isShipping, selectedDay, shippingCountry, week]);
+    try {
+      const [pageData, detail] = await Promise.all([
+        getCashControlWeekPageDataAction(week, activeWorkCountry),
+        selectedDay ? getCashControlDayDetailAction({ week, dateYmd: selectedDay, workCountry: activeWorkCountry }) : Promise.resolve(null),
+      ]);
+      setSummary(pageData.summary);
+      setWeekBalance(pageData.weekBalance);
+      setWeekBalanceLoading(false);
+      if (detail) setDayDetail(detail);
+    } catch (err) {
+      setSummary(null);
+      setWeekBalance(null);
+      setWeekBalanceLoading(false);
+      setWeekBalanceErr(err instanceof Error ? err.message : COUNTRY_SCOPE_REQUIRED_ERROR);
+    }
+  }, [isShipping, selectedDay, shippingCountry, week, activeWorkCountry]);
 
   const ensureDay = useCallback(
     async (dateYmd: string) => {
@@ -233,14 +246,14 @@ export function CashControlClient({
       try {
         const detail = isShipping
           ? await getShipmentCashControlDayDetailAction(shippingCountry, { week, dateYmd })
-          : await getCashControlDayDetailAction({ week, dateYmd });
+          : await getCashControlDayDetailAction({ week, dateYmd, workCountry: activeWorkCountry });
         setDayDetail(detail);
         return detail;
       } finally {
         setDayLoading(false);
       }
     },
-    [dayDetail, dayLoading, isShipping, shippingCountry, week],
+    [dayDetail, dayLoading, isShipping, shippingCountry, week, activeWorkCountry],
   );
 
   const handleWeekExpensesChanged = useCallback(() => {
@@ -263,22 +276,38 @@ export function CashControlClient({
       setWeekBalanceDismissed(false);
     }
     void (isShipping
-      ? getShipmentCashControlWeekSummaryAction(shippingCountry, week).then((summaryData) => {
-          if (cancelled) return;
-          setSummary(summaryData);
-          setLoading(false);
-        })
-      : getCashControlWeekPageDataAction(week).then((pageData) => {
-          if (cancelled) return;
-          setSummary(pageData.summary);
-          setWeekBalance(pageData.weekBalance);
-          setWeekBalanceLoading(false);
-          setLoading(false);
-        }));
+      ? getShipmentCashControlWeekSummaryAction(shippingCountry, week)
+          .then((summaryData) => {
+            if (cancelled) return;
+            setSummary(summaryData);
+            setLoading(false);
+          })
+          .catch((err) => {
+            if (cancelled) return;
+            setSummary(null);
+            setWeekBalanceErr(err instanceof Error ? err.message : COUNTRY_SCOPE_REQUIRED_ERROR);
+            setLoading(false);
+          })
+      : getCashControlWeekPageDataAction(week, activeWorkCountry)
+          .then((pageData) => {
+            if (cancelled) return;
+            setSummary(pageData.summary);
+            setWeekBalance(pageData.weekBalance);
+            setWeekBalanceLoading(false);
+            setLoading(false);
+          })
+          .catch((err) => {
+            if (cancelled) return;
+            setSummary(null);
+            setWeekBalance(null);
+            setWeekBalanceLoading(false);
+            setWeekBalanceErr(err instanceof Error ? err.message : COUNTRY_SCOPE_REQUIRED_ERROR);
+            setLoading(false);
+          }));
     return () => {
       cancelled = true;
     };
-  }, [isShipping, shippingCountry, week, refreshTick]);
+  }, [isShipping, shippingCountry, week, refreshTick, activeWorkCountry]);
 
   useEffect(() => {
     const onCashControlSaved = (e: Event) => {
@@ -310,6 +339,7 @@ export function CashControlClient({
               week,
               dateYmd,
               column: method as CashDailyMethodId,
+              workCountry: activeWorkCountry,
             });
         setMethodRows(rows);
       } finally {
@@ -370,7 +400,7 @@ export function CashControlClient({
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ week }),
+        body: JSON.stringify({ week, workCountry: activeWorkCountry }),
       });
       if (!res.ok) {
         const msg = await res.json().then((b) => b?.error).catch(() => null);
@@ -489,7 +519,7 @@ export function CashControlClient({
     setWeekBalanceBusy(true);
     setWeekBalanceErr(null);
     try {
-      const res = await confirmWeekBalanceAction(week);
+      const res = await confirmWeekBalanceAction(week, activeWorkCountry);
       if (!res.ok) {
         setWeekBalanceErr(res.error ?? "איזון נכשל");
         return;
@@ -802,6 +832,8 @@ export function CashControlClient({
       <section className="cc-summary">
         {loading ? (
           <p className="cc-loading">טוען סיכום שבוע…</p>
+        ) : weekBalanceErr && !summary ? (
+          <p className="cc-week-balance__error">{weekBalanceErr}</p>
         ) : (
           <WeeklyReconciliationTable
             mode={mode}
@@ -915,6 +947,7 @@ export function CashControlClient({
           dayLoading={dayLoading}
           editable={isAdmin}
           balancedWeekLabel={balancedWeekLabel}
+          workCountry={activeWorkCountry}
           onSaved={() => reloadSummary()}
         />
       )}

@@ -25,15 +25,18 @@ type PrismaTx = Prisma.TransactionClient;
 export async function loadCashControlSnapshot(
   weekCode: string,
   tx: PrismaTx = prisma,
+  workCountry?: string | null,
 ): Promise<CashControlSnapshot> {
   const wk = weekCode.trim();
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
   const row = await tx.cashWeekFlow.findUnique({
-    where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: wk } },
   });
   return snapshotFromCashWeekFlowRow(wk, row);
 }
 
-export async function loadFxPurchases(weekCode: string): Promise<FxPurchaseRecord[]> {
-  const snapshot = await loadCashControlSnapshot(weekCode);
+export async function loadFxPurchases(weekCode: string, workCountry?: string | null): Promise<FxPurchaseRecord[]> {
+  const snapshot = await loadCashControlSnapshot(weekCode, prisma, workCountry);
   return snapshot.fxPurchases;
 }

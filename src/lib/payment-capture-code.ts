@@ -11,7 +11,6 @@ import {
   parsePaymentNumberFromCode,
 } from "@/lib/country-document-numbering.shared";
 import {
-  DEFAULT_WORK_COUNTRY,
   normalizeWorkCountryCode,
   paymentCodePrefix,
   workCountryFromOrderSourceCountry,
@@ -32,25 +31,7 @@ export async function resolvePaymentWorkCountry(opts: {
 }): Promise<WorkCountryCodeLib> {
   const explicit = normalizeWorkCountryCode(opts.workCountry);
   if (explicit) return explicit;
-
-  const oid = opts.orderId?.trim();
-  if (oid) {
-    const o = await prisma.order.findFirst({
-      where: { id: oid, deletedAt: null },
-      select: { countryCode: true, sourceCountry: true },
-    });
-    if (o?.countryCode) return o.countryCode as WorkCountryCodeLib;
-    if (o?.sourceCountry) return workCountryFromOrderSourceCountry(o.sourceCountry);
-  }
-  const cid = opts.customerId?.trim();
-  if (cid) {
-    const c = await prisma.customer.findFirst({
-      where: { id: cid, deletedAt: null },
-      select: { countryCode: true },
-    });
-    if (c?.countryCode) return c.countryCode as WorkCountryCodeLib;
-  }
-  return DEFAULT_WORK_COUNTRY;
+  throw new Error("יש לבחור מדינה תקינה לפני קליטת תשלום");
 }
 
 /**
@@ -58,8 +39,9 @@ export async function resolvePaymentWorkCountry(opts: {
  * סריקה לפי countryCode + קידומת המדינה בלבד.
  */
 export async function allocateNextPaymentCapture(
-  workCountry: WorkCountryCodeLib = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCodeLib,
 ): Promise<{ code: string; paymentNumber: number }> {
+  if (!workCountry) throw new Error("יש לבחור מדינה תקינה לפני קליטת תשלום");
   const maxN = await maxPaymentSequenceForWorkCountry(workCountry);
 
   for (let bump = 0; bump < 400; bump++) {

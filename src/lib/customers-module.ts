@@ -22,7 +22,6 @@ import { currentCustomerFinancialScopeForWorkCountry } from "@/lib/customer-fina
 import {
   customerWhereForCountryScope,
   mergeCustomerWhere,
-  resolveCountryScopeFromCode,
 } from "@/lib/country-data-scope";
 import { computeOrderOpenDebtUsd } from "@/lib/order-remaining-debt";
 import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
@@ -30,7 +29,7 @@ import { prisma } from "@/lib/prisma";
 import { activePaidPaymentWhere } from "@/lib/payment-record-status-shared";
 import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import { paymentRecordUsdEquivalent } from "@/lib/payment-usd-equivalent";
-import { DEFAULT_WORK_COUNTRY, type WorkCountryCode } from "@/lib/work-country";
+import { type WorkCountryCode } from "@/lib/work-country";
 import { formatLocalYmd } from "@/lib/work-week";
 
 export type {
@@ -113,9 +112,11 @@ export async function listCustomersModule(
   const page = Math.max(1, Math.floor(opts.page ?? 1));
   const skip = (page - 1) * limit;
   const search = (opts.search ?? "").trim();
-  const workCountry = opts.workCountry ?? DEFAULT_WORK_COUNTRY;
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(opts.workCountry);
+  const workCountry = scope.workCountry;
   const balanceScope = currentCustomerFinancialScopeForWorkCountry(workCountry);
-  const countryScope = resolveCountryScopeFromCode(workCountry);
+  const countryScope = scope;
 
   const customers = await prisma.customer.findMany({
     where: mergeCustomerWhere({ deletedAt: null, ...customerSearchWhere(search) }, countryScope),
@@ -161,9 +162,11 @@ export async function listCustomersModuleForExport(opts: {
   scope: CustomersPdfScope;
   customerId?: string | null;
 }): Promise<CustomersModuleListRow[]> {
-  const workCountry = opts.workCountry ?? DEFAULT_WORK_COUNTRY;
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(opts.workCountry);
+  const workCountry = scope.workCountry;
   const balanceScope = currentCustomerFinancialScopeForWorkCountry(workCountry);
-  const countryScope = resolveCountryScopeFromCode(workCountry);
+  const countryScope = scope;
 
   if (opts.scope === "current") {
     const cid = opts.customerId?.trim();
@@ -238,9 +241,10 @@ export function customerDisplayName(c: {
 
 /** הזמנות ל-Customer Workspace — כל הלקוחות או לפי לקוח */
 export async function listCustomerWorkspaceOrders(
-  customerId?: string | null,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  customerId: string | null | undefined,
+  workCountry: WorkCountryCode,
 ): Promise<CustomerWorkspaceOrderRow[]> {
+  if (!workCountry) throw new Error("יש לבחור מדינה תקינה לפני פעולה פיננסית");
   const cid = customerId?.trim() || null;
   const orders = await prisma.order.findMany({
     where: {
@@ -284,6 +288,7 @@ export async function listCustomerWorkspaceOrders(
 
   const collectibleByOrder = await loadCollectibleRemainingUsdByOrderId(
     [...new Set(orders.map((o) => o.customerId).filter((id): id is string => !!id))],
+    workCountry,
   );
 
   return orders
@@ -318,9 +323,10 @@ export async function listCustomerWorkspaceOrders(
 
 /** תשלומים ל-Customer Workspace */
 export async function listCustomerWorkspacePayments(
-  customerId?: string | null,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  customerId: string | null | undefined,
+  workCountry: WorkCountryCode,
 ): Promise<CustomerWorkspacePaymentRow[]> {
+  if (!workCountry) throw new Error("יש לבחור מדינה תקינה לפני פעולה פיננסית");
   const cid = customerId?.trim() || null;
   const payments = await prisma.payment.findMany({
     where: {

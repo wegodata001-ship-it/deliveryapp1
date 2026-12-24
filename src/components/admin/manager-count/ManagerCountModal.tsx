@@ -30,6 +30,8 @@ import {
   syncAutoTurkey,
 } from "@/components/admin/manager-count/manager-count-utils";
 import { fcNum } from "@/components/admin/flow-control/shared";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 
 export type ManagerCountModalProps = {
   open: boolean;
@@ -57,6 +59,8 @@ export function ManagerCountModal({
   onClose,
   onSaved,
 }: ManagerCountModalProps) {
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const [flow, setFlow] = useState<FlowWeekPayload | null>(initialFlow);
   const [form, setForm] = useState<ManagerCountForm>({
     countedCashUsd: "",
@@ -77,7 +81,7 @@ export function ManagerCountModal({
   const reloadFlow = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await getFlowWeekAction(week);
+      const data = await getFlowWeekAction(week, workCountry);
       if (data) {
         setFlow(data);
         const nextForm = formFromFlow(data);
@@ -132,7 +136,7 @@ export function ManagerCountModal({
     setSaving(true);
     try {
       const payload = turkeyManual || !flow ? form : syncAutoTurkey(form, flow);
-      const res = await saveManagerCountAction({ week, form: payload });
+      const res = await saveManagerCountAction({ week, form: payload, workCountry });
       if (!res.ok) {
         alert(res.error ?? "שמירה נכשלה");
         return;
@@ -149,7 +153,7 @@ export function ManagerCountModal({
     dispatchCashControlRefresh(week);
     setLoading(true);
     try {
-      const data = await getFlowWeekAction(week);
+      const data = await getFlowWeekAction(week, workCountry);
       if (data) {
         setFlow(data);
         setForm((prev) => {
@@ -170,7 +174,7 @@ export function ManagerCountModal({
       Math.abs(fcNum(form.countedCashUsd) - fcNum(flow?.counted.CASH_USD)) > 0.02;
     if (dirty) {
       const payload = turkeyManual || !flow ? form : syncAutoTurkey(form, flow);
-      const saveRes = await saveManagerCountAction({ week, form: payload });
+      const saveRes = await saveManagerCountAction({ week, form: payload, workCountry });
       if (!saveRes.ok) {
         alert(saveRes.error ?? "יש לשמור את ספירת הקופה לפני רכישת מט״ח");
         return;
@@ -179,7 +183,7 @@ export function ManagerCountModal({
     }
     setLoading(true);
     try {
-      const data = await getFlowWeekAction(week);
+      const data = await getFlowWeekAction(week, workCountry);
       if (data) {
         setFlow(data);
         setForm((prev) =>
@@ -433,6 +437,7 @@ export function ManagerCountModal({
           track="PS"
           saving={saving}
           onClose={() => setFxOpen(false)}
+          workCountry={workCountry}
           onSaved={handleFxSaved}
         />
       ) : null}

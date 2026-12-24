@@ -257,6 +257,7 @@ export async function syncPaymentPlanAfterBreakdownWrite(
       id: true,
       customerId: true,
       weekCode: true,
+      countryCode: true,
       amountUsd: true,
       commissionUsd: true,
       totalUsd: true,
@@ -280,7 +281,7 @@ export async function syncPaymentPlanAfterBreakdownWrite(
   });
   const paidUsd = Number(paidAgg._sum.amountUsd?.toString() ?? "0");
   // B: persisted remaining is shown later as effective remaining → collectible.
-  const collectible = await loadCollectibleRemainingUsdByOrderId([order.customerId]);
+  const collectible = await loadCollectibleRemainingUsdByOrderId([order.customerId], order.countryCode);
   const remainingUsd = collectible.has(order.id)
     ? collectible.get(order.id)!
     : computeOrderOpenDebtUsd(totalUsd, paidUsd);

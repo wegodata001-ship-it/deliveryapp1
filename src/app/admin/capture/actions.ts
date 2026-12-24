@@ -779,7 +779,8 @@ export async function resolveCapturePaymentByCodeQueryAction(
   const raw = query.trim();
   if (!raw) return { ok: false, error: "הזן קוד תשלום" };
 
-  const fallbackWc = normalizeWorkCountryCode(workCountry ?? "") ?? DEFAULT_WORK_COUNTRY;
+  const fallbackWc = normalizeWorkCountryCode(workCountry ?? "");
+  if (!fallbackWc) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
   const code = normalizeCapturePaymentCodeQuery(raw, fallbackWc);
   if (!code) return { ok: false, error: "קוד תשלום לא תקין" };
 
@@ -908,8 +909,9 @@ export async function listCustomersForOrderQuickPickAction(
   const me = await requireAuth();
   if (!userHasAnyPermission(me, ["create_orders", "edit_orders", "receive_payments"])) return [];
 
-  const { resolveWorkCountryOrDefault } = await import("@/lib/work-country");
-  const wc = resolveWorkCountryOrDefault(workCountryRaw);
+  const { normalizeWorkCountryCode } = await import("@/lib/work-country");
+  const wc = normalizeWorkCountryCode(workCountryRaw);
+  if (!wc) return [];
 
   const rows = await prisma.customer.findMany({
     where: { isActive: true, deletedAt: null, countryCode: wc },
@@ -1021,7 +1023,8 @@ export async function createMinimalOrderAction(form: {
 
   const orderDate = parseLocalDateTime(form.orderDateYmd, form.orderTimeHm || "00:00");
   const weekCode = getWeekCodeForLocalDate(orderDate);
-  const workCountry = normalizeWorkCountryCode(String(customer.countryCode)) ?? DEFAULT_WORK_COUNTRY;
+  const workCountry = normalizeWorkCountryCode(String(customer.countryCode));
+  if (!workCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
   const sourceCountry = orderSourceCountryFromWorkCountry(workCountry);
   const { orderNumber, oldOrderNumber } = await generateNextOrderNumber(weekCode, workCountry);
 
@@ -1220,10 +1223,12 @@ export async function getCustomerLedgerAction(params: {
   return buildCustomerAccountLedger(params);
 }
 
-export async function previewOrderNumberAction(weekCode: string): Promise<string> {
+export async function previewOrderNumberAction(weekCode: string, workCountry?: string | null): Promise<string> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, ["create_orders"])) return "";
-  const { nextOrderNumber } = await previewNextOrderNumberForWeek(weekCode);
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
+  const { nextOrderNumber } = await previewNextOrderNumberForWeek(weekCode, scope.workCountry);
   return nextOrderNumber;
 }
 

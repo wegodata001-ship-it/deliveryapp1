@@ -6,7 +6,7 @@ import {
 } from "@/lib/customer-search-prisma";
 import { prisma } from "@/lib/prisma";
 import { perfError, withPerfTimer } from "@/lib/perf-log";
-import { resolveWorkCountryOrDefault } from "@/lib/work-country";
+import { COUNTRY_SCOPE_REQUIRED_ERROR, requireExplicitCountryScope } from "@/lib/country-data-scope";
 
 export const runtime = "nodejs";
 
@@ -22,7 +22,12 @@ export async function GET(req: Request) {
       }
 
       const country = new URL(req.url).searchParams.get("country");
-      const wc = resolveWorkCountryOrDefault(country);
+      let wc;
+      try {
+        wc = requireExplicitCountryScope(country).workCountry;
+      } catch {
+        return NextResponse.json({ error: COUNTRY_SCOPE_REQUIRED_ERROR }, { status: 400 });
+      }
 
       const rows = await prisma.customer.findMany({
         where: { isActive: true, deletedAt: null, countryCode: wc },

@@ -33,6 +33,7 @@ describe("display dollar rate", () => {
 
   it("computes final rate as base plus rate cost", () => {
     assert.equal(previewFinalDollarRate("3.50", "0.10"), "3.6000");
+    assert.equal(previewFinalDollarRate("3.6000", "0.1000"), "3.7000");
     assert.equal(previewFinalDollarRate("3.5", "0"), "3.5000");
     assert.equal(previewFinalDollarRate("0", "0.10"), null);
   });

@@ -23,6 +23,7 @@ export type CashflowKpiDrillModalProps = {
   weekCodes: string[];
   weekRows: FlowWeekOverviewRow[];
   onClose: () => void;
+  workCountry?: string | null;
 };
 
 type DrillView = Pick<
@@ -67,6 +68,7 @@ export function CashflowKpiDrillModal({
   weekCodes,
   weekRows,
   onClose,
+  workCountry,
 }: CashflowKpiDrillModalProps) {
   const [data, setData] = useState<DrillView | null>(null);
   const [loading, setLoading] = useState(false);
@@ -92,7 +94,7 @@ export function CashflowKpiDrillModal({
     setError(null);
     setData(null);
     const codes = weekCodesKey ? weekCodesKey.split(",") : [];
-    void getCashflowKpiDrillAction(kind, codes).then((res) => {
+    void getCashflowKpiDrillAction(kind, codes, workCountry).then((res) => {
       if (cancelled) return;
       if (!res) setError("לא ניתן לטעון את הפירוט");
       setData(res);
@@ -101,7 +103,7 @@ export function CashflowKpiDrillModal({
     return () => {
       cancelled = true;
     };
-  }, [open, kind, weekCodesKey, weekRows]);
+  }, [open, kind, weekCodesKey, weekRows, workCountry]);
 
   useEffect(() => {
     if (!open) return;

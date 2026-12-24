@@ -11,7 +11,8 @@ import {
   type PaymentsSourceListQuery,
 } from "@/lib/payments-source-table";
 import type { PaymentCaptureAllocationRow } from "@/lib/payments-source-shared";
-import { DEFAULT_WORK_COUNTRY, type WorkCountryCode } from "@/lib/work-country";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { workEnvironmentLabelHe, type WorkCountryCode } from "@/lib/work-country";
 
 async function ensurePaymentsTableAccess() {
   const me = await requireAuth();
@@ -29,10 +30,11 @@ export async function listPaymentsSourceTableAction(
   query: PaymentsSourceListQuery & { search?: string; workCountry?: WorkCountryCode },
 ): Promise<PaymentsSourceListPayload> {
   await ensurePaymentsTableAccess();
-  const { search, workCountry = DEFAULT_WORK_COUNTRY, ...rest } = query;
+  const { search, workCountry, ...rest } = query;
+  const scopedCountry = requireExplicitCountryScope(workCountry).workCountry;
   const filters: PaymentsSourceFilters = {
     ...(rest.filters ?? {}),
-    workCountry,
+    workCountry: scopedCountry,
     ...(search?.trim() ? { search: search.trim() } : {}),
   };
   const [list, kpis] = await Promise.all([
@@ -64,10 +66,11 @@ export async function exportPaymentsSourceAction(
 ): Promise<{ ok: true; base64: string; filename: string; mime: string } | { ok: false; error: string }> {
   try {
     await ensurePaymentsTableAccess();
-    const { search, workCountry = DEFAULT_WORK_COUNTRY, ...rest } = query;
+    const { search, workCountry, ...rest } = query;
+    const scopedCountry = requireExplicitCountryScope(workCountry).workCountry;
     const filters: PaymentsSourceFilters = {
       ...(rest.filters ?? {}),
-      workCountry,
+      workCountry: scopedCountry,
       ...(search?.trim() ? { search: search.trim() } : {}),
     };
     const { page: _page, limit: _limit, ...exportQuery } = rest;
@@ -99,7 +102,7 @@ export async function exportPaymentsSourceAction(
 
     if (kind === "excel") {
       const { generateExcel } = await import("@/lib/reports-excel");
-      const buf = generateExcel(headers, data, [[`דוח תשלומים · ${stamp}`]]);
+      const buf = generateExcel(headers, data, [[`דוח תשלומים · ${workEnvironmentLabelHe(scopedCountry)} · ${stamp}`]]);
       return {
         ok: true,
         base64: Buffer.from(buf).toString("base64"),

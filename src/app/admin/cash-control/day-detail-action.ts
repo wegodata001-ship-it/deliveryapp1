@@ -9,8 +9,11 @@ const READ_PERMS = ["view_payment_control"];
 export async function getCashControlDayDetailAction(input: {
   week: string;
   dateYmd: string;
+  workCountry?: string | null;
 }): Promise<CashDailyDayDetailPayload | null> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return null;
-  return loadCashControlDayDetail(input);
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(input.workCountry);
+  return loadCashControlDayDetail({ ...input, workCountry: scope.workCountry });
 }

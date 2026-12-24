@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -247,12 +248,14 @@ export function AdminFreeWindowFrame({
     persist(maximizedAdminFreeWindowGeometry(viewportSize()));
   };
 
-  const style = geometry
+  const style: CSSProperties | undefined = geometry
     ? {
         left: geometry.x,
         top: geometry.y,
         width: geometry.w,
         height: geometry.h,
+        ["--adm-free-window-w" as string]: `${geometry.w}px`,
+        ["--adm-free-window-h" as string]: `${geometry.h}px`,
       }
     : undefined;
 

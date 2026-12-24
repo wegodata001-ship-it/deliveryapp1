@@ -24,8 +24,8 @@ describe("customer 1003 balance SSOT", () => {
       return;
     }
 
-    const accounts = await getCustomerAccountBalances(customer.id);
-    const ledger = await buildCustomerAccountLedger({ customerId: customer.id });
+    const accounts = await getCustomerAccountBalances(customer.id, { sourceCountry: "TURKEY" });
+    const ledger = await buildCustomerAccountLedger({ customerId: customer.id, sourceCountry: "TURKEY" });
     const commissionLedger = await buildCustomerCommissionLedger(customer.id);
 
     assert.equal(Number(ledger.openDebtUsd), accounts.openDebtUsd);

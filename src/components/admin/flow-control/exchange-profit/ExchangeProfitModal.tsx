@@ -12,6 +12,8 @@ import { ExchangeProfitOrderModal } from "./ExchangeProfitOrderModal";
 import { fmtDailyMoney } from "@/lib/cash-control-daily";
 import { fcNum } from "@/components/admin/flow-control/shared";
 import { orderMatchesProfitPeriod } from "@/lib/flow-control/exchange-profit-period";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 
 export type ExchangeProfitModalProps = {
   open: boolean;
@@ -46,6 +48,8 @@ export function ExchangeProfitModal({
   onClose,
   periodFilter = null,
 }: ExchangeProfitModalProps) {
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const [summary, setSummary] = useState<ExchangeProfitWeekSummaryDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +64,7 @@ export function ExchangeProfitModal({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    void getExchangeProfitWeekSummaryAction(week).then((res) => {
+    void getExchangeProfitWeekSummaryAction(week, workCountry).then((res) => {
       if (cancelled) return;
       if (!res) setError("לא ניתן לטעון סיכום מט״ח");
       setSummary(res);

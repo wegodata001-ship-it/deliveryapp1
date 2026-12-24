@@ -9,8 +9,13 @@ import { FxDifferencesClient } from "@/components/admin/fx-differences/FxDiffere
 
 export const dynamic = "force-dynamic";
 
-export default async function FxDifferencesPage() {
+export default async function FxDifferencesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ country?: string }>;
+}) {
   await requireRoutePermission(["cashflow.view", "view_payment_control"]);
+  const sp = await searchParams;
   const week = ACTIVE_WORK_WEEK_CODE;
   const range = fxDifferenceDefaultDateRange(week, week);
   const filters = {
@@ -21,10 +26,11 @@ export default async function FxDifferencesPage() {
     customerId: "",
     paymentQuery: "",
     orderQuery: "",
+    workCountry: sp.country ?? "",
   };
   const [loaded, customers] = await Promise.all([
     loadFxDifferenceReportAction(filters),
-    listFxDifferenceCustomersAction(),
+    listFxDifferenceCustomersAction(sp.country),
   ]);
   return (
     <FxDifferencesClient

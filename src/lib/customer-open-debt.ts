@@ -6,7 +6,6 @@ import {
 import { ensureOnce } from "@/lib/ensure-tables-once";
 import { prisma } from "@/lib/prisma";
 import {
-  DEFAULT_WORK_COUNTRY,
   orderSourceCountryFromWorkCountry,
   normalizeWorkCountryCode,
   type WorkCountryCode,
@@ -70,7 +69,8 @@ export async function getCustomerOpenDebt(
 export function scopeFromWorkCountryParam(
   workCountry: string | null | undefined,
 ): CustomerBalanceScope {
-  const wc = normalizeWorkCountryCode(workCountry) ?? DEFAULT_WORK_COUNTRY;
+  const wc = normalizeWorkCountryCode(workCountry);
+  if (!wc) throw new Error("יש לבחור מדינה תקינה לפני פעולה פיננסית");
   return { sourceCountry: orderSourceCountryFromWorkCountry(wc) };
 }
 

@@ -68,6 +68,11 @@ export type ExecuteFxPurchaseInput = {
   updatedById: string;
   createdByName?: string | null;
   allowOverdraft?: boolean;
+  /** Cash-flow books available ILS. When set, persist uses this instead of manager-count balances. */
+  availableIlsOverride?: number;
+  /** Actual dollars received. When set, persist stores this amount instead of recomputing from a rounded rate. */
+  usdReceived?: number;
+  workCountry?: string | null;
 };
 
 export type UpdateFxPurchaseInput = ExecuteFxPurchaseInput & {

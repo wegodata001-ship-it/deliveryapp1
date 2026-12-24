@@ -32,6 +32,7 @@ import {
 import { OrderStatus as OS } from "@prisma/client";
 import type { CashWeekFlowLineId } from "@/lib/cash-control-week-flow";
 import { CASH_WEEK_FLOW_LINES } from "@/lib/cash-control-week-flow";
+import type { WorkCountryCode } from "@/lib/work-country";
 
 export type CashflowKpiKind =
   | "receipts"
@@ -97,10 +98,10 @@ function weekSubtitle(weeks: string[]): string {
   return `טווח ${sorted[0]} → ${sorted[sorted.length - 1]} · ${weeks.length} שבועות`;
 }
 
-async function loadPaymentIntakeDrill(weeks: string[]): Promise<CashflowKpiDrillResult> {
+async function loadPaymentIntakeDrill(weeks: string[], workCountry: WorkCountryCode): Promise<CashflowKpiDrillResult> {
   const payments = await prisma.payment.findMany({
     where: {
-      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w)),
+      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w, workCountry)),
     },
     select: {
       id: true,
@@ -212,6 +213,7 @@ const MANAGER_COUNT_KPI_KIND: Partial<Record<CashWeekFlowLineId, CashflowKpiKind
 async function loadManagerCountLineDrill(
   lineId: CashWeekFlowLineId,
   weeks: string[],
+  workCountry: WorkCountryCode,
 ): Promise<CashflowKpiDrillResult> {
   const meta = CASH_WEEK_FLOW_LINES.find((l) => l.id === lineId)!;
   const field = MANAGER_COUNT_DB_FIELD[lineId];
@@ -228,7 +230,7 @@ async function loadManagerCountLineDrill(
   }
 
   const flows = await prisma.cashWeekFlow.findMany({
-    where: { countryCode: "TR", weekCode: { in: weeks } },
+    where: { countryCode: workCountry, weekCode: { in: weeks } },
     select: {
       weekCode: true,
       countedCashIls: true,
@@ -296,10 +298,11 @@ const RECEIPT_SUMMARY_BUCKET_LABELS: Record<CashflowReceiptSummaryBucket, string
 async function loadReceiptSummaryBucketDrill(
   bucket: CashflowReceiptSummaryBucket,
   weeks: string[],
+  workCountry: WorkCountryCode,
 ): Promise<CashflowKpiDrillResult> {
   const payments = await prisma.payment.findMany({
     where: {
-      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w)),
+      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w, workCountry)),
     },
     select: {
       id: true,
@@ -392,12 +395,12 @@ async function loadReceiptSummaryBucketDrill(
   };
 }
 
-async function loadRemainingToPayDrill(weeks: string[]): Promise<CashflowKpiDrillResult> {
+async function loadRemainingToPayDrill(weeks: string[], workCountry: WorkCountryCode): Promise<CashflowKpiDrillResult> {
   const orders = await prisma.order.findMany({
     where: {
       OR: weeks.map((w) => ({
         weekCode: w,
-        countryCode: "TR" as const,
+        countryCode: workCountry,
         deletedAt: null,
       })),
     },
@@ -490,10 +493,10 @@ async function loadRemainingToPayDrill(weeks: string[]): Promise<CashflowKpiDril
   };
 }
 
-async function loadReceipts(weeks: string[]): Promise<CashflowKpiDrillResult> {
+async function loadReceipts(weeks: string[], workCountry: WorkCountryCode): Promise<CashflowKpiDrillResult> {
   const payments = await prisma.payment.findMany({
     where: {
-      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w)),
+      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w, workCountry)),
     },
     select: {
       id: true,
@@ -572,10 +575,10 @@ type ReceiptMethodDrillKind =
 
 const OTHER_CHANNELS: CashControlChannel[] = ["OTHER_ILS", "OTHER_USD"];
 
-async function loadOtherDrill(weeks: string[]): Promise<CashflowKpiDrillResult> {
+async function loadOtherDrill(weeks: string[], workCountry: WorkCountryCode): Promise<CashflowKpiDrillResult> {
   const payments = await prisma.payment.findMany({
     where: {
-      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w)),
+      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w, workCountry)),
     },
     select: {
       id: true,
@@ -712,11 +715,12 @@ const RECEIPT_METHOD_DRILL: Record<
 async function loadReceiptMethodDrill(
   kind: ReceiptMethodDrillKind,
   weeks: string[],
+  workCountry: WorkCountryCode,
 ): Promise<CashflowKpiDrillResult> {
   const cfg = RECEIPT_METHOD_DRILL[kind];
   const payments = await prisma.payment.findMany({
     where: {
-      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w)),
+      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w, workCountry)),
     },
     select: {
       id: true,
@@ -809,10 +813,10 @@ function channelCurrency(channel: CashControlChannel): "ILS" | "USD" {
   return channel.endsWith("_USD") ? "USD" : "ILS";
 }
 
-async function loadTurkeyReceiptsDrill(weeks: string[]): Promise<CashflowKpiDrillResult> {
+async function loadTurkeyReceiptsDrill(weeks: string[], workCountry: WorkCountryCode): Promise<CashflowKpiDrillResult> {
   const payments = await prisma.payment.findMany({
     where: {
-      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w)),
+      OR: weeks.map((w) => cashControlWeekReconciliationPaymentsWhere(w, workCountry)),
     },
     select: {
       id: true,
@@ -901,9 +905,9 @@ async function loadTurkeyReceiptsDrill(weeks: string[]): Promise<CashflowKpiDril
   };
 }
 
-async function loadFxIl(weeks: string[]): Promise<CashflowKpiDrillResult> {
+async function loadFxIl(weeks: string[], workCountry: WorkCountryCode): Promise<CashflowKpiDrillResult> {
   const flows = await prisma.cashWeekFlow.findMany({
-    where: { countryCode: "TR", weekCode: { in: weeks } },
+    where: { countryCode: workCountry, weekCode: { in: weeks } },
     select: { weekCode: true, fxPurchases: true },
   });
 
@@ -953,9 +957,9 @@ async function loadFxIl(weeks: string[]): Promise<CashflowKpiDrillResult> {
   };
 }
 
-async function loadFxPs(weeks: string[]): Promise<CashflowKpiDrillResult> {
+async function loadFxPs(weeks: string[], workCountry: WorkCountryCode): Promise<CashflowKpiDrillResult> {
   const flows = await prisma.cashWeekFlow.findMany({
-    where: { countryCode: "TR", weekCode: { in: weeks } },
+    where: { countryCode: workCountry, weekCode: { in: weeks } },
     select: { weekCode: true, fxPurchases: true },
   });
 
@@ -1009,9 +1013,9 @@ async function loadFxPs(weeks: string[]): Promise<CashflowKpiDrillResult> {
   };
 }
 
-async function loadFxProfit(weeks: string[]): Promise<CashflowKpiDrillResult> {
+async function loadFxProfit(weeks: string[], workCountry: WorkCountryCode): Promise<CashflowKpiDrillResult> {
   const flows = await prisma.cashWeekFlow.findMany({
-    where: { countryCode: "TR", weekCode: { in: weeks } },
+    where: { countryCode: workCountry, weekCode: { in: weeks } },
     select: { weekCode: true, fxPurchases: true },
   });
 
@@ -1063,9 +1067,9 @@ async function loadFxProfit(weeks: string[]): Promise<CashflowKpiDrillResult> {
   };
 }
 
-async function loadExpenses(weeks: string[]): Promise<CashflowKpiDrillResult> {
+async function loadExpenses(weeks: string[], workCountry: WorkCountryCode): Promise<CashflowKpiDrillResult> {
   const expenses = await prisma.cashExpense.findMany({
-    where: { weekCode: { in: weeks }, status: "ACTIVE" },
+    where: { weekCode: { in: weeks }, status: "ACTIVE", countryCode: workCountry },
     orderBy: { expenseDate: "desc" },
     select: {
       expenseDate: true,
@@ -1117,10 +1121,11 @@ async function loadExpenses(weeks: string[]): Promise<CashflowKpiDrillResult> {
 async function loadTurkey(
   weeks: string[],
   kind: "turkeyTransferred" | "turkeyClosing",
+  workCountry: WorkCountryCode,
 ): Promise<CashflowKpiDrillResult> {
   const sorted = [...weeks].sort((a, b) => a.localeCompare(b));
   const newest = sorted[sorted.length - 1]!;
-  const balance = await loadTurkeyBalanceForWeek(newest);
+  const balance = await loadTurkeyBalanceForWeek(newest, workCountry);
   const weekSet = new Set(weeks);
 
   const movements =
@@ -1194,57 +1199,60 @@ async function loadTurkey(
 export async function loadCashflowKpiDrill(
   kind: CashflowKpiKind,
   weekCodes: string[],
+  workCountryRaw?: string | null,
 ): Promise<CashflowKpiDrillResult | null> {
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const workCountry = requireExplicitCountryScope(workCountryRaw).workCountry;
   const weeks = [...new Set(weekCodes.map((w) => w.trim()).filter(Boolean))];
   if (weeks.length === 0) return null;
 
   switch (kind) {
     case "receipts":
-      return loadReceipts(weeks);
+      return loadReceipts(weeks, workCountry);
     case "paymentIntake":
-      return loadPaymentIntakeDrill(weeks);
+      return loadPaymentIntakeDrill(weeks, workCountry);
     case "cashIls":
     case "cashUsd":
     case "bankTransferIls":
     case "creditIls":
     case "checkIls":
-      return loadReceiptMethodDrill(kind, weeks);
+      return loadReceiptMethodDrill(kind, weeks, workCountry);
     case "managerCashIls":
-      return loadManagerCountLineDrill("CASH_ILS", weeks);
+      return loadManagerCountLineDrill("CASH_ILS", weeks, workCountry);
     case "managerCashUsd":
-      return loadManagerCountLineDrill("CASH_USD", weeks);
+      return loadManagerCountLineDrill("CASH_USD", weeks, workCountry);
     case "managerTransferIls":
-      return loadManagerCountLineDrill("BANK_TRANSFER", weeks);
+      return loadManagerCountLineDrill("BANK_TRANSFER", weeks, workCountry);
     case "managerCreditIls":
-      return loadManagerCountLineDrill("CREDIT", weeks);
+      return loadManagerCountLineDrill("CREDIT", weeks, workCountry);
     case "managerChecksIls":
-      return loadManagerCountLineDrill("CHECK", weeks);
+      return loadManagerCountLineDrill("CHECK", weeks, workCountry);
     case "bankUsd":
-      return loadReceiptSummaryBucketDrill("BANK", weeks);
+      return loadReceiptSummaryBucketDrill("BANK", weeks, workCountry);
     case "transferUsd":
-      return loadReceiptSummaryBucketDrill("TRANSFER", weeks);
+      return loadReceiptSummaryBucketDrill("TRANSFER", weeks, workCountry);
     case "creditUsd":
-      return loadReceiptSummaryBucketDrill("CREDIT", weeks);
+      return loadReceiptSummaryBucketDrill("CREDIT", weeks, workCountry);
     case "checksUsd":
-      return loadReceiptSummaryBucketDrill("CHECK", weeks);
+      return loadReceiptSummaryBucketDrill("CHECK", weeks, workCountry);
     case "remainingToPay":
-      return loadRemainingToPayDrill(weeks);
+      return loadRemainingToPayDrill(weeks, workCountry);
     case "other":
-      return loadOtherDrill(weeks);
+      return loadOtherDrill(weeks, workCountry);
     case "turkeyReceipts":
-      return loadTurkeyReceiptsDrill(weeks);
+      return loadTurkeyReceiptsDrill(weeks, workCountry);
     case "fxPs":
-      return loadFxPs(weeks);
+      return loadFxPs(weeks, workCountry);
     case "fxIl":
-      return loadFxIl(weeks);
+      return loadFxIl(weeks, workCountry);
     case "fxProfit":
-      return loadFxProfit(weeks);
+      return loadFxProfit(weeks, workCountry);
     case "expenses":
-      return loadExpenses(weeks);
+      return loadExpenses(weeks, workCountry);
     case "turkeyTransferred":
-      return loadTurkey(weeks, "turkeyTransferred");
+      return loadTurkey(weeks, "turkeyTransferred", workCountry);
     case "turkeyClosing":
-      return loadTurkey(weeks, "turkeyClosing");
+      return loadTurkey(weeks, "turkeyClosing", workCountry);
     default:
       return null;
   }

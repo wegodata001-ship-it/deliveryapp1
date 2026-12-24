@@ -27,6 +27,7 @@ import {
   type OrdersResultSummary,
 } from "@/lib/orders-list-result-summary";
 import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
+import { resolveCountryScope } from "@/lib/country-data-scope";
 
 function fmtUsd2(n: unknown): string | null {
   if (n == null) return null;
@@ -622,6 +623,7 @@ export async function fetchOrdersListPageData(
     [...rows.map((r) => r.customerId), ...summaryLean.map((r) => r.customerId)].filter(
       (id): id is string => !!id,
     ),
+    resolveCountryScope(sp).workCountry,
   );
 
   const commissionFees =

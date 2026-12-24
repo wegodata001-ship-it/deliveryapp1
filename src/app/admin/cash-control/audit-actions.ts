@@ -21,13 +21,16 @@ const READ_PERMS = ["view_payment_control"];
 export async function listCashReconciliationDetailAction(
   week: string,
   lineId: CashReconciliationLineId,
+  workCountry?: string | null,
 ): Promise<CashReconciliationDetailRow[]> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return [];
   const wk = week.trim();
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
 
   const payments = await prisma.payment.findMany({
-    where: cashControlReconciliationLineWhere(wk, lineId),
+    where: cashControlReconciliationLineWhere(wk, lineId, scope.workCountry),
     orderBy: [{ paymentDate: "asc" }, { createdAt: "asc" }],
     select: {
       id: true,

@@ -21,7 +21,7 @@ import { computeOrderOpenDebtUsd } from "@/lib/order-remaining-debt";
 import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
 import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import { prisma } from "@/lib/prisma";
-import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { formatLocalYmd } from "@/lib/work-week";
 import { isDebtWithdrawalOrderStatus } from "@/lib/debt-withdrawal-order";
 import { paymentRecordUsdEquivalent } from "@/lib/payment-usd-equivalent";
@@ -41,7 +41,7 @@ export async function listCustomersModuleAction(params?: {
 }): Promise<CustomersModuleListResult | { ok: false; error: string }> {
   const me = await requireAuth();
   if (!canViewCustomersModule(me)) return { ok: false, error: "אין הרשאה" };
-  const wc = workCountryFromOrderSourceCountry(params?.workCountry);
+  const wc = requireExplicitCountryScope(params?.workCountry).workCountry;
   return listCustomersModule({ ...params, workCountry: wc });
 }
 
@@ -53,7 +53,7 @@ export async function listCustomerWorkspaceOrdersAction(
   if (!canViewCustomersModule(me)) return { ok: false, error: "אין הרשאה" };
   const rows = await listCustomerWorkspaceOrders(
     customerId,
-    workCountryFromOrderSourceCountry(workCountry),
+    requireExplicitCountryScope(workCountry).workCountry,
   );
   return { ok: true, rows };
 }
@@ -66,7 +66,7 @@ export async function listCustomerWorkspacePaymentsAction(
   if (!canViewCustomersModule(me)) return { ok: false, error: "אין הרשאה" };
   const rows = await listCustomerWorkspacePayments(
     customerId,
-    workCountryFromOrderSourceCountry(workCountry),
+    requireExplicitCountryScope(workCountry).workCountry,
   );
   return { ok: true, rows };
 }
@@ -79,7 +79,7 @@ export async function listCustomerWorkspaceShipmentsAction(
   if (!canViewCustomersModule(me)) return { ok: false, error: "אין הרשאה" };
   const rows = await listCustomerWorkspaceShipments(
     customerId,
-    workCountryFromOrderSourceCountry(workCountry),
+    requireExplicitCountryScope(workCountry).workCountry,
   );
   return { ok: true, rows };
 }
@@ -106,6 +106,7 @@ export async function getCustomerProfileAction(
       phone: true,
       email: true,
       country: true,
+      countryCode: true,
       address: true,
       city: true,
       notes: true,
@@ -114,10 +115,11 @@ export async function getCustomerProfileAction(
     },
   });
   if (!customer) return null;
+  if (!customer.countryCode) throw new Error("לקוח ללא שיוך מדינה");
 
   const [orders, payments, collectibleByOrder] = await Promise.all([
     prisma.order.findMany({
-      where: { customerId: id, deletedAt: null },
+      where: { customerId: id, deletedAt: null, countryCode: customer.countryCode },
       orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }],
       take: 2000,
       select: {
@@ -134,7 +136,7 @@ export async function getCustomerProfileAction(
       },
     }),
     findActiveCustomerPayments({
-      where: { customerId: id },
+      where: { customerId: id, countryCode: customer.countryCode },
       orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
       take: 2000,
       select: {
@@ -150,7 +152,7 @@ export async function getCustomerProfileAction(
         ilsNote: true,
       },
     }),
-    loadCollectibleRemainingUsdByOrderId([id]),
+    loadCollectibleRemainingUsdByOrderId([id], customer.countryCode),
   ]);
 
   const orderIds = orders.map((o) => o.id);
@@ -295,8 +297,11 @@ export async function getCustomerProfileAction(
   const { getCustomerAccountBalances, customerAccountSignedUsd } = await import(
     "@/lib/customer-account-balances"
   );
-  const { currentCustomerFinancialScope } = await import("@/lib/customer-financial-scope");
-  const accounts = await getCustomerAccountBalances(id, currentCustomerFinancialScope());
+  const { currentCustomerFinancialScopeForWorkCountry } = await import("@/lib/customer-financial-scope");
+  const accounts = await getCustomerAccountBalances(
+    id,
+    currentCustomerFinancialScopeForWorkCountry(customer.countryCode),
+  );
   const signed = customerAccountSignedUsd(accounts);
   const balance = new Prisma.Decimal((-signed).toFixed(2));
 
@@ -358,7 +363,7 @@ export async function exportCustomersModuleListAction(params: {
       return { ok: false, error: "יש לבחור לקוח" };
     }
 
-    const wc = workCountryFromOrderSourceCountry(params.workCountry);
+    const wc = requireExplicitCountryScope(params.workCountry).workCountry;
     const rows = await listCustomersModuleForExport({
       scope,
       customerId: params.customerId,

@@ -221,14 +221,17 @@ function toRowDto(a: OrderAgg): ExchangeProfitOrderRowDto {
   };
 }
 
-export async function loadExchangeProfitWeekSummary(week: string): Promise<ExchangeProfitWeekSummaryDto | null> {
+export async function loadExchangeProfitWeekSummary(
+  week: string,
+  workCountry: import("@/lib/work-country").WorkCountryCode,
+): Promise<ExchangeProfitWeekSummaryDto | null> {
   const wk = week.trim();
   const range = getAhWeekRange(wk);
   if (!range) return null;
 
   const [orders, flowRow] = await Promise.all([
     prisma.order.findMany({
-      where: { weekCode: wk, deletedAt: null, isActive: true },
+      where: { weekCode: wk, deletedAt: null, isActive: true, countryCode: workCountry },
       select: {
         id: true,
         orderNumber: true,
@@ -259,7 +262,7 @@ export async function loadExchangeProfitWeekSummary(week: string): Promise<Excha
       orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
     }),
     prisma.cashWeekFlow.findUnique({
-      where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+      where: { countryCode_weekCode: { countryCode: workCountry, weekCode: wk } },
       select: { fxPurchases: true, fxPurchaseIls: true, fxPurchaseUsd: true },
     }),
   ]);
@@ -353,6 +356,7 @@ function buildCalculation(a: OrderAgg): ExchangeProfitCalculationDto {
 export async function loadExchangeProfitOrderDetail(
   week: string,
   orderId: string,
+  workCountry: import("@/lib/work-country").WorkCountryCode,
 ): Promise<ExchangeProfitOrderDetailDto | null> {
   const wk = week.trim();
   const oid = orderId.trim();
@@ -360,7 +364,7 @@ export async function loadExchangeProfitOrderDetail(
 
   const [order, flowRow] = await Promise.all([
     prisma.order.findFirst({
-      where: { id: oid, deletedAt: null },
+      where: { id: oid, deletedAt: null, countryCode: workCountry },
       select: {
         id: true,
         orderNumber: true,
@@ -399,7 +403,7 @@ export async function loadExchangeProfitOrderDetail(
       },
     }),
     prisma.cashWeekFlow.findUnique({
-      where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+      where: { countryCode_weekCode: { countryCode: workCountry, weekCode: wk } },
       select: { fxPurchases: true },
     }),
   ]);

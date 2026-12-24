@@ -12,6 +12,8 @@ import {
   type CashflowKpiUiKind,
 } from "@/components/admin/cashflow-control/CashflowKpiDrillModal";
 import type { CashflowKpiKind } from "@/lib/flow-control/services/cashflow-kpi-drill-service";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 import {
   WEEK_FIFO_COLLECTIBLE_DETAIL,
   WEEK_FIFO_COLLECTIBLE_LABEL,
@@ -139,6 +141,8 @@ export type CashflowWeekSummaryKpiStripProps = {
 export function CashflowWeekSummaryKpiStrip({ rows }: CashflowWeekSummaryKpiStripProps) {
   const totals = useMemo(() => aggregateWeekReceiptSummaryTotals(rows), [rows]);
   const weekCodes = useMemo(() => rows.map((r) => r.week), [rows]);
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const [drillKind, setDrillKind] = useState<CashflowKpiUiKind | null>(null);
 
   if (rows.length === 0) return null;
@@ -198,6 +202,7 @@ export function CashflowWeekSummaryKpiStrip({ rows }: CashflowWeekSummaryKpiStri
         kind={drillKind}
         weekCodes={weekCodes}
         weekRows={rows}
+        workCountry={workCountry}
         onClose={() => setDrillKind(null)}
       />
     </>

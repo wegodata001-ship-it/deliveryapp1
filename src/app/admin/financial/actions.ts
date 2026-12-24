@@ -86,8 +86,8 @@ export async function loadFinancialSettingsForDisplayAction(): Promise<Serialize
 }
 
 export async function saveManualFinancialSettings(input: {
+  baseDollarRate: string;
   dollarFee: string;
-  defaultCommissionPercent: string;
 }): Promise<FinancialSaveState> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, ["manage_settings"])) {
@@ -96,25 +96,25 @@ export async function saveManualFinancialSettings(input: {
 
   const current = await loadFinanceSettingsSerialized("financial-modal-save");
   logFinance("save request", {
-    baseDollarRate: current.baseDollarRate,
+    baseDollarRate: input.baseDollarRate,
     dollarFee: input.dollarFee,
-    defaultCommissionPercent: input.defaultCommissionPercent,
+    defaultCommissionPercent: current.defaultCommissionPercent,
     userId: me.id,
   });
 
   let base: Prisma.Decimal;
   let fee: Prisma.Decimal;
   try {
-    base = new Prisma.Decimal(current.baseDollarRate.trim().replace(",", "."));
+    base = new Prisma.Decimal((input.baseDollarRate || current.baseDollarRate).trim().replace(",", "."));
     fee = new Prisma.Decimal((input.dollarFee || "0").trim().replace(",", "."));
   } catch {
     return { ok: false, error: "שגיאה בשמירה" };
   }
 
-  if (base.lte(0)) return { ok: false, error: "שער בסיס חייב להיות חיובי" };
-  if (fee.lt(0)) return { ok: false, error: "עלות שער לא יכולה להיות שלילית" };
+  if (base.lte(0)) return { ok: false, error: "שער דולר בסיסי חייב להיות חיובי" };
+  if (fee.lt(0)) return { ok: false, error: "עמלת שער לא יכולה להיות שלילית" };
 
-  const pctParsed = parseCommissionPercentField(input.defaultCommissionPercent ?? "0");
+  const pctParsed = parseCommissionPercentField(current.defaultCommissionPercent ?? "0");
   if (!pctParsed.ok) return { ok: false, error: pctParsed.error };
 
   const oldRow = await loadLatestFinancialSettingsRow();

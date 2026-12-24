@@ -6,8 +6,8 @@ import { OS } from "@/lib/order-status-slugs";
 import { resolveOrderPaymentFormDisplay } from "@/lib/order-payment-form-display";
 import { prisma } from "@/lib/prisma";
 import { ordersPerfEnd, ordersPerfRun, ordersPerfStart } from "@/lib/orders-source-perf";
-import { orderWhereForCountryScope, resolveCountryScopeFromCode } from "@/lib/country-data-scope";
-import { DEFAULT_WORK_COUNTRY, type WorkCountryCode } from "@/lib/work-country";
+import { orderWhereForCountryScope, requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { type WorkCountryCode } from "@/lib/work-country";
 import { DEFAULT_WEEK_CODE, formatLocalYmd } from "@/lib/work-week";
 
 const PAYMENT_METHOD_LABELS: Record<string, string> = {
@@ -134,8 +134,8 @@ export function buildOrdersSourceWhere(filters: OrdersSourceFilters = {}): Prism
   try {
     const and: Prisma.OrderWhereInput[] = [{ deletedAt: null }];
 
-    const wc = filters.workCountry ?? DEFAULT_WORK_COUNTRY;
-    and.push(orderWhereForCountryScope(resolveCountryScopeFromCode(wc)));
+    const wc = requireExplicitCountryScope(filters.workCountry).workCountry;
+    and.push(orderWhereForCountryScope(requireExplicitCountryScope(wc)));
 
     const status = filters.status?.trim();
     if (status) and.push({ status });
@@ -336,12 +336,13 @@ export async function listOrdersSourceForExport(
 }
 
 async function loadOrdersSourceKpisUncached(
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<OrdersSourceKpis> {
   return ordersPerfRun("orders.kpis", async () => {
+    const scope = requireExplicitCountryScope(workCountry);
     const base = {
       deletedAt: null,
-      ...orderWhereForCountryScope(resolveCountryScopeFromCode(workCountry)),
+      ...orderWhereForCountryScope(scope),
     } satisfies Prisma.OrderWhereInput;
     const weekCode = DEFAULT_WEEK_CODE;
 
@@ -366,11 +367,12 @@ async function loadOrdersSourceKpisUncached(
 }
 
 export async function getOrdersSourceKpisCached(
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<OrdersSourceKpis> {
+  const scoped = requireExplicitCountryScope(workCountry).workCountry;
   return unstable_cache(
-    () => loadOrdersSourceKpisUncached(workCountry),
-    ["orders-source-kpis-v2", workCountry, DEFAULT_WEEK_CODE],
+    () => loadOrdersSourceKpisUncached(scoped),
+    ["orders-source-kpis-v2", scoped, DEFAULT_WEEK_CODE],
     { revalidate: 120, tags: ["orders-source-kpis"] },
   )();
 }

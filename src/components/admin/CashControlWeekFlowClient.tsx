@@ -20,6 +20,8 @@ import {
 } from "@/lib/cash-control-week-flow";
 import type { CashReconciliationLineId } from "@/lib/cash-control-reconciliation";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 import {
   WEGO_CASH_CONTROL_REFRESH_EVENT,
   type CashControlRefreshDetail,
@@ -92,6 +94,8 @@ export function CashControlShell({ isAdmin, initialWeek }: { isAdmin: boolean; i
 
 function CashControlWeekFlowClient({ isAdmin, initialWeek }: { isAdmin: boolean; initialWeek: string }) {
   const { openWindow } = useAdminWindows();
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const weekOptions = useMemo(buildWeekOptions, []);
   const [week, setWeek] = useState(initialWeek || weekOptions[0]);
   const [payload, setPayload] = useState<CashWeekFlowPayload | null>(null);
@@ -113,7 +117,7 @@ function CashControlWeekFlowClient({ isAdmin, initialWeek }: { isAdmin: boolean;
     setDraft({});
     setDrillLine(null);
     setDrillRows(null);
-    void getCashWeekFlowAction(week).then((data) => {
+    void getCashWeekFlowAction(week, workCountry).then((data) => {
       if (cancelled) return;
       setPayload(data);
       setLoading(false);
@@ -121,7 +125,7 @@ function CashControlWeekFlowClient({ isAdmin, initialWeek }: { isAdmin: boolean;
     return () => {
       cancelled = true;
     };
-  }, [week, refreshTick]);
+  }, [week, refreshTick, workCountry]);
 
   useEffect(() => {
     const onPaymentSaved = (e: Event) => {
@@ -143,14 +147,14 @@ function CashControlWeekFlowClient({ isAdmin, initialWeek }: { isAdmin: boolean;
       if (!isAdmin) return;
       setSaving(true);
       try {
-        const res = await saveCashWeekFlowAction({ ...patch, week });
+        const res = await saveCashWeekFlowAction({ ...patch, week, workCountry });
         if (!res.ok) alert(res.error ?? "שמירה נכשלה");
         else refresh();
       } finally {
         setSaving(false);
       }
     },
-    [isAdmin, refresh, week],
+    [isAdmin, refresh, week, workCountry],
   );
 
   const saveCounted = useCallback(async () => {
@@ -181,7 +185,7 @@ function CashControlWeekFlowClient({ isAdmin, initialWeek }: { isAdmin: boolean;
       setDrillRows(null);
       setDrillLoading(true);
       try {
-        const rows = await listCashReconciliationDetailAction(week, lineId as CashReconciliationLineId);
+        const rows = await listCashReconciliationDetailAction(week, lineId as CashReconciliationLineId, workCountry);
         setDrillRows(rows);
       } finally {
         setDrillLoading(false);

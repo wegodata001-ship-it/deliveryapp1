@@ -17,7 +17,7 @@ import {
 } from "@/lib/cash-control-daily";
 import { allCashControlChannels } from "@/lib/cash-control-channel";
 import { aggregateFlowIntakesByDay } from "@/lib/flow-control/flow-calculation-service";
-import { FLOW_COUNTRY_LABEL } from "@/lib/flow-control/services/cash-count-summary-service";
+import { workEnvironmentLabelHe, type WorkCountryCode } from "@/lib/work-country";
 import { listWeekDayYmds } from "@/lib/weeks/ah-week";
 import type { FlowPaymentDailyRow } from "@/app/admin/cash-flow/flow-types";
 
@@ -48,7 +48,9 @@ type FlowPaymentRow = DailyPaymentSplitInput & {
 export function buildFlowPaymentDailyRows(
   weekCode: string,
   payments: FlowPaymentRow[],
+  workCountry: WorkCountryCode,
 ): FlowPaymentDailyRow[] {
+  const countryLabel = workEnvironmentLabelHe(workCountry);
   const intakeByDay = aggregateFlowIntakesByDay(payments, paymentDayKeyJerusalem);
   let weekIntake = emptyDailyIntake();
   const rows: FlowPaymentDailyRow[] = [];
@@ -66,7 +68,7 @@ export function buildFlowPaymentDailyRows(
       dayName: dayNameHe(dateYmd),
       dateDisplay: formatDailyDateDisplay(dateYmd),
       weekCode,
-      countryLabel: FLOW_COUNTRY_LABEL,
+      countryLabel,
       intake: intakeToDto(intake),
       totalReceived: money(totalIls),
       totalReceivedIls: money(totalIls),
@@ -84,7 +86,7 @@ export function buildFlowPaymentDailyRows(
     dayName: "",
     dateDisplay: 'סה"כ שבוע',
     weekCode,
-    countryLabel: FLOW_COUNTRY_LABEL,
+    countryLabel,
     intake: intakeToDto(weekIntake),
     totalReceived: money(weekTotalIls),
     totalReceivedIls: money(weekTotalIls),

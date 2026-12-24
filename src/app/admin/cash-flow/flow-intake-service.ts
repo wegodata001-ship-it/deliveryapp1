@@ -8,8 +8,11 @@ import type { CashDailyWeekSummaryPayload } from "@/app/admin/cash-control/daily
 
 export { FLOW_COUNTRY_LABEL } from "@/lib/flow-control/services/cash-count-summary-service";
 
-export async function loadFlowWeekReceivedSummary(week: string): Promise<CashDailyWeekSummaryPayload | null> {
-  return loadFlowWeekApprovedSummary(week);
+export async function loadFlowWeekReceivedSummary(
+  week: string,
+  workCountry: import("@/lib/work-country").WorkCountryCode,
+): Promise<CashDailyWeekSummaryPayload | null> {
+  return loadFlowWeekApprovedSummary(week, workCountry);
 }
 
 /** @deprecated — בקרת תזרים אינה מציגה פירוט קליטות תשלום */

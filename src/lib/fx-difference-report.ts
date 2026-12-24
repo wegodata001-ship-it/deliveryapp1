@@ -8,6 +8,7 @@ import { roundFxMoney, type FxDifferenceMovement } from "@/lib/payment-fx-differ
 import { defaultPaymentIntakeDateYmd } from "@/lib/payment-intake-default-week";
 import { getAhWeekRange } from "@/lib/weeks/ah-week";
 import { parseAhWeekNumber, toAhWeekCode } from "@/lib/weeks/ah-week-nav";
+import { workEnvironmentLabelHe } from "@/lib/work-country";
 
 export type FxDifferenceReportFilters = {
   weekFrom?: string;
@@ -17,6 +18,7 @@ export type FxDifferenceReportFilters = {
   customerId?: string;
   paymentQuery?: string;
   orderQuery?: string;
+  workCountry?: string | null;
 };
 
 export function fxDifferenceDefaultDateRange(weekFrom?: string, weekTo?: string): { dateFrom: string; dateTo: string } {
@@ -179,7 +181,7 @@ export function fxDifferenceReportSheet(
     row.differenceUsd,
   ]);
   return [
-    ["הפרשי שער מט״ח"],
+    [`הפרשי שער מט״ח${filters.workCountry ? ` — ${workEnvironmentLabelHe(filters.workCountry)}` : ""}`],
     ["משבוע", filters.weekFrom ?? ""],
     ["עד שבוע", filters.weekTo ?? ""],
     ["מתאריך", filters.dateFrom ?? ""],
@@ -247,7 +249,7 @@ export function fxDifferenceReportPdfHtml(
   </style>
 </head>
 <body>
-  <h1>WEGO DELIVER — הפרשי שער מט״ח</h1>
+  <h1>WEGO DELIVER — הפרשי שער מט״ח${filters.workCountry ? ` — ${escapeHtml(workEnvironmentLabelHe(filters.workCountry))}` : ""}</h1>
   <p>${escapeHtml(range || "כל התנועות")}</p>
   <div class="cards">
     <div class="card">סה״כ הפרשים חיוביים<strong>${escapeHtml(money(summary.positiveIls, "ILS"))}</strong></div>

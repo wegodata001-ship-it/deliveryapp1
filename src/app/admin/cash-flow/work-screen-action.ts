@@ -5,7 +5,8 @@ import { isAdminUser, requireAuth, userHasAnyPermission } from "@/lib/admin-auth
 import { loadSimpleCashFlowAction } from "@/app/admin/cash-flow/simple-cash-flow-action";
 import { cancelWorkScreen, persistWorkScreen } from "@/lib/flow-control/work-screen-persist";
 import { invalidateFlowWeekLoadCache } from "@/lib/flow-control/flow-week-load-cache";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+import type { WorkCountryCode } from "@/lib/work-country";
 import { getAhWeekRange } from "@/lib/weeks/ah-week";
 import { availableBeforeWork, type WorkSideDraft } from "@/lib/flow-control/work-screen-plan";
 
@@ -24,13 +25,15 @@ export async function saveSimpleWorkAction(input: {
   expectedRevision: string;
   ps: WorkSideDraft;
   il: WorkSideDraft;
+  workCountry?: WorkCountryCode | string | null;
 }): Promise<{ ok: boolean; error?: string; revision?: string }> {
   const auth = await requireWriter();
   if (!auth.ok) return auth;
   const week = input.week.trim();
   const range = getAhWeekRange(week);
   if (!range) return { ok: false, error: "שבוע לא תקין" };
-  const loaded = await loadSimpleCashFlowAction(week);
+  const scope = requireExplicitCountryScope(input.workCountry);
+  const loaded = await loadSimpleCashFlowAction(week, scope.workCountry);
   if (!loaded.ok) return loaded;
   if (loaded.data.revision !== input.expectedRevision) {
     return { ok: false, error: "השבוע השתנה אחרי הטעינה. רעננו את המסך ושמרו שוב." };
@@ -47,26 +50,29 @@ export async function saveSimpleWorkAction(input: {
       ilAvailableIls: available.il.ils + input.ps.transferIls,
       userId: auth.me.id,
       userName: auth.me.fullName ?? auth.me.email ?? null,
+      workCountry: scope.workCountry,
     });
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "שמירת מסך העבודה נכשלה" };
   }
-  invalidateFlowWeekLoadCache(week, DEFAULT_WORK_COUNTRY);
+  invalidateFlowWeekLoadCache(week, scope.workCountry);
   revalidatePath("/admin/cash-flow");
-  const fresh = await loadSimpleCashFlowAction(week);
+  const fresh = await loadSimpleCashFlowAction(week, scope.workCountry);
   return { ok: true, revision: fresh.ok ? fresh.data.revision : loaded.data.revision };
 }
 
 export async function cancelSimpleWorkAction(input: {
   week: string;
   expectedRevision: string;
+  workCountry?: WorkCountryCode | string | null;
 }): Promise<{ ok: boolean; error?: string; revision?: string }> {
   const auth = await requireWriter();
   if (!auth.ok) return auth;
   const week = input.week.trim();
   const range = getAhWeekRange(week);
   if (!range) return { ok: false, error: "שבוע לא תקין" };
-  const loaded = await loadSimpleCashFlowAction(week);
+  const scope = requireExplicitCountryScope(input.workCountry);
+  const loaded = await loadSimpleCashFlowAction(week, scope.workCountry);
   if (!loaded.ok) return loaded;
   if (loaded.data.revision !== input.expectedRevision) {
     return { ok: false, error: "השבוע השתנה אחרי הטעינה. רעננו את המסך ושמרו שוב." };
@@ -77,12 +83,13 @@ export async function cancelSimpleWorkAction(input: {
       weekStartYmd: range.from,
       userId: auth.me.id,
       userName: auth.me.fullName ?? auth.me.email ?? null,
+      workCountry: scope.workCountry,
     });
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "ביטול מסך העבודה נכשל" };
   }
-  invalidateFlowWeekLoadCache(week, DEFAULT_WORK_COUNTRY);
+  invalidateFlowWeekLoadCache(week, scope.workCountry);
   revalidatePath("/admin/cash-flow");
-  const fresh = await loadSimpleCashFlowAction(week);
+  const fresh = await loadSimpleCashFlowAction(week, scope.workCountry);
   return { ok: true, revision: fresh.ok ? fresh.data.revision : loaded.data.revision };
 }

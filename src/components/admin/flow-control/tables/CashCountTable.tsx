@@ -17,6 +17,8 @@ import {
   syncAutoTurkey,
 } from "@/components/admin/manager-count/manager-count-utils";
 import { fcNum } from "@/components/admin/flow-control/shared";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 
 export type CashCountTableProps = {
   drill: FlowWeekDrillPayload | null;
@@ -121,6 +123,8 @@ function fmtVal(currency: "ILS" | "USD" | undefined, raw: string): string {
 }
 
 export function CashCountTable({ drill, loading, canEdit, onSaved }: CashCountTableProps) {
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const [form, setForm] = useState<ManagerCountForm>({
     countedCashUsd: "",
     countedCashIls: "",
@@ -168,7 +172,7 @@ export function CashCountTable({ drill, loading, canEdit, onSaved }: CashCountTa
     setSavedOk(false);
     try {
       const payload = syncAutoTurkey(form, drill.flow);
-      const res = await saveManagerCountAction({ week: drill.week, form: payload });
+      const res = await saveManagerCountAction({ week: drill.week, form: payload, workCountry });
       if (!res.ok) {
         alert(res.error ?? "שמירה נכשלה");
         return;
@@ -183,7 +187,7 @@ export function CashCountTable({ drill, loading, canEdit, onSaved }: CashCountTa
 
   const handleFxSaved = async () => {
     if (!drill) return;
-    const data = await getFlowWeekAction(drill.week);
+    const data = await getFlowWeekAction(drill.week, workCountry);
     if (data) {
       setForm(syncAutoTurkey(formFromFlow(data), data));
       setFlowSnap(data);
@@ -204,14 +208,14 @@ export function CashCountTable({ drill, loading, canEdit, onSaved }: CashCountTa
       Math.abs(fcNum(form.commissionIls) - fcNum(drill.flow.commissionIls)) > 0.02;
     if (dirty) {
       const payload = syncAutoTurkey(form, activeFlow ?? drill.flow);
-      const saveRes = await saveManagerCountAction({ week: drill.week, form: payload });
+      const saveRes = await saveManagerCountAction({ week: drill.week, form: payload, workCountry });
       if (!saveRes.ok) {
         alert(saveRes.error ?? "יש לשמור את ספירת הקופה לפני רכישת מט״ח");
         return;
       }
       dispatchCashControlRefresh(drill.week);
     }
-    const data = await getFlowWeekAction(drill.week);
+    const data = await getFlowWeekAction(drill.week, workCountry);
     if (data) {
       setFlowSnap(data);
       setForm(syncAutoTurkey(formFromFlow(data), data));
@@ -317,6 +321,7 @@ export function CashCountTable({ drill, loading, canEdit, onSaved }: CashCountTa
           track="PS"
           saving={saving}
           onClose={() => setFxOpen(false)}
+          workCountry={workCountry}
           onSaved={() => {
             setFxOpen(false);
             void handleFxSaved();

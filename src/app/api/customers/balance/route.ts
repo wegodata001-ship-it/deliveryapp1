@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSessionPayload } from "@/lib/admin-auth";
+import { COUNTRY_SCOPE_REQUIRED_ERROR, requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { perfError, withPerfTimer } from "@/lib/perf-log";
+import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
@@ -26,11 +28,22 @@ export async function GET(req: Request) {
       if (!id) return NextResponse.json(null);
 
       const country = searchParams.get("country");
+      let scopedCountry;
+      try {
+        scopedCountry = requireExplicitCountryScope(country).workCountry;
+      } catch {
+        return NextResponse.json({ error: COUNTRY_SCOPE_REQUIRED_ERROR }, { status: 400 });
+      }
+      const customer = await prisma.customer.findFirst({
+        where: { id, deletedAt: null, countryCode: scopedCountry },
+        select: { id: true },
+      });
+      if (!customer) return NextResponse.json(null);
       const { getCustomerAccountBalances, financialStateFromAccounts } = await import(
         "@/lib/customer-account-balances"
       );
       const { currentCustomerFinancialScopeForWorkCountry } = await import("@/lib/customer-financial-scope");
-      const accounts = await getCustomerAccountBalances(id, currentCustomerFinancialScopeForWorkCountry(country));
+      const accounts = await getCustomerAccountBalances(id, currentCustomerFinancialScopeForWorkCountry(scopedCountry));
       const state = financialStateFromAccounts(accounts);
 
       const payload: CustomerBalancePayload = {

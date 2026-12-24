@@ -17,8 +17,7 @@ import {
 } from "@/lib/customer-commission-movements";
 import { loadPaymentFxDifferenceMovements } from "@/lib/payment-fx-difference-load";
 import { FX_DIFFERENCE_TYPE_LABEL, fxDifferenceReason } from "@/lib/payment-fx-difference";
-import { resolveCountryScopeFromCode } from "@/lib/country-data-scope";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
 
 export type {
   CommissionMovementType,
@@ -160,7 +159,7 @@ export async function buildCustomerCommissionLedger(
     select: { countryCode: true },
   });
   const fxMovements = await loadPaymentFxDifferenceMovements({
-    scope: resolveCountryScopeFromCode(customer?.countryCode ?? DEFAULT_WORK_COUNTRY),
+    scope: requireExplicitCountryScope(customer?.countryCode),
     customerId: cid,
   });
   const fxRows: CommissionMovementRow[] = fxMovements

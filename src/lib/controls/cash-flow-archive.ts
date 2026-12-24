@@ -103,9 +103,10 @@ export async function listCashFlowArchive(weekCode: string): Promise<CashFlowArc
 export async function saveCashFlowArchive(
   weekCode: string,
   user: { id: string; fullName: string | null },
+  workCountry?: string | null,
 ): Promise<SaveCashFlowArchiveResult> {
   const week = weekCode.trim();
-  const amounts = await getCashExportData(week);
+  const amounts = await getCashExportData(week, workCountry);
   const workbook = buildCashControlWorkbook(amounts);
   const pdfBase64 = await renderPdfBase64(amounts);
   const prepared = freezeArchiveSnapshot({

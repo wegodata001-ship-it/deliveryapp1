@@ -14,6 +14,8 @@ import { TableEmpty, TableError, TableSkeleton } from "@/components/ui/data-tabl
 import { balanceAmountClass, balanceToneFromBusinessSigned } from "@/lib/balance-color";
 import { formatMoneyAmount } from "@/lib/money-format";
 import { FileSpreadsheet, FileText, Search } from "lucide-react";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 
 const PAGE_LIMIT = 25;
 const SEARCH_DEBOUNCE_MS = 350;
@@ -60,6 +62,8 @@ import { downloadBase64File, handleSourceTableExportResult } from "@/lib/pdf-exp
 
 export function CustomersSourceTableClient({ initialSearch = "" }: { initialSearch?: string }) {
   const { openWindow } = useAdminWindows();
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const [searchInput, setSearchInput] = useState(initialSearch);
   const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
   const [filters, setFilters] = useState<AdvancedFilters>(EMPTY_FILTERS);
@@ -91,6 +95,7 @@ export function CustomersSourceTableClient({ initialSearch = "" }: { initialSear
       search: debouncedSearch,
       sortKey,
       sortDir,
+      workCountry,
       filters: {
         search: debouncedSearch || undefined,
         code: filters.code || undefined,
@@ -103,7 +108,7 @@ export function CustomersSourceTableClient({ initialSearch = "" }: { initialSear
         toYmd: filters.toYmd || undefined,
       },
     }),
-    [debouncedSearch, sortKey, sortDir, filters],
+    [debouncedSearch, sortKey, sortDir, filters, workCountry],
   );
 
   const runFetch = useCallback(() => {

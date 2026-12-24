@@ -30,6 +30,7 @@ export type CustomersSourceListQuery = {
   sortKey?: string;
   sortDir?: "asc" | "desc";
   filters?: CustomersSourceFilters;
+  workCountry?: string;
 };
 
 export type CustomersSourceRow = {
@@ -242,13 +243,19 @@ type CustomerBalanceAggRow = {
   creditUsd: Prisma.Decimal;
 };
 
-async function fetchBalancesUsdForCustomers(customerIds: string[]): Promise<Map<string, Prisma.Decimal>> {
+async function fetchBalancesUsdForCustomers(
+  customerIds: string[],
+  workCountry: string,
+): Promise<Map<string, Prisma.Decimal>> {
   if (customerIds.length === 0) return new Map();
   const { getCustomerAccountBalancesMany, customerAccountSignedUsd } = await import(
     "@/lib/customer-account-balances"
   );
-  const { currentCustomerFinancialScope } = await import("@/lib/customer-financial-scope");
-  const map = await getCustomerAccountBalancesMany(customerIds, currentCustomerFinancialScope());
+  const { currentCustomerFinancialScopeForWorkCountry } = await import("@/lib/customer-financial-scope");
+  const map = await getCustomerAccountBalancesMany(
+    customerIds,
+    currentCustomerFinancialScopeForWorkCountry(workCountry),
+  );
   const out = new Map<string, Prisma.Decimal>();
   for (const [id, row] of map) {
     out.set(id, new Prisma.Decimal(customerAccountSignedUsd(row).toFixed(2)));
@@ -343,7 +350,7 @@ export async function listCustomersSourceTable(
         select: customerListSelect,
       });
       const rawById = new Map(rawCustomers.map((c) => [c.id, c]));
-      const ssotMap = await fetchBalancesUsdForCustomers(ids);
+      const ssotMap = await fetchBalancesUsdForCustomers(ids, query.workCountry ?? "");
       const rows = ids.map((id) => mapRow({ ...rawById.get(id)!, balanceUsd: ssotMap.get(id) ?? 0 }));
       return { rows, page, limit, hasMore };
     }
@@ -363,7 +370,7 @@ export async function listCustomersSourceTable(
     const slice = hasMore ? raw.slice(0, limit) : raw;
     customersPerfEnd("customers.pagination");
 
-    const balancesMap = await fetchBalancesUsdForCustomers(slice.map((c) => c.id));
+    const balancesMap = await fetchBalancesUsdForCustomers(slice.map((c) => c.id), query.workCountry ?? "");
 
     customersPerfStart("customers.response");
     const rows = slice.map((c) => mapRow({ ...c, balanceUsd: balancesMap.get(c.id) ?? 0 }));
@@ -385,7 +392,7 @@ export async function listCustomersSourceForExport(
     take: maxRows,
     select: customerListSelect,
   });
-  const balancesMap = await fetchBalancesUsdForCustomers(rows.map((c) => c.id));
+  const balancesMap = await fetchBalancesUsdForCustomers(rows.map((c) => c.id), query.workCountry ?? "");
   return rows.map((c) => mapRow({ ...c, balanceUsd: balancesMap.get(c.id) ?? 0 }));
 }
 
@@ -459,6 +466,7 @@ export async function getCustomerSourcePreview(customerId: string): Promise<Cust
         phone: true,
         city: true,
         createdAt: true,
+        countryCode: true,
       },
     });
     if (!cust) return null;
@@ -466,10 +474,10 @@ export async function getCustomerSourcePreview(customerId: string): Promise<Cust
     const { getCustomerAccountBalances, customerAccountSignedUsd } = await import(
       "@/lib/customer-account-balances"
     );
-    const { currentCustomerFinancialScope } = await import("@/lib/customer-financial-scope");
+    const { currentCustomerFinancialScopeForWorkCountry } = await import("@/lib/customer-financial-scope");
     const [orderCount, accounts] = await Promise.all([
-      prisma.order.count({ where: { customerId: id, deletedAt: null } }),
-      getCustomerAccountBalances(id, currentCustomerFinancialScope()),
+      prisma.order.count({ where: { customerId: id, deletedAt: null, countryCode: cust.countryCode } }),
+      getCustomerAccountBalances(id, currentCustomerFinancialScopeForWorkCountry(cust.countryCode)),
     ]);
     const balance = customerAccountSignedUsd(accounts);
 

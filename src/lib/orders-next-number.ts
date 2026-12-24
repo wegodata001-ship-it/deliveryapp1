@@ -4,7 +4,8 @@ import {
   peekNextOrderNumberFromCounter,
   type OrderNumberAllocation,
 } from "@/lib/order-week-counter";
-import { DEFAULT_WORK_COUNTRY, type WorkCountryCode } from "@/lib/work-country";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { type WorkCountryCode } from "@/lib/work-country";
 import { DEFAULT_WEEK_CODE } from "@/lib/work-week";
 
 export type { OrderNumberAllocation };
@@ -12,17 +13,17 @@ export type { OrderNumberAllocation };
 /** מספור רץ לפי מדינה+שבוע — counter table */
 export async function generateNextOrderNumber(
   weekCode: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<OrderNumberAllocation> {
-  return allocateNextOrderNumberFromCounter(weekCode, workCountry);
+  return allocateNextOrderNumberFromCounter(weekCode, requireExplicitCountryScope(workCountry).workCountry);
 }
 
 /** הקצאת מספר חדש לאחר התנגשות — מסנכרן את המונה מול ה-MAX האמיתי בטבלה */
 export async function regenerateOrderNumberAfterCollision(
   weekCode: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<OrderNumberAllocation> {
-  return allocateNextOrderNumberResynced(weekCode, workCountry);
+  return allocateNextOrderNumberResynced(weekCode, requireExplicitCountryScope(workCountry).workCountry);
 }
 
 export function previewOrderNumberAfter(allocation: { orderNumber: string; sequence: number }): string {
@@ -35,9 +36,9 @@ export function previewOrderNumberAfter(allocation: { orderNumber: string; seque
 
 export async function previewNextOrderNumberForWeek(
   weekCode: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<{ weekCode: string; nextOrderNumber: string }> {
   const wc = weekCode.trim() || DEFAULT_WEEK_CODE;
-  const peek = await peekNextOrderNumberFromCounter(wc, workCountry);
+  const peek = await peekNextOrderNumberFromCounter(wc, requireExplicitCountryScope(workCountry).workCountry);
   return { weekCode: wc, nextOrderNumber: peek.orderNumber };
 }

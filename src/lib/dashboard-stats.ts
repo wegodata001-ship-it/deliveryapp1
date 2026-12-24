@@ -8,8 +8,8 @@ import { prisma } from "@/lib/prisma";
 import { formatIlsDisplay } from "@/lib/money-format";
 import { perfError, perfTimeEnd, perfTimeStart, withPerfTimer } from "@/lib/perf-log";
 import { DASHBOARD_HIGH_BALANCE_TAG, DASHBOARD_STATS_TAG } from "@/lib/kpi-cache-tags";
-import { resolveCountryScopeFromCode } from "@/lib/country-data-scope";
-import { DEFAULT_WORK_COUNTRY, type WorkCountryCode } from "@/lib/work-country";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { type WorkCountryCode } from "@/lib/work-country";
 import type { CountryScope } from "@/lib/country-data-scope";
 
 export type DashboardStatsRange = { fromStart: Date; toEnd: Date };
@@ -211,11 +211,12 @@ async function queryUserDashboardAggregates(): Promise<{ registeredUsers: number
 
 /** שאילתה כבדה — Suspense נפרד; לפי מדינת עבודה בלבד. אותו SSOT כמו מסך לקוח. */
 export async function countHighBalanceCustomers(
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<number> {
+  const scope = requireExplicitCountryScope(workCountry);
   return withPerfTimer("dashboard.query.highBalance", async () => {
     const customers = await prisma.customer.findMany({
-      where: { isActive: true, deletedAt: null },
+      where: { isActive: true, deletedAt: null, countryCode: scope.workCountry },
       select: { id: true },
     });
     if (customers.length === 0) return 0;
@@ -235,7 +236,7 @@ export async function countHighBalanceCustomers(
 }
 
 export const getDashboardHighBalanceCount = cache(
-  (workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY): Promise<number> =>
+  (workCountry: WorkCountryCode): Promise<number> =>
     unstable_cache(
       async () => {
         try {
@@ -245,7 +246,7 @@ export const getDashboardHighBalanceCount = cache(
           return 0;
         }
       },
-      ["wego-dashboard-high-balance-v4", workCountry],
+      ["wego-dashboard-high-balance-v4", requireExplicitCountryScope(workCountry).workCountry],
       { revalidate: DASHBOARD_CACHE_SECONDS, tags: [DASHBOARD_HIGH_BALANCE_TAG] },
     )(),
 );
@@ -294,9 +295,10 @@ export async function loadDashboardStatsCore(
 export async function getDashboardStats(
   range: DashboardStatsRange,
   me: AppUser,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<DashboardStats> {
-  const core = await getDashboardStatsCore(range, me, workCountry);
+  const scoped = requireExplicitCountryScope(workCountry).workCountry;
+  const core = await getDashboardStatsCore(range, me, scoped);
   const highBalanceCustomers = await getDashboardHighBalanceCount(workCountry);
   return {
     ...core,
@@ -308,15 +310,16 @@ export const getDashboardStatsCore = cache(
   async (
     range: DashboardStatsRange,
     me: AppUser,
-    workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+    workCountry: WorkCountryCode,
   ): Promise<
     Omit<DashboardStats, "alerts"> & { alerts: Omit<DashboardStats["alerts"], "highBalanceCustomers"> }
   > => {
     const fromIso = range.fromStart.toISOString();
     const toIso = range.toEnd.toISOString();
     const showStaff = isAdminUser(me) || me.permissionKeys.includes("manage_users");
+    const scoped = requireExplicitCountryScope(workCountry).workCountry;
     try {
-      return await getDashboardStatsCached(fromIso, toIso, showStaff, workCountry);
+      return await getDashboardStatsCached(fromIso, toIso, showStaff, scoped);
     } catch (error) {
       perfError("dashboard.getDashboardStatsCore.failed", error);
       return { ...EMPTY_CORE };
@@ -330,13 +333,13 @@ const getDashboardStatsCached = unstable_cache(
       return await loadDashboardStatsCore(
         { fromStart: new Date(fromIso), toEnd: new Date(toIso) },
         showStaff,
-        resolveCountryScopeFromCode(workCountry),
+        requireExplicitCountryScope(workCountry),
       );
     } catch (error) {
       perfError("dashboard.cache.load.failed", error);
       return { ...EMPTY_CORE };
     }
   },
-  ["wego-dashboard-stats-v4"],
+  ["wego-dashboard-stats-v5"],
   { revalidate: DASHBOARD_CACHE_SECONDS, tags: [DASHBOARD_STATS_TAG] },
 );

@@ -230,7 +230,7 @@ type DayBucket = {
  * חישוב "אמור להיות" — זרם מזומן יחיד: קליטות מזומן (Payment עם שיטת CASH)
  * פחות הוצאות קופה (CashExpense), לפי שבוע ומטבע. כולל פירוט לפי יום.
  */
-async function computeExpected(week: string): Promise<{
+async function computeExpected(week: string, workCountry: import("@prisma/client").WorkCountryCode): Promise<{
   expectedIls: Prisma.Decimal;
   expectedUsd: Prisma.Decimal;
   receiptsIls: Prisma.Decimal;
@@ -241,15 +241,15 @@ async function computeExpected(week: string): Promise<{
 }> {
   const [ilsReceipts, usdReceipts, expenses] = await Promise.all([
     prisma.payment.findMany({
-      where: cashControlWeekCashPaymentsWhere(week, "ILS"),
+      where: cashControlWeekCashPaymentsWhere(week, "ILS", workCountry),
       select: { id: true, amountIls: true, intakeDate: true, paymentDate: true, createdAt: true },
     }),
     prisma.payment.findMany({
-      where: cashControlWeekCashPaymentsWhere(week, "USD"),
+      where: cashControlWeekCashPaymentsWhere(week, "USD", workCountry),
       select: { id: true, amountUsd: true, intakeDate: true, paymentDate: true, createdAt: true },
     }),
     prisma.cashExpense.findMany({
-      where: { weekCode: week, status: "ACTIVE" },
+      where: { weekCode: week, status: "ACTIVE", countryCode: workCountry },
       select: { currency: true, amount: true, direction: true, expenseDate: true },
     }),
   ]);
@@ -337,25 +337,32 @@ async function computeExpected(week: string): Promise<{
 }
 
 /** חריגות אמצעי תשלום — לפי שבוע ההזמנה (Order.weekCode), לא לפי שבוע הקליטה. */
-async function computeMethodDeviations(wk: string): Promise<CashMethodDeviationRow[]> {
-  return computeMethodDeviationsLegacy(wk.trim());
+async function computeMethodDeviations(wk: string, workCountry: import("@prisma/client").WorkCountryCode): Promise<CashMethodDeviationRow[]> {
+  return computeMethodDeviationsLegacy(wk.trim(), workCountry);
 }
 
-export async function listCashControlDeviationsAction(week: string) {
+export async function listCashControlDeviationsAction(week: string, workCountry?: string | null) {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) {
     return { rows: [], count: 0 };
   }
-  const rows = await computeCashControlDeviations(week.trim());
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
+  const rows = await computeCashControlDeviations(week.trim(), scope.workCountry);
   return { rows, count: rows.length };
 }
 
-export async function listMethodDeviationsAction(week: string): Promise<CashMethodDeviationPayload> {
+export async function listMethodDeviationsAction(
+  week: string,
+  workCountry?: string | null,
+): Promise<CashMethodDeviationPayload> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) {
     return { rows: [], count: 0, totals: { requiredUsd: "0.00", receivedUsd: "0.00", remainingUsd: "0.00", deviationUsd: "0.00" } };
   }
-  const rows = await computeMethodDeviations(week.trim());
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
+  const rows = await computeMethodDeviations(week.trim(), scope.workCountry);
   let required = 0;
   let received = 0;
   let remaining = 0;
@@ -436,14 +443,19 @@ export type PaymentsControlPayload = {
   reconciliation: CashReconciliationSummaryPayload;
 };
 
-export async function getPaymentsControlAction(week: string): Promise<PaymentsControlPayload | null> {
+export async function getPaymentsControlAction(
+  week: string,
+  workCountry?: string | null,
+): Promise<PaymentsControlPayload | null> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return null;
   const wk = week.trim();
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
 
   const [orders, deviations, allDeviations] = await Promise.all([
     prisma.order.findMany({
-      where: { weekCode: wk, deletedAt: null, status: { not: "DEBT_WITHDRAWAL" } },
+      where: { weekCode: wk, deletedAt: null, status: { not: "DEBT_WITHDRAWAL" }, countryCode: scope.workCountry },
       orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
       select: {
         id: true,
@@ -461,8 +473,8 @@ export async function getPaymentsControlAction(week: string): Promise<PaymentsCo
         paymentBreakdown: { select: { paymentMethod: true, amount: true, currency: true } },
       },
     }),
-    computeMethodDeviations(wk),
-    computeCashControlDeviations(wk),
+    computeMethodDeviations(wk, scope.workCountry),
+    computeCashControlDeviations(wk, scope.workCountry),
   ]);
 
   const orderIds = orders.map((o) => o.id);
@@ -523,7 +535,7 @@ export async function getPaymentsControlAction(week: string): Promise<PaymentsCo
   });
 
   const payRows = await prisma.payment.findMany({
-    where: cashControlWeekPaymentsWhere(wk),
+    where: cashControlWeekPaymentsWhere(wk, scope.workCountry),
     orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
     select: {
       id: true,
@@ -541,7 +553,7 @@ export async function getPaymentsControlAction(week: string): Promise<PaymentsCo
     },
   });
   const reconPayRows = await prisma.payment.findMany({
-    where: cashControlWeekReconciliationPaymentsWhere(wk),
+    where: cashControlWeekReconciliationPaymentsWhere(wk, scope.workCountry),
     select: {
       id: true,
       paymentCode: true,
@@ -591,13 +603,15 @@ export async function getPaymentsControlAction(week: string): Promise<PaymentsCo
   };
 }
 
-export async function getCashDashboardAction(week: string): Promise<CashDashboard | null> {
+export async function getCashDashboardAction(week: string, workCountry?: string | null): Promise<CashDashboard | null> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return null;
   const wk = week.trim();
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
 
-  const exp = await computeExpected(wk);
-  const allDeviations = await computeCashControlDeviations(wk);
+  const exp = await computeExpected(wk, scope.workCountry);
+  const allDeviations = await computeCashControlDeviations(wk, scope.workCountry);
   const devByDay = new Map<string, number>();
   for (const d of allDeviations) {
     if (!d.intakeDateKey) continue;
@@ -646,6 +660,7 @@ export async function listCashDetailAction(
   week: string,
   currency: CashCurrency,
   filterDay?: string,
+  workCountry?: string | null,
 ): Promise<CashDetailPayload> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) {
@@ -653,9 +668,11 @@ export async function listCashDetailAction(
   }
   const wk = week.trim();
   const day = filterDay?.trim() || null;
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
 
   const payments = await prisma.payment.findMany({
-    where: cashControlWeekCashPaymentsWhere(wk, currency),
+    where: cashControlWeekCashPaymentsWhere(wk, currency, scope.workCountry),
     select: {
       id: true,
       paymentCode: true,
@@ -799,9 +816,12 @@ export async function saveCashExpenseAction(input: {
   reason: CashExpenseReason;
   notes?: string;
   expenseDate?: string;
+  workCountry?: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return { ok: false, error: "אין הרשאה" };
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(input.workCountry);
 
   const persisted = resolveCreateCashMovement({ amount: input.amount });
   if (!persisted.ok) return { ok: false, error: persisted.error };
@@ -811,6 +831,7 @@ export async function saveCashExpenseAction(input: {
 
   await prisma.cashExpense.create({
     data: {
+      countryCode: scope.workCountry,
       weekCode: period.weekCode || input.week.trim() || null,
       currency: input.currency === "USD" ? "USD" : "ILS",
       amount: dec(persisted.amount),
@@ -826,13 +847,14 @@ export async function saveCashExpenseAction(input: {
     userId: me.id,
     reason: "cash_expense_created",
     trigger: "saveCashExpenseAction",
+    workCountry: scope.workCountry,
   });
 
   revalidatePath("/admin/cash-control");
   return { ok: true };
 }
 
-export async function listCashExpensesAction(week: string): Promise<
+export async function listCashExpensesAction(week: string, workCountry?: string | null): Promise<
   {
     id: string;
     expenseDate: string;
@@ -845,9 +867,11 @@ export async function listCashExpensesAction(week: string): Promise<
 > {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return [];
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
   const [rows, reasonLabels] = await Promise.all([
     prisma.cashExpense.findMany({
-      where: { weekCode: week.trim(), status: "ACTIVE" },
+      where: { weekCode: week.trim(), status: "ACTIVE", countryCode: scope.workCountry },
       orderBy: { expenseDate: "desc" },
       include: { createdBy: { select: { fullName: true } } },
     }),
@@ -869,7 +893,7 @@ export async function cancelCashExpenseAction(id: string): Promise<{ ok: boolean
   if (!userHasAnyPermission(me, READ_PERMS)) return { ok: false };
   const existing = await prisma.cashExpense.findUnique({
     where: { id },
-    select: { weekCode: true },
+    select: { weekCode: true, countryCode: true },
   });
   await prisma.cashExpense.update({ where: { id }, data: { status: "CANCELLED" } });
   await invalidateWeekBalanceIfBalanced({
@@ -877,6 +901,7 @@ export async function cancelCashExpenseAction(id: string): Promise<{ ok: boolean
     userId: me.id,
     reason: "cash_expense_cancelled",
     trigger: "cancelCashExpenseAction",
+    workCountry: existing?.countryCode,
   });
   revalidatePath("/admin/cash-control");
   return { ok: true };
@@ -887,17 +912,21 @@ export async function saveCashCountAction(input: {
   countedIls: number | string;
   countedUsd: number | string;
   notes?: string;
+  workCountry?: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return { ok: false, error: "אין הרשאה" };
 
   const wk = input.week.trim();
-  const exp = await computeExpected(wk);
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope((input as { workCountry?: string | null }).workCountry);
+  const exp = await computeExpected(wk, scope.workCountry);
   const countedIls = dec(input.countedIls);
   const countedUsd = dec(input.countedUsd);
 
   await prisma.cashCount.create({
     data: {
+      countryCode: scope.workCountry,
       weekCode: wk || null,
       expectedIls: exp.expectedIls,
       expectedUsd: exp.expectedUsd,
@@ -915,11 +944,13 @@ export async function saveCashCountAction(input: {
   return { ok: true };
 }
 
-export async function listCashCountsAction(week?: string): Promise<CashCountRow[]> {
+export async function listCashCountsAction(week?: string, workCountry?: string | null): Promise<CashCountRow[]> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return [];
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
   const rows = await prisma.cashCount.findMany({
-    where: week?.trim() ? { weekCode: week.trim() } : {},
+    where: { countryCode: scope.workCountry, ...(week?.trim() ? { weekCode: week.trim() } : {}) },
     orderBy: { countedAt: "desc" },
     take: 50,
     include: {

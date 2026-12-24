@@ -168,6 +168,7 @@ export async function getCustomerBalancesReport(filters: CustomerBalancesReportF
   const countryEnum = filters.sourceCountry?.trim()
     ? normalizeOrderSourceCountry(filters.sourceCountry.trim())
     : null;
+  if (!countryEnum) throw new Error("דוח יתרות לקוחות דורש מדינה");
   const toYmd = filters.dateTo?.trim() || "";
   const fromYmd = filters.dateFrom?.trim() || "";
   const looksUnbounded = !toYmd || (to && to.getFullYear() >= 2900);

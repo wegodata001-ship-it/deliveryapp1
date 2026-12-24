@@ -25,8 +25,8 @@ describe("master audit replay — 102 / 105 / 106", () => {
       return;
     }
     const [ssot, ledger, fees] = await Promise.all([
-      getCustomerAccountBalances(customer.id),
-      buildCustomerAccountLedger({ customerId: customer.id }),
+      getCustomerAccountBalances(customer.id, { sourceCountry: "TURKEY" }),
+      buildCustomerAccountLedger({ customerId: customer.id, sourceCountry: "TURKEY" }),
       buildCustomerCommissionLedger(customer.id),
     ]);
     assert.equal(Number(ledger.rows.at(-1)?.balanceUsd), ssot.openDebtUsd);
@@ -43,7 +43,7 @@ describe("master audit replay — 102 / 105 / 106", () => {
       return;
     }
     const [ssot, fees] = await Promise.all([
-      getCustomerAccountBalances(customer.id),
+      getCustomerAccountBalances(customer.id, { sourceCountry: "TURKEY" }),
       buildCustomerCommissionLedger(customer.id),
     ]);
     assert.equal(fees.currentBalanceUsd, ssot.commissionBalanceUsd);
@@ -58,8 +58,8 @@ describe("master audit replay — 102 / 105 / 106", () => {
       return;
     }
     const [ssot, ledger, fees] = await Promise.all([
-      getCustomerAccountBalances(customer.id),
-      buildCustomerAccountLedger({ customerId: customer.id }),
+      getCustomerAccountBalances(customer.id, { sourceCountry: "TURKEY" }),
+      buildCustomerAccountLedger({ customerId: customer.id, sourceCountry: "TURKEY" }),
       buildCustomerCommissionLedger(customer.id),
     ]);
     assert.equal(Number(ledger.openDebtUsd), ssot.openDebtUsd);

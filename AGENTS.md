@@ -1,5 +1,24 @@
 # WEGO DELIVER
 
+## COUNTRY ISOLATION — NON-NEGOTIABLE RULE
+
+Every country is an independent business and financial environment.
+
+All country-dependent financial operations must be explicitly scoped by country.
+
+Cross-country payment allocations, balance calculations, commission offsets, cashflow movements and financial aggregation are strictly forbidden unless an explicitly authorized business operation defines otherwise.
+
+Country isolation must be enforced at the backend, database query, service, calculation, cache and UI levels.
+
+Any future change must preserve country isolation and pass the Country Isolation Regression Tests.
+
+- Source of truth: `CountryScope` and `requireExplicitCountryScope` in `src/lib/country-data-scope.ts`.
+- Work countries: `TR` Turkey, `CN` China, `AE` UAE. `CH` normalizes to `CN`.
+- `DEFAULT_WORK_COUNTRY` may restore navigation only. Financial calculations, queries, saves, caches, and exports require an explicit country.
+- The same customer has separate books in each country. Credit in one country does not close debt in another.
+- Fixture regression: `npm run qa:country`. A failure blocks `next build` through `prebuild`.
+- Do not rebuild the country mechanism, split the database, change Prisma for this rule, or auto-assign a country to historical rows.
+
 ## Customer net balance
 
 The payment-intake card is **יתרת לקוח**. It shows the customer's real net balance after the draft payment, including debt and credit.

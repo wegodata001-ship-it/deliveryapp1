@@ -28,10 +28,11 @@ export async function POST(req: Request): Promise<Response> {
     if (!userHasAnyPermission(me, READ_PERMS)) {
       return NextResponse.json({ ok: false, error: "אין הרשאה" }, { status: 403 });
     }
-    const body = (await req.json().catch(() => null)) as { week?: unknown } | null;
+    const body = (await req.json().catch(() => null)) as { week?: unknown; workCountry?: unknown } | null;
     const week = typeof body?.week === "string" ? body.week.trim() : "";
     if (!week) return NextResponse.json({ ok: false, error: "שבוע חסר" }, { status: 400 });
-    const saved = await saveCashFlowArchive(week, { id: me.id, fullName: me.fullName });
+    const workCountry = typeof body?.workCountry === "string" ? body.workCountry : null;
+    const saved = await saveCashFlowArchive(week, { id: me.id, fullName: me.fullName }, workCountry);
     return NextResponse.json({ ok: true, ...saved });
   } catch (error) {
     console.error("[cash-flow-archive] save failed", error);

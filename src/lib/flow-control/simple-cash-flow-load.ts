@@ -52,6 +52,7 @@ function fxForJson(raw: Prisma.JsonValue | null): SimpleFx[] {
     commissionIls: Number(row.commissionIls) || 0,
     remainderBankIls: Number(row.remainderBankIls) || 0,
     note: row.note ?? null,
+    turkeyTransferId: row.turkeyTransferId ?? null,
   }));
 }
 
@@ -62,7 +63,8 @@ function turkeyDto(row: {
   currency: string;
   amount: Prisma.Decimal;
   reference: string | null;
-}): TurkeyTransferMovementDto {
+  metadata?: Prisma.JsonValue | null;
+}): TurkeyTransferMovementDto & { metadata?: SimpleTurkey["metadata"] } {
   const amount = Number(row.amount);
   const type = row.type as TurkeyTransferMovementDto["type"];
   const currency = (row.currency === "ILS" ? "ILS" : "USD") as TurkeyTransferMovementDto["currency"];
@@ -80,16 +82,34 @@ function turkeyDto(row: {
     createdByName: null,
     createdAtIso: "",
     createdAtDisplay: "",
+    metadata: turkeyAssignment(row.metadata),
   };
 }
 
-function turkeyFact(row: TurkeyTransferMovementDto): SimpleTurkey {
+function turkeyAssignment(raw: Prisma.JsonValue | null | undefined): SimpleTurkey["metadata"] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  const assignedFxIds = Array.isArray(value.assignedFxIds)
+    ? value.assignedFxIds.map((id) => String(id)).filter(Boolean)
+    : undefined;
+  return {
+    assignedFxIds,
+    assignedFxUsd: Number.isFinite(Number(value.assignedFxUsd)) ? Number(value.assignedFxUsd) : undefined,
+    assignedCommissionUsd: Number.isFinite(Number(value.assignedCommissionUsd))
+      ? Number(value.assignedCommissionUsd)
+      : undefined,
+    fromUsd: Number.isFinite(Number(value.fromUsd)) ? Number(value.fromUsd) : undefined,
+  };
+}
+
+function turkeyFact(row: TurkeyTransferMovementDto & { metadata?: SimpleTurkey["metadata"] }): SimpleTurkey {
   return {
     id: row.id,
     type: row.type,
     currency: row.currency === "ILS" ? "ILS" : "USD",
     amount: row.amount,
     reference: row.reference,
+    metadata: row.metadata ?? null,
   };
 }
 
@@ -130,9 +150,9 @@ export async function loadSimpleWeekFacts(
       : Promise.resolve([]),
     turkeyCodes.length
       ? prisma.turkeyTransferMovement.findMany({
-          where: { countryCode: "TR", weekCode: { in: turkeyCodes } },
+          where: { countryCode: scope.workCountry, weekCode: { in: turkeyCodes } },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-          select: { id: true, weekCode: true, type: true, currency: true, amount: true, reference: true },
+          select: { id: true, weekCode: true, type: true, currency: true, amount: true, reference: true, metadata: true },
         })
       : Promise.resolve([]),
   ]);
@@ -202,7 +222,7 @@ export async function loadCumulativeTurkeySettlement(week: string, scope: Countr
       select: { weekCode: true, totalUsd: true, amountUsd: true, commissionUsd: true },
     }),
     prisma.turkeyTransferMovement.findMany({
-      where: { countryCode: "TR", weekCode: { in: history } },
+      where: { countryCode: scope.workCountry, weekCode: { in: history } },
       select: { id: true, weekCode: true, type: true, currency: true, amount: true, reference: true },
     }),
   ]);

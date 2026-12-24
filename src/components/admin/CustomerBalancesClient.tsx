@@ -252,14 +252,15 @@ export type BalancesSearchDraft = {
   showBalanced: boolean;
 };
 
-function defaultBalancesFilters(): BalancesFiltersState {
+function defaultBalancesFilters(sp?: URLSearchParams): BalancesFiltersState {
   const weekCode = ACTIVE_WORK_WEEK_CODE;
+  const workCountry = sp ? resolveWorkCountryFromSearchParams(sp) : DEFAULT_WORK_COUNTRY;
   return {
     weekCode,
     toYmd: balancesSnapshotToYmd(weekCode),
     rangeFromYmd: "",
     rangeToYmd: "",
-    sourceCountry: orderCountryCodeForWorkCountry(DEFAULT_WORK_COUNTRY),
+    sourceCountry: orderCountryCodeForWorkCountry(workCountry),
     sort: "balance_desc",
   };
 }
@@ -294,7 +295,7 @@ function parseStructuralFromSearchParams(sp: URLSearchParams): BalancesFiltersSt
 function initialBalancesFilters(sp: URLSearchParams): BalancesFiltersState {
   const parsed = parseStructuralFromSearchParams(sp);
   if (parsed.weekCode) return parsed;
-  return defaultBalancesFilters();
+  return defaultBalancesFilters(sp);
 }
 
 export function CustomerBalancesClient({

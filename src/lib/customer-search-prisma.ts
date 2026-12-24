@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { DEFAULT_WORK_COUNTRY, normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
+import { normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
 import { primaryCustomerDisplayName } from "@/lib/customer-names";
 import type { CustomerSearchRow } from "@/app/admin/capture/actions";
 import {
@@ -63,7 +63,9 @@ function toSearchRow(r: CustomerSearchDbRow): CustomerSearchRow {
 }
 
 function resolveSearchWorkCountry(workCountry?: string | null): WorkCountryCode {
-  return normalizeWorkCountryCode(workCountry) ?? DEFAULT_WORK_COUNTRY;
+  const wc = normalizeWorkCountryCode(workCountry);
+  if (!wc) throw new Error("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+  return wc;
 }
 
 function baseWhere(workCountry?: string | null, countryScoped = true): Prisma.CustomerWhereInput {

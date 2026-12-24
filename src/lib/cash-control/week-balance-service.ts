@@ -26,14 +26,17 @@ export {
 export async function loadWeekBalanceState(
   weekCode: string,
   aggregates?: CashControlWeekAggregates | null,
+  workCountry?: import("@/lib/work-country").WorkCountryCode | string | null,
 ): Promise<WeekBalanceStateDto | null> {
   const wk = weekCode.trim();
-  const agg = aggregates ?? (await loadCashControlWeekAggregates(wk));
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
+  const agg = aggregates ?? (await loadCashControlWeekAggregates(wk, scope.workCountry));
   const snapshot = computeWeekBalanceSnapshot(agg);
   if (!snapshot) return null;
 
   const flow = await prisma.cashWeekFlow.findUnique({
-    where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: wk } },
     include: { weekBalancedBy: { select: { fullName: true, email: true } } },
   });
 
@@ -60,9 +63,12 @@ export async function loadWeekBalanceState(
 export async function confirmWeekBalance(input: {
   weekCode: string;
   userId: string;
+  workCountry?: string | null;
 }): Promise<{ ok: boolean; error?: string; state?: WeekBalanceStateDto }> {
   const wk = input.weekCode.trim();
-  const state = await loadWeekBalanceState(wk);
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(input.workCountry);
+  const state = await loadWeekBalanceState(wk, undefined, scope.workCountry);
   if (!state) return { ok: false, error: "שבוע לא תקין" };
   if (!state.canConfirm) {
     return { ok: false, error: "השבוע אינו מוכן לאיזון — יש לתקן הפרשים לפני אישור" };
@@ -71,9 +77,9 @@ export async function confirmWeekBalance(input: {
   const now = new Date();
   await prisma.$transaction(async (tx) => {
     await tx.cashWeekFlow.upsert({
-      where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+      where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: wk } },
       create: {
-        countryCode: "TR",
+        countryCode: scope.workCountry,
         weekCode: wk,
         weekBalanceStatus: "BALANCED",
         weekBalancedAt: now,
@@ -126,7 +132,7 @@ export async function confirmWeekBalance(input: {
     });
   });
 
-  const next = await loadWeekBalanceState(wk);
+  const next = await loadWeekBalanceState(wk, undefined, scope.workCountry);
   return { ok: true, state: next ?? undefined };
 }
 
@@ -135,16 +141,19 @@ export async function invalidateWeekBalanceIfBalanced(input: {
   userId?: string | null;
   reason: string;
   trigger?: string;
+  workCountry?: string | null;
 }): Promise<void> {
   const wk = input.weekCode?.trim();
   if (!wk) return;
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(input.workCountry);
 
   const flow = await prisma.cashWeekFlow.findUnique({
-    where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: wk } },
   });
   if (!flow || flow.weekBalanceStatus !== "BALANCED") return;
 
-  const aggregates = await loadCashControlWeekAggregates(wk);
+  const aggregates = await loadCashControlWeekAggregates(wk, scope.workCountry);
   const snapshot = computeWeekBalanceSnapshot(aggregates);
   if (!snapshot) return;
 
@@ -152,7 +161,7 @@ export async function invalidateWeekBalanceIfBalanced(input: {
 
   await prisma.$transaction(async (tx) => {
     await tx.cashWeekFlow.update({
-      where: { countryCode_weekCode: { countryCode: "TR", weekCode: wk } },
+      where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: wk } },
       data: {
         weekBalanceStatus: nextStatus,
         weekBalancedAt: null,

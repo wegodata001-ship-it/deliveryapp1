@@ -178,7 +178,7 @@ export function buildTurkeyBalanceResult(params: {
 
 export async function loadTurkeyMovementsUpToWeek(
   weekCode: string,
-  countryCode: import("@/lib/work-country").WorkCountryCode = "TR",
+  countryCode: import("@/lib/work-country").WorkCountryCode,
 ): Promise<TurkeyTransferMovementDto[]> {
   const { prisma } = await import("@/lib/prisma");
   if (typeof prisma.turkeyTransferMovement?.findMany !== "function") {
@@ -231,9 +231,9 @@ export function computeOpeningBalanceBeforeWeek(
 
 export async function loadTurkeyBalanceForWeek(
   weekCode: string,
-  workCountry: import("@/lib/work-country").WorkCountryCode = "TR",
+  workCountry: import("@/lib/work-country").WorkCountryCode,
 ): Promise<TurkeyTransferBalanceResult> {
-  const movements = await loadTurkeyMovementsUpToWeek(weekCode);
+  const movements = await loadTurkeyMovementsUpToWeek(weekCode, workCountry);
   const { prisma } = await import("@/lib/prisma");
   const flow = await prisma.cashWeekFlow.findUnique({
     where: {
@@ -255,8 +255,11 @@ export async function loadTurkeyBalanceForWeek(
   });
 }
 
-export async function getCurrentTurkeyBalanceUsd(weekCode: string): Promise<number> {
-  const balance = await loadTurkeyBalanceForWeek(weekCode);
+export async function getCurrentTurkeyBalanceUsd(
+  weekCode: string,
+  workCountry: import("@/lib/work-country").WorkCountryCode,
+): Promise<number> {
+  const balance = await loadTurkeyBalanceForWeek(weekCode, workCountry);
   return balance.usd.closingBalance;
 }
 
@@ -270,6 +273,7 @@ export async function syncCashCountTurkeyAllocationInTx(
     allocationIls?: number;
     userId: string;
     note?: string | null;
+    workCountry: import("@/lib/work-country").WorkCountryCode;
   },
 ): Promise<void> {
   const wk = params.weekCode.trim();
@@ -302,6 +306,7 @@ async function syncCurrencyAllocationInTx(
     newAmount: number;
     userId: string;
     note?: string | null;
+    workCountry: import("@/lib/work-country").WorkCountryCode;
   },
 ): Promise<void> {
   const existingAlloc = await tx.turkeyTransferMovement.findFirst({
@@ -321,7 +326,7 @@ async function syncCurrencyAllocationInTx(
     },
   });
 
-  const currentBalance = await computeBalanceInTx(tx, params.weekCode, params.currency);
+  const currentBalance = await computeBalanceInTx(tx, params.weekCode, params.currency, params.workCountry);
 
   if (!existingAlloc && params.newAmount <= EPS) return;
 
@@ -331,7 +336,7 @@ async function syncCurrencyAllocationInTx(
       const after = round2(currentBalance + params.newAmount);
       await tx.turkeyTransferMovement.create({
         data: {
-          countryCode: "TR",
+          countryCode: params.workCountry,
           weekCode: params.weekCode,
           cashWeekFlowId: params.cashWeekFlowId,
           type: DbType.CASH_COUNT_ALLOCATION,
@@ -368,7 +373,7 @@ async function syncCurrencyAllocationInTx(
   const after = round2(currentBalance + delta);
   await tx.turkeyTransferMovement.create({
     data: {
-      countryCode: "TR",
+      countryCode: params.workCountry,
       weekCode: params.weekCode,
       cashWeekFlowId: params.cashWeekFlowId,
       type: DbType.CASH_COUNT_ADJUSTMENT,
@@ -397,9 +402,10 @@ async function computeBalanceInTx(
   tx: Prisma.TransactionClient,
   weekCode: string,
   currency: TurkeyTransferCurrency,
+  countryCode: import("@/lib/work-country").WorkCountryCode,
 ): Promise<number> {
   const rows = await tx.turkeyTransferMovement.findMany({
-    where: { countryCode: "TR", currency: currency as DbCurrency },
+    where: { countryCode, currency: currency as DbCurrency },
     select: { type: true, currency: true, amount: true, weekCode: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
@@ -430,12 +436,14 @@ export async function createTurkeyTransferInTx(
     transferDate?: Date;
     /** בקרת תזרים מחשבת יתרה מהזמנות פחות העברות, ולכן מותרת גם יתרת זכות. */
     allowOrdersSettlement?: boolean;
+    metadata?: Prisma.InputJsonValue;
+    workCountry: import("@/lib/work-country").WorkCountryCode;
   },
 ): Promise<{ id: string }> {
   const amount = round2(params.amount);
   if (amount <= EPS) throw new Error("סכום העברה חייב להיות חיובי");
 
-  const currentBalance = await computeBalanceInTx(tx, params.weekCode, params.currency);
+  const currentBalance = await computeBalanceInTx(tx, params.weekCode, params.currency, params.workCountry);
   if (!params.allowOrdersSettlement && amount > currentBalance + EPS) {
     throw new Error("לא ניתן להעביר סכום גדול מהיתרה הממתינה לטורקיה");
   }
@@ -443,7 +451,7 @@ export async function createTurkeyTransferInTx(
   const after = round2(currentBalance - amount);
   const row = await tx.turkeyTransferMovement.create({
     data: {
-      countryCode: "TR",
+      countryCode: params.workCountry,
       weekCode: params.weekCode.trim(),
       type: DbType.TRANSFER_TO_TURKEY,
       currency: params.currency as DbCurrency,
@@ -452,6 +460,7 @@ export async function createTurkeyTransferInTx(
       balanceAfter: new Prisma.Decimal(after.toFixed(4)),
       reference: params.reference?.trim() || null,
       notes: params.notes?.trim() || null,
+      metadata: params.metadata,
       createdById: params.userId,
       createdAt: params.transferDate ?? new Date(),
     },
@@ -500,12 +509,17 @@ export async function reverseTurkeyTransferInTx(
 
   const currency = original.currency as TurkeyTransferCurrency;
   const amount = num(original.amount);
-  const currentBalance = await computeBalanceInTx(tx, original.weekCode, currency);
+  const currentBalance = await computeBalanceInTx(
+    tx,
+    original.weekCode,
+    currency,
+    original.countryCode as import("@/lib/work-country").WorkCountryCode,
+  );
   const after = round2(currentBalance + amount);
 
   await tx.turkeyTransferMovement.create({
     data: {
-      countryCode: "TR",
+      countryCode: original.countryCode,
       weekCode: original.weekCode,
       type: DbType.TRANSFER_REVERSAL,
       currency: original.currency,

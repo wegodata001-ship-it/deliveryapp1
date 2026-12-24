@@ -33,8 +33,7 @@ import {
 import { loadTurkeyBalanceForWeek } from "@/lib/flow-control/turkey-transfer-balance-service";
 import type { FlowWeekPayload } from "@/app/admin/cash-flow/flow-types";
 import type { WorkCountryCode } from "@/lib/work-country";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
-import { resolveCountryScopeFromCode, cashExpenseWhereForCountryScope } from "@/lib/country-data-scope";
+import { requireExplicitCountryScope, cashExpenseWhereForCountryScope } from "@/lib/country-data-scope";
 import { buildManagerCountExpectedLines } from "@/lib/flow-control/services/manager-count-expected-service";
 import { getFlowWeekPaymentsCached } from "@/lib/flow-control/flow-week-payments-cache";
 import { cashFlowPerfTimed } from "@/lib/flow-control/cash-flow-perf";
@@ -57,19 +56,20 @@ function formatCounted(
 
 export async function loadFlowWeek(
   week: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<FlowWeekPayload | null> {
   const wk = week.trim();
   const range = getAhWeekRange(wk);
   if (!range) return null;
-  const countryScope = resolveCountryScopeFromCode(workCountry);
+  const countryScope = requireExplicitCountryScope(workCountry);
+  workCountry = countryScope.workCountry;
 
   const [approvedSummary, cashCount, fxPurchases, turkeyAllocationUsd, bankTx, turkeyBalance, expenseRows, payments] =
     await Promise.all([
       cashFlowPerfTimed("cashFlow.openingBalances", () => loadFlowWeekCashCountSummary(wk, workCountry)),
       loadFlowWeekCashCount(wk, workCountry),
-      cashFlowPerfTimed("cashFlow.fxPurchases", () => loadFlowWeekFxPurchases(wk)),
-      loadFlowWeekTurkeyTransfer(wk),
+      cashFlowPerfTimed("cashFlow.fxPurchases", () => loadFlowWeekFxPurchases(wk, workCountry)),
+      loadFlowWeekTurkeyTransfer(wk, workCountry),
       cashFlowPerfTimed("cashFlow.bankBalances", () => loadFlowWeekBankTransactions(wk)),
       loadTurkeyBalanceForWeek(wk, workCountry),
       prisma.cashExpense.findMany({

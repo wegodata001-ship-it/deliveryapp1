@@ -6,6 +6,8 @@ import { fmtDailyMoney } from "@/lib/cash-control-daily";
 import { previewFxPurchaseAction } from "@/app/admin/cash-flow/preview-fx-purchase-action";
 import { getFxPurchaseContextAction } from "@/app/admin/cash-flow/get-fx-purchase-balance-action";
 import { fcNum } from "@/components/admin/flow-control/shared";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 
 export type CurrencyExchangeModalProps = {
   open: boolean;
@@ -38,6 +40,8 @@ export function CurrencyExchangeModal({
   onClose,
   onSave,
 }: CurrencyExchangeModalProps) {
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const [rate, setRate] = useState("");
   const [ilsAmount, setIlsAmount] = useState("");
   const [remainderCash, setRemainderCash] = useState("");
@@ -64,7 +68,7 @@ export function CurrencyExchangeModal({
     if (!open) return;
     let cancelled = false;
     setContextLoading(true);
-    void getFxPurchaseContextAction({ week, track: "PS" }).then((ctx) => {
+    void getFxPurchaseContextAction({ week, track: "PS", workCountry }).then((ctx) => {
       if (!cancelled) {
         setAvailableIls(ctx?.availableIls ?? 0);
         setContextLoading(false);
@@ -86,6 +90,7 @@ export function CurrencyExchangeModal({
         rate: fcNum(rate),
         remainderCashIls: fcNum(remainderCash),
         remainderBankIls: fcNum(remainderBank),
+        workCountry,
       }).then(setPreview);
     }, 200);
     return () => {

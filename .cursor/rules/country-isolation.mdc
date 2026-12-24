@@ -1,0 +1,27 @@
+---
+description: Country isolation is a permanent financial rule for TR, CN, and AE
+alwaysApply: true
+---
+
+# COUNTRY ISOLATION — NON-NEGOTIABLE RULE
+
+Every country is an independent business and financial environment.
+
+All country-dependent financial operations must be explicitly scoped by country.
+
+Cross-country payment allocations, balance calculations, commission offsets, cashflow movements and financial aggregation are strictly forbidden unless an explicitly authorized business operation defines otherwise.
+
+Country isolation must be enforced at the backend, database query, service, calculation, cache and UI levels.
+
+Any future change must preserve country isolation and pass the Country Isolation Regression Tests.
+
+- Work countries are `TR`, `CN`, and `AE`. Source countries are `TURKEY`, `CHINA`, and `UAE`.
+- The existing scope is `CountryScope` in `src/lib/country-data-scope.ts`, with `requireExplicitCountryScope` for financial work.
+- `DEFAULT_WORK_COUNTRY` is only a navigation fallback. A financial read, write, allocation, cache, or export must receive an explicit country.
+- A missing or invalid country stops the action with `CountryScopeError`.
+- The same customer keeps separate orders, payments, debt, credit, and commissions in each country.
+- Cache keys that depend on country include the country code. Ignore a response whose country no longer matches the active country.
+- Reports and exports show the active country name and contain only that country's financial rows.
+- Do not create a second country mechanism, three databases, or a Prisma schema change for this rule.
+- Do not move historical orders or payments between countries, reset balances, or assign a country to unscoped historical rows.
+- Run `npm run qa:country` before a production build. A failing isolation test blocks deploy.

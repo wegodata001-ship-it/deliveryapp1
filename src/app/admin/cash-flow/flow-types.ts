@@ -67,6 +67,8 @@ export type FxPurchaseRecord = {
   remainderBankLabel?: string;
   /** PaymentLocation.id כשזוהה */
   remainderBankAccountId?: string;
+  /** העברת טורקיה ששייכה את הדולרים שנרכשו. ריק = עדיין ממתין להעברה. */
+  turkeyTransferId?: string;
 };
 
 export type FxProfitLossHistoryRow = {

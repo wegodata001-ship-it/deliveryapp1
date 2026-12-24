@@ -14,14 +14,14 @@ import {
   normalizeYmdRangePair,
   parseLocalDate,
 } from "@/lib/work-week";
-import { resolveCountryScopeFromCode } from "@/lib/country-data-scope";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { customerBalancesDataRevision } from "@/lib/customer-balances-revision";
 import { ORDER_COUNTRY_CODES, normalizeOrderSourceCountry, type OrderCountryCode } from "@/lib/order-countries";
 import {
-  DEFAULT_WORK_COUNTRY,
   workCountryFromOrderSourceCountry,
   type WorkCountryCode,
 } from "@/lib/work-country";
+import { currentCustomerFinancialScopeForWorkCountry } from "@/lib/customer-financial-scope";
 import {
   fetchCustomerOpenOrderEnrichment,
   resolveOrderRowHighlight,
@@ -958,9 +958,10 @@ async function listCustomerBalancesActionImpl(
     countryNorm && (ORDER_COUNTRY_CODES as readonly string[]).includes(countryNorm)
       ? (countryNorm as OrderSourceCountry)
       : undefined;
-  const countryScope = resolveCountryScopeFromCode(
-    orderCountryPrisma ? workCountryFromOrderSourceCountry(orderCountryPrisma) : DEFAULT_WORK_COUNTRY,
-  );
+  if (!orderCountryPrisma) {
+    throw new Error("יש לבחור מדינה תקינה לפני חישוב יתרות");
+  }
+  const countryScope = requireExplicitCountryScope(workCountryFromOrderSourceCountry(orderCountryPrisma));
 
   const balancesReportLogBase = {
     week: query.weekCode?.trim() || null,
@@ -1157,19 +1158,19 @@ async function listCustomerBalancesActionImpl(
     ? historicalCustomerFinancialScope({
         cutoffYmd: rangeToYmd,
         fromYmd: rangeFromYmd || null,
-        sourceCountry: orderCountryPrisma ?? null,
+        sourceCountry: orderCountryPrisma,
         orderStatuses: orderStatusList,
         metrics: ssotMetrics,
       })
     : weekNorm && !lifetime
       ? resolveBalancesWeekFinancialScope({
           selectedWeekCode: weekNorm,
-          sourceCountry: orderCountryPrisma ?? null,
+          sourceCountry: orderCountryPrisma,
           orderStatuses: orderStatusList,
           metrics: ssotMetrics,
         }).financial
       : {
-          ...currentCustomerFinancialScope(orderCountryPrisma ?? null),
+          ...currentCustomerFinancialScope(orderCountryPrisma),
           orderStatuses: orderStatusList,
           metrics: ssotMetrics,
         };
@@ -1989,10 +1990,15 @@ export async function getCustomerCommissionResetPreviewAction(input: {
 
   const cid = (input.customerId || "").trim();
   if (!cid) return { ok: false, error: "חסר מזהה לקוח" };
+  const previewCustomer = await prisma.customer.findFirst({
+    where: { id: cid, deletedAt: null },
+    select: { countryCode: true },
+  });
+  if (!previewCustomer?.countryCode) return { ok: false, error: "לקוח לא נמצא" };
 
   const [accounts, built] = await Promise.all([
-    getCustomerAccountBalances(cid),
-    buildCustomerCommissionResetPreview(cid),
+    getCustomerAccountBalances(cid, currentCustomerFinancialScopeForWorkCountry(previewCustomer.countryCode)),
+    buildCustomerCommissionResetPreview(cid, previewCustomer.countryCode),
   ]);
   if (!built) return { ok: false, error: "לקוח לא נמצא" };
 
@@ -2044,10 +2050,15 @@ export async function resetCustomerDebtViaCommissionsAction(input: {
 
   const cid = (input.customerId || "").trim();
   if (!cid) return { ok: false, error: "חסר מזהה לקוח" };
+  const resetCustomer = await prisma.customer.findFirst({
+    where: { id: cid, deletedAt: null },
+    select: { countryCode: true },
+  });
+  if (!resetCustomer?.countryCode) return { ok: false, error: "לקוח לא נמצא" };
 
   const [accounts, built] = await Promise.all([
-    getCustomerAccountBalances(cid),
-    buildCustomerCommissionResetPreview(cid),
+    getCustomerAccountBalances(cid, currentCustomerFinancialScopeForWorkCountry(resetCustomer.countryCode)),
+    buildCustomerCommissionResetPreview(cid, resetCustomer.countryCode),
   ]);
   if (!built) return { ok: false, error: "לקוח לא נמצא" };
 
@@ -2103,7 +2114,10 @@ export async function resetCustomerDebtViaCommissionsAction(input: {
 
   if (!result.ok) return result;
 
-  const afterAccounts = await getCustomerAccountBalances(cid);
+  const afterAccounts = await getCustomerAccountBalances(
+    cid,
+    currentCustomerFinancialScopeForWorkCountry(resetCustomer.countryCode),
+  );
   return {
     ok: true,
     totalResetUsd: result.totalResetUsd,

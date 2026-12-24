@@ -945,6 +945,7 @@ export function parseFxPurchasesJson(raw: unknown): FxPurchaseRecord[] {
       createdByName: o.createdByName != null ? String(o.createdByName) : undefined,
       note: o.note != null ? String(o.note) : undefined,
       createdAt: String(o.createdAt ?? new Date().toISOString()),
+      turkeyTransferId: o.turkeyTransferId != null ? String(o.turkeyTransferId) : undefined,
     });
   }
   return out;

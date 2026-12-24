@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { COMMISSION_POOL_DEBIT_USER_CHOICE } from "@/lib/customer-commission-balance-shared";
 import { COMMISSION_DEBT_CLOSURE_LEDGER_LABEL } from "@/lib/commission-debt-closure";
 import { buildPaymentAdjustmentFeeCreateData } from "@/lib/payment-adjustment-fee";
-import { DEFAULT_WORK_COUNTRY, normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
+import { normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
 import { PAYMENT_RECORD_STATUS_ACTIVE } from "@/lib/payment-record-status-shared";
 
 export type CommissionPoolClosureInput = {
@@ -95,7 +95,11 @@ export async function applyCommissionPoolDebtClosureInTx(
       .join("\n");
     const pay = await tx.payment.create({
       data: {
-        countryCode: (normalizeWorkCountryCode(ctx.payWorkCountry) ?? DEFAULT_WORK_COUNTRY) as WorkCountryCode,
+        countryCode: (() => {
+          const wc = normalizeWorkCountryCode(ctx.payWorkCountry);
+          if (!wc) throw new Error("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+          return wc;
+        })(),
         paymentCode: null,
         paymentNumber: ctx.paymentNumber,
         orderId: input.orderId,
@@ -127,7 +131,11 @@ export async function applyCommissionPoolDebtClosureInTx(
     const now = new Date();
     const pay = await tx.payment.create({
       data: {
-        countryCode: (normalizeWorkCountryCode(order?.countryCode) ?? DEFAULT_WORK_COUNTRY) as WorkCountryCode,
+        countryCode: (() => {
+          const wc = normalizeWorkCountryCode(order?.countryCode);
+          if (!wc) throw new Error("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+          return wc;
+        })(),
         paymentCode: null,
         paymentNumber: null,
         orderId: input.orderId,

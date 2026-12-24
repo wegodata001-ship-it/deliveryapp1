@@ -1,49 +1,39 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyPaymentIntentPlanAction,
   loadPaymentMethodAdjustmentBootstrapAction,
   previewPaymentIntentAutoAdjustmentAction,
 } from "@/app/admin/payments-updated/payment-method-adjustment-actions";
+import { AdminFreeWindowFrame } from "@/components/admin/AdminFreeWindowFrame";
 import type { PaymentBalanceCurrency } from "@/lib/payment-method-captured-balances";
-import { intentsFromDraftPaymentLines } from "@/lib/payment-method-payment-intent";
-import { paymentMethodRequiresIlsOnly, roundMoney2 } from "@/lib/payment-updated";
-import { calculatePaymentIntentDeduction } from "@/lib/payment-intent-vat";
-import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
-import { UsdBalanceIlsGrossText } from "@/components/admin/UsdBalanceIlsGrossText";
+import {
+  AUTO_ADJUST_METHOD_KEYS,
+  autoAdjustDraftsMatchPaymentLines,
+  autoAdjustDraftsToIntents,
+  buildAutoAdjustMethodTable,
+  emptyAutoAdjustDrafts,
+  seedAutoAdjustDraftsFromPaymentLines,
+  summarizeAutoAdjustCapture,
+  type AutoAdjustDraftSeed,
+  type AutoAdjustMethodDraft,
+  type AutoAdjustMethodKey,
+} from "@/lib/payment-method-auto-adjust-seed";
+import { paymentMethodRequiresIlsOnly } from "@/lib/payment-updated";
+import {
+  formatCustomerNetBalanceUsd,
+  projectCustomerNetBalanceUsd,
+} from "@/lib/customer-account-balances-shared";
 import { parsePaymentIntakeDollarRate } from "@/lib/payment-intake-dollar-rate";
 
-const METHOD_CARDS = [
-  {
-    key: "CASH" as const,
-    title: "מזומן",
-    prompt: "כמה הלקוח רוצה לשלם במזומן?",
-  },
-  {
-    key: "BANK_TRANSFER" as const,
-    title: "העברה בנקאית",
-    prompt: "כמה הלקוח רוצה לשלם בהעברה?",
-  },
-  {
-    key: "CREDIT" as const,
-    title: "אשראי",
-    prompt: "כמה הלקוח רוצה לשלם באשראי?",
-  },
-  {
-    key: "CHECK" as const,
-    title: "צ'קים",
-    prompt: "כמה הלקוח רוצה לשלם בצ'ק?",
-  },
-  {
-    key: "OTHER" as const,
-    title: "אחר",
-    prompt: "כמה הלקוח רוצה לשלם באמצעי אחר?",
-  },
-];
-
-type MethodKey = (typeof METHOD_CARDS)[number]["key"];
+const METHOD_TITLES: Record<AutoAdjustMethodKey, string> = {
+  CASH: "מזומן",
+  BANK_TRANSFER: "העברה בנקאית",
+  CREDIT: "אשראי",
+  CHECK: "צ'קים",
+  OTHER: "אחר",
+};
 
 const DEFAULT_REASON =
   "הלקוח רוצה לשלם באמצעי תשלום שונה מהמתוכנן בהזמנות הפתוחות";
@@ -65,19 +55,6 @@ function parseAmount(raw: string): number {
   const n = Number(String(raw).replace(/,/g, "").trim());
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
-
-type DraftPaymentSeed = {
-  usdAmount?: number | "" | null;
-  ilsAmount?: number | "" | null;
-  usdPaymentMethod?: string | null;
-  ilsPaymentMethod?: string | null;
-  paymentMethod?: string | null;
-};
-
-type IntentDraft = {
-  usd: string;
-  ils: string;
-};
 
 type ExcessDestination = "credit" | "commission";
 
@@ -146,8 +123,7 @@ type Props = {
   weekCode: string;
   workCountry: string;
   exchangeRate?: string | null;
-  /** טיוטת תשלום נוכחית מקליטת התשלום — אם קיימת */
-  draftPaymentLines?: DraftPaymentSeed[];
+  draftPaymentLines?: AutoAdjustDraftSeed[];
   onClose: () => void;
   onApplied: (result: {
     adjustmentId: string;
@@ -162,42 +138,9 @@ type Props = {
     existingCommissionUsd: number;
     resultingCommissionUsd: number;
     surplusDisposition: ExcessDestination | null;
+    draftsUnchanged: boolean;
   }) => void | Promise<void | boolean>;
 };
-
-function emptyDrafts(): Record<MethodKey, IntentDraft> {
-  return {
-    CASH: { usd: "", ils: "" },
-    BANK_TRANSFER: { usd: "", ils: "" },
-    CREDIT: { usd: "", ils: "" },
-    CHECK: { usd: "", ils: "" },
-    OTHER: { usd: "", ils: "" },
-  };
-}
-
-function seedFromDraftLines(
-  lines: DraftPaymentSeed[] | undefined,
-  usdRate: number | null,
-): Record<MethodKey, IntentDraft> {
-  const drafts = emptyDrafts();
-  if (!lines?.length) return drafts;
-  const intents = intentsFromDraftPaymentLines(lines);
-  for (const intent of intents) {
-    const key = intent.method as MethodKey;
-    if (!(key in drafts)) continue;
-    if (intent.currency === "ILS" || paymentMethodRequiresIlsOnly(key)) {
-      const ilsAmount =
-        intent.currency === "ILS"
-          ? intent.amountNative
-          : usdRate && usdRate > 0
-            ? roundMoney2(intent.amountNative * usdRate)
-            : intent.amountNative;
-      const prevIls = parseAmount(drafts[key].ils);
-      drafts[key] = { usd: "", ils: String(roundMoney2(prevIls + ilsAmount)) };
-    } else drafts[key] = { ...drafts[key], usd: String(intent.amountNative) };
-  }
-  return drafts;
-}
 
 export function PaymentMethodAutoAdjustModal({
   open,
@@ -213,7 +156,7 @@ export function PaymentMethodAutoAdjustModal({
   onClose,
   onApplied,
 }: Props) {
-  const [drafts, setDrafts] = useState<Record<MethodKey, IntentDraft>>(() => emptyDrafts());
+  const [drafts, setDrafts] = useState<Record<AutoAdjustMethodKey, AutoAdjustMethodDraft>>(() => emptyAutoAdjustDrafts());
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [bootstrapDebt, setBootstrapDebt] = useState(openDebtUsd);
   const [bootstrapCredit, setBootstrapCredit] = useState(creditUsd);
@@ -221,88 +164,41 @@ export function PaymentMethodAutoAdjustModal({
   const [err, setErr] = useState<string | null>(null);
   const [excessDestination, setExcessDestination] = useState<ExcessDestination | null>(null);
   const [excessConfirmed, setExcessConfirmed] = useState(false);
+  const [expanded, setExpanded] = useState<Partial<Record<AutoAdjustMethodKey, boolean>>>({});
   const applyingRef = useRef(false);
+  const autoPreviewRef = useRef(false);
 
-  const rateN = useMemo(() => {
-    return parsePaymentIntakeDollarRate(exchangeRate);
-  }, [exchangeRate]);
-
-  const liveLines = useMemo(() => {
-    return METHOD_CARDS.flatMap((card) => {
-      const draft = drafts[card.key];
-      const rows: Array<{
-        key: string;
-        method: MethodKey;
-        title: string;
-        amount: number;
-        currency: PaymentBalanceCurrency;
-        grossIls: number | null;
-        vatIls: number;
-        netIls: number | null;
-        usd: number | null;
-        active: boolean;
-      }> = [];
-      for (const currency of ["USD", "ILS"] as const) {
-        if (currency === "USD" && paymentMethodRequiresIlsOnly(card.key)) continue;
-        const amount = parseAmount(currency === "USD" ? draft.usd : draft.ils);
-        if (!(amount > 0)) continue;
-        const deduction = calculatePaymentIntentDeduction({
-          amountNative: amount,
-          currency,
-          exchangeRate: rateN,
-          method: card.key,
-        });
-        rows.push({
-          key: `${card.key}-${currency}`,
-          method: card.key,
-          title: card.title,
-          amount,
-          currency,
-          grossIls: currency === "ILS" ? deduction.grossNative : null,
-          vatIls: deduction.vatIls,
-          netIls: currency === "ILS" ? deduction.netNative : null,
-          usd: deduction.amountUsd,
-          active: true,
-        });
-      }
-      return rows;
-    });
-  }, [drafts, rateN]);
+  const rateN = useMemo(() => parsePaymentIntakeDollarRate(exchangeRate), [exchangeRate]);
+  const methodTable = useMemo(
+    () => buildAutoAdjustMethodTable(drafts, draftPaymentLines, rateN),
+    [drafts, draftPaymentLines, rateN],
+  );
+  const captureSummary = useMemo(
+    () => summarizeAutoAdjustCapture(draftPaymentLines, rateN),
+    [draftPaymentLines, rateN],
+  );
 
   const liveTotalUsd = useMemo(() => {
     let total = 0;
-    for (const line of liveLines) {
-      if (!line.active) continue;
-      if (line.usd == null) return null;
-      total += line.usd;
+    for (const row of methodTable) {
+      if (row.netUsd == null) return null;
+      total += row.netUsd;
     }
     return Math.round(total * 100) / 100;
-  }, [liveLines]);
+  }, [methodTable]);
 
-  const hasIls = liveLines.some((line) => line.active && line.currency === "ILS");
+  const receivedUsd = useMemo(
+    () => methodTable.reduce((sum, row) => sum + row.usd, 0),
+    [methodTable],
+  );
+  const receivedIls = useMemo(
+    () => methodTable.reduce((sum, row) => sum + row.ils, 0),
+    [methodTable],
+  );
+  const hasIls = receivedIls > 0;
   const canCompute = liveTotalUsd != null && liveTotalUsd > 0 && (!hasIls || rateN != null);
-  const liveTotals = useMemo(() => {
-    let grossIls = 0;
-    let vatIls = 0;
-    let netIls = 0;
-    let grossUsd = 0;
-    for (const line of liveLines) {
-      if (!line.active) continue;
-      if (line.currency === "ILS") {
-        grossIls += line.grossIls ?? 0;
-        vatIls += line.vatIls;
-        netIls += line.netIls ?? 0;
-      } else {
-        grossUsd += line.amount;
-      }
-    }
-    return {
-      grossIls: Math.round(grossIls * 100) / 100,
-      vatIls: Math.round(vatIls * 100) / 100,
-      netIls: Math.round(netIls * 100) / 100,
-      grossUsd: Math.round(grossUsd * 100) / 100,
-    };
-  }, [liveLines]);
+  const estimatedIls =
+    liveTotalUsd != null && rateN ? Math.round(liveTotalUsd * rateN * 100) / 100 : null;
 
   const draftLinesRef = useRef(draftPaymentLines);
   draftLinesRef.current = draftPaymentLines;
@@ -311,18 +207,21 @@ export function PaymentMethodAutoAdjustModal({
     if (!open) {
       setPreview(null);
       setErr(null);
-      setDrafts(emptyDrafts());
+      setDrafts(emptyAutoAdjustDrafts());
       setExcessDestination(null);
       setExcessConfirmed(false);
+      setExpanded({});
       applyingRef.current = false;
+      autoPreviewRef.current = false;
       return;
     }
 
-    setDrafts(seedFromDraftLines(draftLinesRef.current, rateN));
+    setDrafts(seedAutoAdjustDraftsFromPaymentLines(draftLinesRef.current, rateN));
     setPreview(null);
     setErr(null);
     setExcessDestination(null);
     setExcessConfirmed(false);
+    autoPreviewRef.current = true;
     setBusy("bootstrap");
     void loadPaymentMethodAdjustmentBootstrapAction({
       customerId,
@@ -340,29 +239,16 @@ export function PaymentMethodAutoAdjustModal({
     });
   }, [open, customerId, weekCode, workCountry, rateN]);
 
-  function updateDraft(key: MethodKey, patch: Partial<IntentDraft>) {
+  function updateDraft(key: AutoAdjustMethodKey, patch: Partial<AutoAdjustMethodDraft>) {
     setDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
     setPreview(null);
     setErr(null);
   }
 
-  function buildIntents() {
-    return METHOD_CARDS.flatMap((card) => {
-      const draft = drafts[card.key];
-      const rows = paymentMethodRequiresIlsOnly(card.key)
-        ? [{ method: card.key, currency: "ILS" as const, amountNative: parseAmount(draft.ils) }]
-        : [
-            { method: card.key, currency: "USD" as const, amountNative: parseAmount(draft.usd) },
-            { method: card.key, currency: "ILS" as const, amountNative: parseAmount(draft.ils) },
-          ];
-      return rows.filter((row) => row.amountNative > 0);
-    });
-  }
-
   async function runCompute() {
     setBusy("preview");
     setErr(null);
-    const intents = buildIntents();
+    const intents = autoAdjustDraftsToIntents(drafts);
     const res = await previewPaymentIntentAutoAdjustmentAction({
       customerId,
       weekCode,
@@ -380,6 +266,14 @@ export function PaymentMethodAutoAdjustModal({
     setExcessDestination(null);
     setExcessConfirmed(false);
   }
+
+  useEffect(() => {
+    if (!open || !autoPreviewRef.current || busy === "bootstrap" || preview || !canCompute) return;
+    autoPreviewRef.current = false;
+    void runCompute();
+    // Auto-preview once after the captured amounts are seeded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, busy, preview, canCompute, drafts]);
 
   function backToEdit() {
     setPreview(null);
@@ -403,6 +297,7 @@ export function PaymentMethodAutoAdjustModal({
       existingCommissionUsd: preview.existingCommissionUsd,
       resultingCommissionUsd: preview.resultingCommissionUsd,
       surplusDisposition: preview.hasOverpayment ? excessDestination : null,
+      draftsUnchanged: autoAdjustDraftsMatchPaymentLines(drafts, draftLinesRef.current, rateN),
     };
   }
 
@@ -465,487 +360,343 @@ export function PaymentMethodAutoAdjustModal({
 
   const debt = preview?.openDebtUsd ?? bootstrapDebt ?? openDebtUsd;
   const credit = preview?.existingCreditUsd ?? bootstrapCredit ?? creditUsd;
+  const applyUsd = preview?.totalPayUsd ?? liveTotalUsd ?? 0;
+  const netAfter = projectCustomerNetBalanceUsd({
+    openDebtUsd: debt,
+    availableCreditUsd: credit,
+    applyUsd,
+  });
+  const netTone = netAfter < -0.01 ? "debt" : netAfter > 0.01 ? "credit" : "balanced";
   const customerLabel = customerCode
     ? `${customerName || "—"} #${customerCode}`
     : customerName || "—";
+
   return (
-    <div className="adm-cash-modal-backdrop pm-adjust-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="adm-cash-modal payment-method-adjust-modal payment-method-adjust-modal--paynow"
-        dir="rtl"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="payment-method-adjust-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="payment-method-adjust-modal__head">
-          <div>
-            <h3 id="payment-method-adjust-title">התאמה אוטומטית של אמצעי תשלום</h3>
-            <p>בדיקת התשלום, סגירת החוב וטיפול בעודף לאחר סגירת החוב</p>
-          </div>
-          <button type="button" className="payment-method-adjust-modal__close" aria-label="סגור" onClick={onClose}>
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="payment-method-adjust-modal__body">
-          <div className="pm-paynow-topbar">
-            <div className="pm-paynow-stat">
-              <span>לקוח</span>
-              <strong>{customerLabel}</strong>
-            </div>
-            <div className={debt <= 0.01 ? "pm-paynow-stat pm-paynow-stat--ok" : "pm-paynow-stat"}>
-              <span>חוב פתוח</span>
-              <strong dir="ltr">
-                {fmtUsd(debt)}
-                <UsdBalanceIlsGrossText usd={debt} exchangeRate={rateN ?? 0} className="adm-balances-ils-gross" />
-              </strong>
-            </div>
-            <div className={credit > 0.01 ? "pm-paynow-stat pm-paynow-stat--ok" : "pm-paynow-stat"}>
-              <span>יתרת זכות</span>
-              <strong dir="ltr">{credit > 0.01 ? `+${fmtUsd(credit)}` : fmtUsd(0)}</strong>
-            </div>
-            {rateN ? (
-              <div className="pm-paynow-stat">
-                <span>שער דולר</span>
-                <strong dir="ltr">{rateN.toFixed(4)}</strong>
-              </div>
-            ) : null}
-          </div>
-
-          {!preview ? (
-            <section className="pm-paynow-panel">
-              <h4>כמה הלקוח רוצה לשלם?</h4>
-
-              <div className="pm-paynow-cards">
-                {METHOD_CARDS.map((card) => {
-                  const draft = drafts[card.key];
-                  return (
-                    <article key={card.key} className="pm-paynow-card">
-                      <header>
-                        <strong>{card.title}</strong>
-                        <span>{card.prompt}</span>
-                      </header>
-                      <div className="pm-paynow-card__row">
-                        {paymentMethodRequiresIlsOnly(card.key) ? null : (
-                          <label className="pm-paynow-amount">
-                            <span className="sr-only">סכום דולר {card.title}</span>
-                            <span className="pm-paynow-amount__prefix" aria-hidden>
-                              $
-                            </span>
-                            <input
-                              dir="ltr"
-                              inputMode="decimal"
-                              value={draft.usd}
-                              placeholder="דולר"
-                              disabled={busy != null}
-                              onChange={(e) => updateDraft(card.key, { usd: e.target.value })}
-                            />
-                          </label>
-                        )}
-                        <label className="pm-paynow-amount">
-                          <span className="sr-only">סכום שקל {card.title}</span>
-                          <span className="pm-paynow-amount__prefix" aria-hidden>
-                            ₪
-                          </span>
-                          <input
-                            dir="ltr"
-                            inputMode="decimal"
-                            value={draft.ils}
-                            placeholder="שקל"
-                            disabled={busy != null}
-                            onChange={(e) => updateDraft(card.key, { ils: e.target.value })}
-                          />
-                        </label>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-
-              <div className="pm-paynow-totals">
-                {rateN ? <div dir="ltr">שער דולר: {rateN.toFixed(4)}</div> : null}
-                {liveLines
-                  .filter((line) => line.active)
-                  .map((line) => (
-                    <div key={line.key} className="pm-paynow-totals__line">
-                      <span>{line.title}:</span>
-                      <span dir="ltr">
-                        {fmtMoney(line.currency, line.amount)}
-                        {line.currency === "ILS" && line.usd != null
-                          ? line.vatIls > 0.005
-                            ? ` כולל מע"מ → ${fmtMoney("ILS", line.netIls ?? 0)} נטו → ${fmtUsd(line.usd)}`
-                            : ` → ${fmtUsd(line.usd)}`
-                          : null}
-                        {line.currency === "ILS" && line.usd == null ? " — נדרש שער דולר" : null}
-                      </span>
-                    </div>
-                  ))}
-                {liveTotals.grossIls > 0 ? (
-                  <>
-                    <div className="pm-paynow-totals__line">
-                      <span>סה״כ הלקוח מוסר בשקלים:</span>
-                      <span dir="ltr">{fmtMoney("ILS", liveTotals.grossIls)}</span>
-                    </div>
-                    <div className="pm-paynow-totals__line">
-                      <span>סה״כ מע״מ 18% שנוטרל:</span>
-                      <span dir="ltr">-{fmtMoney("ILS", liveTotals.vatIls)}</span>
-                    </div>
-                    <div className="pm-paynow-totals__line">
-                      <span>סה״כ נטו לפני מע״מ:</span>
-                      <span dir="ltr">{fmtMoney("ILS", liveTotals.netIls)}</span>
-                    </div>
-                  </>
-                ) : null}
-                {liveTotals.grossUsd > 0 ? (
-                  <div className="pm-paynow-totals__line">
-                    <span>סה״כ הלקוח מוסר בדולר:</span>
-                    <span dir="ltr">{fmtMoney("USD", liveTotals.grossUsd)}</span>
-                  </div>
-                ) : null}
-                <div className="pm-paynow-totals__sum">
-                  <span>סה״כ בדולר לקיזוז מהחוב:</span>
-                  <strong dir="ltr">{liveTotalUsd != null ? fmtUsd(liveTotalUsd) : "—"}</strong>
+    <div className="adm-cash-modal-backdrop pm-adjust-backdrop pm-adjust-backdrop--free" role="presentation" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()}>
+        <AdminFreeWindowFrame
+          title="התאמה אוטומטית של אמצעי תשלום"
+          isTop
+          onClose={onClose}
+          storageKey="wego.payment-auto-adjust.window"
+          panelClassName="payment-method-adjust-window"
+          bodyClassName="payment-method-adjust-window__body"
+        >
+          <div className="payment-method-adjust-modal payment-method-adjust-modal--paynow" dir="rtl">
+            <div className="payment-method-adjust-modal__body">
+              <div className="pm-paynow-topbar">
+                <div className="pm-paynow-stat">
+                  <span>לקוח</span>
+                  <strong>{customerLabel}</strong>
                 </div>
-              </div>
-
-              {err ? <p className="payment-method-adjust-modal__err">{err}</p> : null}
-
-              <div className="pm-paynow-compute">
-                <button
-                  type="button"
-                  className="adm-btn adm-btn--primary"
-                  disabled={busy != null || !canCompute}
-                  onClick={() => void runCompute()}
-                >
-                  {busy === "preview" ? "מחשב התאמה..." : "חשב התאמה"}
-                </button>
-              </div>
-            </section>
-          ) : (
-            <section className="pm-paynow-panel pm-paynow-panel--preview">
-              {preview.hasOverpayment ? (
-                <div className="pm-adjust-status pm-adjust-status--overpay">
-                  <strong>תשלום יתר: {fmtUsd(preview.overpaymentUsd)}</strong>
-                  <p>
-                    זוהה תשלום עודף לאחר השוואה באותו מטבע. {fmtUsd(preview.closesDebtUsd)} יוקצו
-                    לסגירת החוב, והעודף יישמר כיתרת זכות או כעמלה לפי הבחירה. השמירה אינה נחסמת.
-                  </p>
-                </div>
-              ) : (
-                <div className="pm-adjust-status pm-adjust-status--info">
-                  <strong>התאמה מוצעת</strong>
-                  <p>המערכת חישבה לפי FIFO אילו הזמנות לעדכן. עדיין לא נשמר שינוי — רק לאחר אישור.</p>
-                </div>
-              )}
-
-              {preview.orderChanges.length > 0 ? (
-              <div className="pm-paynow-table-wrap">
-                <table className="pm-paynow-table">
-                  <thead>
-                    <tr>
-                      <th>הזמנה</th>
-                      <th>סכום פתוח</th>
-                      <th>אמצעי נוכחי</th>
-                      <th>אמצעי חדש</th>
-                      <th>סכום להתאמה</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {preview.orderChanges.map((row) => (
-                      <tr key={row.orderId}>
-                        <td className="pm-paynow-table__order" dir="ltr">
-                          {row.orderNumber}
-                        </td>
-                        <td dir="ltr">{fmtUsd(row.availableUsd)}</td>
-                        <td>{row.fromLabel}</td>
-                        <td>{row.toLabel}</td>
-                        <td dir="ltr" className="pm-paynow-table__move">
-                          {fmtUsd(row.moveUsd)}
-                          {row.partial ? (
-                            <small>
-                              מתוך {fmtUsd(row.availableUsd)}
-                            </small>
-                          ) : null}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              ) : null}
-
-              <div className="pm-adjust-intake">
-                <div className="pm-adjust-intake__head">
-                  <h4>התשלום שהוזן</h4>
-                </div>
-                {preview.intents.map((intent) => (
-                  <div key={`${intent.method}-${intent.currency}`} className="pm-adjust-intake__method">
-                    <span className="pm-adjust-badge">
-                      {PAYMENT_METHOD_LABELS[intent.method] ?? intent.method}
-                    </span>
-                    <div className="pm-adjust-intake__rows">
-                      <div>
-                        <span>סכום שהוזן</span>
-                        <strong dir="ltr">{fmtMoney(intent.currency, intent.amountNative)}</strong>
-                      </div>
-                      {intent.currency === "ILS" ? (
-                        <>
-                          <div>
-                            <span>מע״מ 18%</span>
-                            <strong dir="ltr">-{fmtMoney("ILS", intent.vatIls)}</strong>
-                          </div>
-                          <div>
-                            <span>סכום נטו</span>
-                            <strong dir="ltr">{fmtMoney("ILS", intent.netIls ?? 0)}</strong>
-                          </div>
-                          <div>
-                            <span>שער דולר</span>
-                            <strong dir="ltr">{rateN?.toFixed(4) ?? "—"}</strong>
-                          </div>
-                          <div>
-                            <span>שווי בדולר</span>
-                            <strong dir="ltr">{fmtUsd(intent.amountUsd)}</strong>
-                          </div>
-                        </>
-                      ) : null}
-                      <div className="pm-adjust-intake__rows--total">
-                        <span>התקבל</span>
-                        <strong dir="ltr">{fmtUsd(intent.amountUsd)}</strong>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pm-adjust-kpis">
-                <div className="pm-adjust-kpi pm-adjust-kpi--vat">
-                  <span>מע״מ שנוטרל</span>
-                  <strong dir="ltr">
-                    -{fmtMoney(
-                      "ILS",
-                      preview.intents.reduce((sum, row) => sum + row.vatIls, 0),
-                    )}
-                  </strong>
-                </div>
-                <div className="pm-adjust-kpi pm-adjust-kpi--net">
-                  <span>סכום נטו בשקלים</span>
-                  <strong dir="ltr">
-                    {fmtMoney(
-                      "ILS",
-                      preview.intents.reduce((sum, row) => sum + (row.netIls ?? 0), 0),
-                    )}
-                  </strong>
-                </div>
-                <div className={preview.openDebtUsd <= 0.01 ? "pm-adjust-kpi pm-adjust-kpi--debt is-zero" : "pm-adjust-kpi pm-adjust-kpi--debt"}>
+                <div className={debt <= 0.01 ? "pm-paynow-stat pm-paynow-stat--ok" : "pm-paynow-stat"}>
                   <span>חוב פתוח</span>
-                  <strong dir="ltr">
-                    {fmtUsd(preview.openDebtUsd)}
-                    <UsdBalanceIlsGrossText
-                      usd={preview.openDebtUsd}
-                      exchangeRate={rateN ?? 0}
-                      className="adm-balances-ils-gross"
-                    />
-                  </strong>
+                  <strong dir="ltr">{fmtUsd(debt)}</strong>
                 </div>
-                <div className="pm-adjust-kpi pm-adjust-kpi--offset">
-                  <span>סכום לקיזוז</span>
-                  <strong dir="ltr">{fmtUsd(preview.totalPayUsd)}</strong>
+                <div className={credit > 0.01 ? "pm-paynow-stat pm-paynow-stat--ok" : "pm-paynow-stat"}>
+                  <span>יתרת זכות</span>
+                  <strong dir="ltr">{credit > 0.01 ? `+${fmtUsd(credit)}` : fmtUsd(0)}</strong>
                 </div>
-                {preview.hasOverpayment ? (
-                  <div className="pm-adjust-kpi pm-adjust-kpi--close">
-                    <span>סגירת חוב</span>
-                    <strong dir="ltr">{fmtUsd(preview.closesDebtUsd)}</strong>
-                  </div>
-                ) : (
-                  <div className="pm-adjust-kpi pm-adjust-kpi--debt">
-                    <span>חוב אחרי</span>
-                    <strong dir="ltr">
-                      {fmtUsd(Math.max(0, preview.openDebtUsd - preview.totalPayUsd))}
-                    </strong>
-                  </div>
-                )}
-                {preview.existingCreditUsd > 0.01 ? (
-                  <div className="pm-adjust-kpi pm-adjust-kpi--credit">
-                    <span>יתרת זכות קיימת</span>
-                    <strong dir="ltr">{fmtUsd(preview.existingCreditUsd)}</strong>
+                {rateN ? (
+                  <div className="pm-paynow-stat">
+                    <span>שער דולר</span>
+                    <strong dir="ltr">{rateN.toFixed(4)}</strong>
                   </div>
                 ) : null}
               </div>
 
-              {preview.hasOverpayment ? (
-                <div className="pm-adjust-excess">
-                  <div className="pm-adjust-excess__summary">
-                    <div>
-                      <span>חוב לסגירה</span>
-                      <strong dir="ltr">{fmtUsd(preview.closesDebtUsd)}</strong>
-                    </div>
-                    <div>
-                      <span>התקבל</span>
-                      <strong dir="ltr">{fmtUsd(preview.totalPayUsd)}</strong>
-                    </div>
-                    <div>
-                      <span>עודף לאחר סגירת החוב</span>
-                      <strong dir="ltr">{fmtUsd(preview.overpaymentUsd)}</strong>
-                    </div>
-                  </div>
+              <section className="pm-paynow-panel">
+                <h4>אמצעי התשלום שהוזנו בקליטה</h4>
+                <div className="pm-adjust-table-wrap">
+                  <table className="pm-adjust-capture-table">
+                    <thead>
+                      <tr>
+                        <th>אמצעי תשלום</th>
+                        <th>דולר</th>
+                        <th>שקל</th>
+                        <th>מע״מ</th>
+                        <th>נטו בדולר</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {AUTO_ADJUST_METHOD_KEYS.filter((method) => {
+                        const draft = drafts[method];
+                        return parseAmount(draft.usd) > 0 || parseAmount(draft.ils) > 0;
+                      }).map((method) => {
+                        const draft = drafts[method];
+                        const row = methodTable.find((item) => item.method === method);
+                        const details = row?.details ?? [];
+                        const canExpand = details.length > 1 || details.some((item) => item.checks.length > 0 || item.usdNote || item.ilsNote);
+                        return (
+                          <Fragment key={method}>
+                            <tr>
+                              <td>
+                                <div className="pm-adjust-method-cell">
+                                  <strong>{METHOD_TITLES[method]}</strong>
+                                  {canExpand ? (
+                                    <button
+                                      type="button"
+                                      className="pm-adjust-expand"
+                                      onClick={() => setExpanded((prev) => ({ ...prev, [method]: !prev[method] }))}
+                                    >
+                                      {expanded[method] ? "הסתר פירוט" : `פירוט ${details.length}`}
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </td>
+                              <td>
+                                {paymentMethodRequiresIlsOnly(method) ? (
+                                  <span className="pm-adjust-muted">—</span>
+                                ) : (
+                                  <label className="pm-paynow-amount">
+                                    <span className="sr-only">סכום דולר {METHOD_TITLES[method]}</span>
+                                    <span className="pm-paynow-amount__prefix" aria-hidden>
+                                      $
+                                    </span>
+                                    <input
+                                      dir="ltr"
+                                      inputMode="decimal"
+                                      value={draft.usd}
+                                      placeholder="0.00"
+                                      disabled={busy != null}
+                                      onChange={(e) => updateDraft(method, { usd: e.target.value })}
+                                    />
+                                  </label>
+                                )}
+                              </td>
+                              <td>
+                                <label className="pm-paynow-amount">
+                                  <span className="sr-only">סכום שקל {METHOD_TITLES[method]}</span>
+                                  <span className="pm-paynow-amount__prefix" aria-hidden>
+                                    ₪
+                                  </span>
+                                  <input
+                                    dir="ltr"
+                                    inputMode="decimal"
+                                    value={draft.ils}
+                                    placeholder="0.00"
+                                    disabled={busy != null}
+                                    onChange={(e) => updateDraft(method, { ils: e.target.value })}
+                                  />
+                                </label>
+                              </td>
+                              <td>
+                                {row ? (
+                                  <>
+                                    <div>{row.vatLabel}</div>
+                                    {row.vatIls > 0.005 ? <small dir="ltr">-{fmtMoney("ILS", row.vatIls)}</small> : null}
+                                  </>
+                                ) : (
+                                  <span className="pm-adjust-muted">—</span>
+                                )}
+                              </td>
+                              <td dir="ltr">{row?.netUsd != null ? fmtUsd(row.netUsd) : "—"}</td>
+                            </tr>
+                            {expanded[method]
+                              ? details.map((detail) => (
+                                  <tr key={detail.id} className="pm-adjust-detail-row">
+                                    <td colSpan={5}>
+                                      <div className="pm-adjust-detail">
+                                        <span>
+                                          {detail.usd > 0 ? fmtUsd(detail.usd) : null}
+                                          {detail.usd > 0 && detail.ils > 0 ? " + " : null}
+                                          {detail.ils > 0 ? fmtMoney("ILS", detail.ils) : null}
+                                        </span>
+                                        {detail.checks.length > 0 ? (
+                                          <span>
+                                            צ׳קים:{" "}
+                                            {detail.checks
+                                              .map((check) => `${check.checkNumber || "—"} · ${check.dueDateYmd || "—"} · ${check.amount || "—"}`)
+                                              .join(" | ")}
+                                          </span>
+                                        ) : null}
+                                        {detail.usdNote || detail.ilsNote ? (
+                                          <span>הערה: {detail.usdNote || detail.ilsNote}</span>
+                                        ) : null}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))
+                              : null}
+                          </Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
 
-                  <h4>לאן להעביר את העודף?</h4>
-                  <div className="pm-adjust-excess__destinations" role="radiogroup" aria-label="יעד העודף">
-                    <label className={excessDestination === "credit" ? "is-selected" : undefined}>
-                      <input
-                        type="radio"
-                        name="pm-excess-destination"
-                        checked={excessDestination === "credit"}
-                        disabled={busy != null}
-                        onChange={() => {
-                          setExcessDestination("credit");
-                          setExcessConfirmed(false);
-                          setErr(null);
-                        }}
-                      />
-                      <span>יתרת זכות ללקוח</span>
-                    </label>
-                    <label className={excessDestination === "commission" ? "is-selected" : undefined}>
-                      <input
-                        type="radio"
-                        name="pm-excess-destination"
-                        checked={excessDestination === "commission"}
-                        disabled={busy != null}
-                        onChange={() => {
-                          setExcessDestination("commission");
-                          setExcessConfirmed(false);
-                          setErr(null);
-                        }}
-                      />
-                      <span>הוסף לעמלות</span>
-                    </label>
-                  </div>
+              {preview ? (
+                <section className="pm-paynow-panel pm-paynow-panel--preview">
+                  {preview.hasOverpayment ? (
+                    <div className="pm-adjust-status pm-adjust-status--overpay">
+                      <strong>תשלום יתר: {fmtUsd(preview.overpaymentUsd)}</strong>
+                      <p>
+                        זוהה תשלום עודף לאחר השוואה באותו מטבע. {fmtUsd(preview.closesDebtUsd)} יוקצו
+                        לסגירת החוב, והעודף יישמר כיתרת זכות או כעמלה לפי הבחירה. השמירה אינה נחסמת.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="pm-adjust-status pm-adjust-status--info">
+                      <strong>התאמה מוצעת</strong>
+                      <p>המערכת חישבה לפי FIFO אילו הזמנות לעדכן. עדיין לא נשמר שינוי — רק לאחר אישור.</p>
+                    </div>
+                  )}
 
-                  {excessDestination ? (
-                    <div className="pm-adjust-excess__preview">
-                      <h4>Preview לפני אישור</h4>
-                      <dl>
-                        <div>
-                          <dt>חוב לפני</dt>
-                          <dd dir="ltr">{fmtUsd(preview.openDebtUsd)}</dd>
-                        </div>
-                        <div>
-                          <dt>סה״כ התקבל</dt>
-                          <dd dir="ltr">{fmtUsd(preview.totalPayUsd)}</dd>
-                        </div>
-                        <div>
-                          <dt>נסגר מהחוב</dt>
-                          <dd dir="ltr">{fmtUsd(preview.closesDebtUsd)}</dd>
-                        </div>
-                        <div>
-                          <dt>עודף</dt>
-                          <dd dir="ltr">{fmtUsd(preview.overpaymentUsd)}</dd>
-                        </div>
-                        <div>
-                          <dt>יעד העודף</dt>
-                          <dd>{excessDestination === "credit" ? "יתרת זכות ללקוח" : "עמלות"}</dd>
-                        </div>
-                        <div>
-                          <dt>חוב אחרי</dt>
-                          <dd dir="ltr">{fmtUsd(0)}</dd>
-                        </div>
-                        <div>
-                          <dt>יתרת זכות אחרי</dt>
-                          <dd dir="ltr">
-                            {fmtUsd(
-                              excessDestination === "credit"
-                                ? preview.resultingCreditUsd
-                                : preview.existingCreditUsd,
-                            )}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>עמלות אחרי</dt>
-                          <dd dir="ltr">
-                            {fmtUsd(
-                              excessDestination === "commission"
-                                ? preview.resultingCommissionUsd
-                                : preview.existingCommissionUsd,
-                            )}
-                          </dd>
-                        </div>
-                      </dl>
-                      {preview.existingCreditUsd > 0.01 ? (
-                        <p className="pm-adjust-excess__note">
-                          יתרת זכות קיימת {fmtUsd(preview.existingCreditUsd)} לא נסגרת על החוב הזה —
-                          העודף מתווסף אליה
-                          {excessDestination === "credit"
-                            ? ` ויהיה ${fmtUsd(preview.resultingCreditUsd)}`
-                            : ""}
-                          .
-                        </p>
-                      ) : null}
-                      <div className="pm-adjust-excess__breakdown">
-                        <strong>פירוט העודף לפי אמצעי תשלום</strong>
-                        {preview.methodAllocation
-                          .filter((row) => row.excessUsd > 0.01)
-                          .map((row) => (
-                            <div key={`${row.method}-${row.currency}`}>
-                              <span>{row.label}</span>
-                              <span dir="ltr">{fmtUsd(row.excessUsd)}</span>
-                            </div>
+                  {preview.orderChanges.length > 0 ? (
+                    <div className="pm-paynow-table-wrap">
+                      <table className="pm-paynow-table">
+                        <thead>
+                          <tr>
+                            <th>הזמנה</th>
+                            <th>סכום פתוח</th>
+                            <th>אמצעי נוכחי</th>
+                            <th>אמצעי חדש</th>
+                            <th>סכום להתאמה</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.orderChanges.map((row) => (
+                            <tr key={row.orderId}>
+                              <td className="pm-paynow-table__order" dir="ltr">
+                                {row.orderNumber}
+                              </td>
+                              <td dir="ltr">{fmtUsd(row.availableUsd)}</td>
+                              <td>{row.fromLabel}</td>
+                              <td>{row.toLabel}</td>
+                              <td dir="ltr" className="pm-paynow-table__move">
+                                {fmtUsd(row.moveUsd)}
+                                {row.partial ? <small>מתוך {fmtUsd(row.availableUsd)}</small> : null}
+                              </td>
+                            </tr>
                           ))}
-                      </div>
-                      <label className="pm-adjust-excess__confirm">
-                        <input
-                          type="checkbox"
-                          checked={excessConfirmed}
-                          disabled={busy != null}
-                          onChange={(e) => {
-                            setExcessConfirmed(e.target.checked);
-                            setErr(null);
-                          }}
-                        />
-                        <span>
-                          {excessDestination === "credit"
-                            ? `אני מאשר/ת להעביר ${fmtUsd(preview.overpaymentUsd)} ליתרת זכות`
-                            : `אני מאשר/ת להוסיף ${fmtUsd(preview.overpaymentUsd)} לעמלות`}
-                        </span>
-                      </label>
+                        </tbody>
+                      </table>
                     </div>
                   ) : null}
-                </div>
-              ) : (
-                <p className="pm-adjust-not-payment">
-                  ההתאמה משנה רק אמצעי תשלום מתוכנן בהזמנות. היא אינה תשלום ואינה סוגרת חוב.
-                </p>
-              )}
+
+                  {preview.hasOverpayment ? (
+                    <div className="pm-adjust-excess">
+                      <h4>לאן להעביר את העודף?</h4>
+                      <div className="pm-adjust-excess__destinations" role="radiogroup" aria-label="יעד העודף">
+                        <label className={excessDestination === "credit" ? "is-selected" : undefined}>
+                          <input
+                            type="radio"
+                            name="pm-excess-destination"
+                            checked={excessDestination === "credit"}
+                            disabled={busy != null}
+                            onChange={() => {
+                              setExcessDestination("credit");
+                              setExcessConfirmed(false);
+                              setErr(null);
+                            }}
+                          />
+                          <span>יתרת זכות ללקוח</span>
+                        </label>
+                        <label className={excessDestination === "commission" ? "is-selected" : undefined}>
+                          <input
+                            type="radio"
+                            name="pm-excess-destination"
+                            checked={excessDestination === "commission"}
+                            disabled={busy != null}
+                            onChange={() => {
+                              setExcessDestination("commission");
+                              setExcessConfirmed(false);
+                              setErr(null);
+                            }}
+                          />
+                          <span>הוסף לעמלות</span>
+                        </label>
+                      </div>
+                      {excessDestination ? (
+                        <label className="pm-adjust-excess__confirm">
+                          <input
+                            type="checkbox"
+                            checked={excessConfirmed}
+                            disabled={busy != null}
+                            onChange={(e) => {
+                              setExcessConfirmed(e.target.checked);
+                              setErr(null);
+                            }}
+                          />
+                          <span>
+                            {excessDestination === "credit"
+                              ? `אני מאשר/ת להעביר ${fmtUsd(preview.overpaymentUsd)} ליתרת זכות`
+                              : `אני מאשר/ת להוסיף ${fmtUsd(preview.overpaymentUsd)} לעמלות`}
+                          </span>
+                        </label>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="pm-adjust-not-payment">
+                      ההתאמה משנה רק אמצעי תשלום מתוכנן בהזמנות. היא אינה תשלום ואינה סוגרת חוב.
+                    </p>
+                  )}
+                </section>
+              ) : null}
 
               {err ? <p className="payment-method-adjust-modal__err">{err}</p> : null}
-            </section>
-          )}
-        </div>
+            </div>
 
-        <div className="payment-method-adjust-modal__footer">
-          {!preview ? (
-            <button type="button" className="adm-btn" disabled={busy != null} onClick={onClose}>
-              ביטול
-            </button>
-          ) : (
-            <>
-              <button type="button" className="adm-btn" disabled={busy != null} onClick={backToEdit}>
-                חזרה לעריכה
-              </button>
-              <button
-                type="button"
-                className="adm-btn adm-btn--primary"
-                disabled={
-                  busy === "apply" ||
-                  (Boolean(preview?.hasOverpayment) && (!excessDestination || !excessConfirmed))
-                }
-                onClick={() => void applyAll()}
-              >
-                {busy === "apply" ? "מבצע התאמה..." : "אשר התאמה"}
-              </button>
-            </>
-          )}
-        </div>
+            <div className="pm-adjust-sticky-summary">
+              <div>
+                <span>התקבל בפועל בדולר</span>
+                <strong dir="ltr">{fmtUsd(receivedUsd || captureSummary.receivedUsd)}</strong>
+              </div>
+              <div>
+                <span>התקבל בפועל בשקל</span>
+                <strong dir="ltr">{fmtMoney("ILS", receivedIls || captureSummary.receivedIls)}</strong>
+              </div>
+              <div>
+                <span>סה״כ לסגירת חוב בדולר</span>
+                <strong dir="ltr">{liveTotalUsd != null ? fmtUsd(liveTotalUsd) : "—"}</strong>
+              </div>
+              <div>
+                <span>שווי משוערך בשקלים</span>
+                <strong dir="ltr">{estimatedIls != null ? fmtMoney("ILS", estimatedIls) : "—"}</strong>
+              </div>
+              <div className={`pm-adjust-net pm-adjust-net--${netTone}`}>
+                <span>יתרת לקוח</span>
+                <strong dir="ltr">{formatCustomerNetBalanceUsd(netAfter)}</strong>
+              </div>
+            </div>
+
+            <div className="payment-method-adjust-modal__footer">
+              {!preview ? (
+                <>
+                  <button type="button" className="adm-btn" disabled={busy != null} onClick={onClose}>
+                    ביטול
+                  </button>
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--primary"
+                    disabled={busy != null || !canCompute}
+                    onClick={() => void runCompute()}
+                  >
+                    {busy === "preview" ? "מחשב התאמה..." : "חשב התאמה"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="adm-btn" disabled={busy != null} onClick={backToEdit}>
+                    חזרה לעריכה
+                  </button>
+                  <button
+                    type="button"
+                    className="adm-btn adm-btn--primary"
+                    disabled={
+                      busy === "apply" ||
+                      (Boolean(preview?.hasOverpayment) && (!excessDestination || !excessConfirmed))
+                    }
+                    onClick={() => void applyAll()}
+                  >
+                    {busy === "apply" ? "מבצע התאמה..." : "אשר התאמה"}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </AdminFreeWindowFrame>
       </div>
     </div>
   );

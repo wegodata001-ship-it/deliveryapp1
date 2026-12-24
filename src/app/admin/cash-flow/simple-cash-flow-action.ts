@@ -2,10 +2,8 @@
 
 import { isAdminUser, requireAuth, userHasAnyPermission } from "@/lib/admin-auth";
 import { persistFxPurchase, persistTurkeyActualTransfer } from "@/app/admin/cash-flow/flow-persist-service";
-import { syncIlTurkeyFromSavedWork, syncPsTurkeyFromSavedWork } from "@/lib/flow-control/work-screen-persist";
-import { ilTurkeyUsd, reconstructFromUsd } from "@/lib/flow-control/work-screen-plan";
 import { createCashExpenseAction } from "@/app/admin/cash-expenses/actions";
-import { previewFxPurchaseFromDb } from "@/lib/flow-control/fx-purchase/service";
+import { computeFxRemainderAfterPurchase } from "@/lib/flow-control/flow-calculation-service";
 import { invalidateFlowWeekLoadCache } from "@/lib/flow-control/flow-week-load-cache";
 import { loadSimpleWeekFacts } from "@/lib/flow-control/simple-cash-flow-load";
 import { loadFinanceSettingsSerialized } from "@/lib/financial-settings.server";
@@ -41,12 +39,13 @@ import { prisma } from "@/lib/prisma";
 import {
   cashExpenseWhereForCountryScope,
   mergeOrderWhere,
-  resolveCountryScopeFromCode,
+  mergePaymentWhere,
+  requireExplicitCountryScope,
 } from "@/lib/country-data-scope";
 import { resolveOrderTotalUsd } from "@/lib/order-remaining-debt";
 import { formatAhWeekLabel, getAhWeekRange } from "@/lib/weeks/ah-week";
 import { listAhWeekCodesUpTo, parseAhWeekNumber } from "@/lib/weeks/ah-week-nav";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
+import type { WorkCountryCode } from "@/lib/work-country";
 
 const VIEW_PERMS = ["cashflow.view", "view_payment_control"];
 const WRITE_PERMS = ["cashflow.count.edit", "view_payment_control"];
@@ -78,8 +77,9 @@ export type SimpleCashFlowRange = {
 
 export async function loadSimpleCashFlowAction(
   week: string,
+  workCountry?: WorkCountryCode | string | null,
 ): Promise<{ ok: true; data: SimpleCashFlowSnapshot } | { ok: false; error: string }> {
-  const loaded = await loadSimpleCashFlowRangeAction(week, week);
+  const loaded = await loadSimpleCashFlowRangeAction(week, week, workCountry);
   if (!loaded.ok) return loaded;
   const row = loaded.data.weeks[0];
   if (!row) return { ok: false, error: "לא ניתן לחשב את השבוע" };
@@ -89,6 +89,7 @@ export async function loadSimpleCashFlowAction(
 export async function loadSimpleCashFlowRangeAction(
   fromWeek: string,
   toWeek: string,
+  workCountry?: WorkCountryCode | string | null,
 ): Promise<{ ok: true; data: SimpleCashFlowRange } | { ok: false; error: string }> {
   const me = await requireAuth();
   if (!isAdminUser(me) && !userHasAnyPermission(me, VIEW_PERMS)) {
@@ -104,7 +105,7 @@ export async function loadSimpleCashFlowRangeAction(
   if (fromNumber > toNumber) return { ok: false, error: "טווח השבועות הפוך" };
 
   try {
-    const scope = resolveCountryScopeFromCode(DEFAULT_WORK_COUNTRY);
+    const scope = requireExplicitCountryScope(workCountry);
     const displayCodes: string[] = [];
     for (let n = fromNumber; n <= toNumber; n += 1) {
       const range = getAhWeekRange(`AH-${n}`);
@@ -112,17 +113,21 @@ export async function loadSimpleCashFlowRangeAction(
     }
     const [paymentWeeks, expenseWeeks, flowWeeks, turkeyWeeks, orderRows] = await Promise.all([
       prisma.payment.findMany({
-        where: { weekCode: { not: null } },
+        where: mergePaymentWhere({ weekCode: { not: null } }, scope),
         distinct: ["weekCode"],
         select: { weekCode: true },
       }),
       prisma.cashExpense.findMany({
-        where: { weekCode: { not: null } },
+        where: { ...cashExpenseWhereForCountryScope(scope), weekCode: { not: null } },
         distinct: ["weekCode"],
         select: { weekCode: true },
       }),
-      prisma.cashWeekFlow.findMany({ select: { weekCode: true } }),
+      prisma.cashWeekFlow.findMany({
+        where: { countryCode: scope.workCountry },
+        select: { weekCode: true },
+      }),
       prisma.turkeyTransferMovement.findMany({
+        where: { countryCode: scope.workCountry },
         distinct: ["weekCode"],
         select: { weekCode: true },
       }),
@@ -211,21 +216,28 @@ export async function loadSimpleCashFlowRangeAction(
   }
 }
 
-async function currentWeek(week: string): Promise<SimpleCashFlowSnapshot | null> {
-  const loaded = await loadSimpleCashFlowRangeAction(week, week);
+async function currentWeek(
+  week: string,
+  workCountry?: WorkCountryCode | string | null,
+): Promise<SimpleCashFlowSnapshot | null> {
+  const loaded = await loadSimpleCashFlowRangeAction(week, week, workCountry);
   if (!loaded.ok) return null;
   return loaded.data.weeks[0] ?? null;
 }
 
-async function currentWeekRevision(week: string): Promise<string | null> {
-  return (await currentWeek(week))?.revision ?? null;
+async function currentWeekRevision(
+  week: string,
+  workCountry?: WorkCountryCode | string | null,
+): Promise<string | null> {
+  return (await currentWeek(week, workCountry))?.revision ?? null;
 }
 
 async function rejectStaleRevision(
   week: string,
   expectedRevision: string,
+  workCountry?: WorkCountryCode | string | null,
 ): Promise<{ ok: false; error: string } | { ok: true; row: SimpleCashFlowSnapshot }> {
-  const row = await currentWeek(week);
+  const row = await currentWeek(week, workCountry);
   if (row == null) return { ok: false, error: "לא ניתן לבדוק את השבוע לפני השמירה" };
   if (row.revision !== expectedRevision) {
     return { ok: false, error: "השבוע השתנה אחרי הטעינה. רעננו את המסך ושמרו שוב." };
@@ -242,6 +254,7 @@ export async function saveSimpleFxAction(input: {
   expectedRevision: string;
   fromUsd?: number;
   commissionUsd?: number;
+  workCountry?: WorkCountryCode | string | null;
 }): Promise<{ ok: boolean; error?: string; revision?: string; snapshot?: SimpleCashFlowSnapshot }> {
   const me = await requireAuth();
   if (!isAdminUser(me) && !userHasAnyPermission(me, WRITE_PERMS)) {
@@ -249,102 +262,52 @@ export async function saveSimpleFxAction(input: {
   }
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
-  const rate = input.rate > 0 ? input.rate : ilFxRate(input.purchasedUsd ?? NaN, input.ilsAmount);
+  const purchasedUsd = input.purchasedUsd;
   if (!Number.isFinite(input.ilsAmount) || input.ilsAmount <= 0) {
     return { ok: false, error: "יש להזין סכום שקלים לרכישה" };
   }
-  if (rate == null || rate <= 0) return { ok: false, error: "יש להזין שער המרה" };
-  const loaded = await loadSimpleCashFlowRangeAction(wk, wk);
+  if (purchasedUsd == null || !Number.isFinite(purchasedUsd) || purchasedUsd <= 0) {
+    return { ok: false, error: "יש להזין סכום דולרים שנרכשו בפועל" };
+  }
+  const rate = ilFxRate(purchasedUsd, input.ilsAmount);
+  if (rate == null || rate <= 0) return { ok: false, error: "לא ניתן לחשב את שער הרכישה מהסכומים שהוזנו" };
+  const loaded = await loadSimpleCashFlowRangeAction(wk, wk, input.workCountry);
   const row = loaded.ok ? loaded.data.weeks[0] : null;
   if (!loaded.ok || !row) return { ok: false, error: loaded.ok ? "לא ניתן לחשב את השבוע" : loaded.error };
   if (row.revision !== input.expectedRevision) {
     return { ok: false, error: "השבוע השתנה אחרי הטעינה. רעננו את המסך ושמרו שוב." };
   }
   const availableIls = input.track === "IL" ? row.books.IL_ILS.closing : row.books.PS_ILS.closing;
-  if (input.track !== "PS" && !fxPurchaseWithinBalance(availableIls, input.ilsAmount)) {
-    return { ok: false, error: "רכישת המט\"ח גדולה מיתרת השקלים של אותו ספר" };
+  if (!fxPurchaseWithinBalance(availableIls, input.ilsAmount)) {
+    return {
+      ok: false,
+      error: `רכישת המט"ח גדולה מיתרת השקלים הזמינה בקופת ${input.track}. יתרה זמינה: ${availableIls.toLocaleString("he-IL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₪`,
+    };
   }
-
-  const preview = await previewFxPurchaseFromDb({
-    weekCode: wk,
-    track: input.track,
-    ilsAmount: input.ilsAmount,
-    rate,
-    remainderCashIls: 0,
-    remainderBankIls: 0,
-  });
-  if (!preview) return { ok: false, error: "לא ניתן לחשב את הרכישה" };
 
   const saved = await persistFxPurchase({
     week: wk,
     track: input.track,
     ilsAmount: input.ilsAmount,
     rate,
-    remainderCashIls: Math.max(0, preview.remainderAfter),
+    usdReceived: roundMoney(purchasedUsd),
+    availableIlsOverride: availableIls,
+    remainderCashIls: computeFxRemainderAfterPurchase(availableIls, input.ilsAmount),
     remainderBankIls: 0,
     remainderAction: "CASH",
     note: "בקרת תזרים",
     updatedById: me.id,
     createdByName: me.fullName ?? me.email ?? null,
-    allowOverdraft: input.track === "PS",
+    allowOverdraft: false,
+    workCountry: input.workCountry,
   });
-  if (!saved.ok) return saved;
-  if (input.track === "PS") {
-    const range = getAhWeekRange(wk);
-    const savedCommission = row.work.ps.commissionInTurkey ? row.work.ps.commissionUsd : 0;
-    const fromUsd =
-      input.fromUsd != null && Number.isFinite(input.fromUsd)
-        ? roundMoney(Math.max(0, input.fromUsd))
-        : reconstructFromUsd(row.work.ps.savedTurkeyUsd, row.work.ps.fxUsd, savedCommission);
-    const includedCommission =
-      input.commissionUsd != null && Number.isFinite(input.commissionUsd)
-        ? roundMoney(Math.max(0, input.commissionUsd))
-        : savedCommission;
-    const fresh = await loadSimpleCashFlowRangeAction(wk, wk);
-    const next = fresh.ok ? fresh.data.weeks[0] : null;
-    if (range && next) {
-      try {
-        await syncPsTurkeyFromSavedWork({
-          week: wk,
-          weekStartYmd: range.from,
-          amount: roundMoney(fromUsd + next.work.ps.fxUsd + includedCommission),
-          userId: me.id,
-        });
-      } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : "עדכון העברה לטורקיה PS נכשל" };
-      }
-    }
+  if (!saved.ok) {
+    const error = (saved.error ?? "").replace(/^\[[^\]]+\]\s*/, "").trim();
+    return { ok: false, error: error || "שמירת רכישת המט\"ח נכשלה" };
   }
-  if (input.track === "IL") {
-    const range = getAhWeekRange(wk);
-    const fresh = await loadSimpleCashFlowRangeAction(wk, wk);
-    const next = fresh.ok ? fresh.data.weeks[0] : null;
-    if (range && next) {
-      try {
-        const ilDraft = {
-          ...next.work.il,
-          fromUsd:
-            input.fromUsd != null && Number.isFinite(input.fromUsd)
-              ? roundMoney(Math.max(0, input.fromUsd))
-              : next.work.il.fromUsd,
-          commissionUsd:
-            input.commissionUsd != null && Number.isFinite(input.commissionUsd)
-              ? roundMoney(Math.max(0, input.commissionUsd))
-              : next.work.il.commissionUsd,
-        };
-        await syncIlTurkeyFromSavedWork({
-          week: wk,
-          weekStartYmd: range.from,
-          amount: ilTurkeyUsd(ilDraft, next.work.il.fxUsd),
-          userId: me.id,
-        });
-      } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : "עדכון העברה לטורקיה IL נכשל" };
-      }
-    }
-  }
-  invalidateFlowWeekLoadCache(wk, DEFAULT_WORK_COUNTRY);
-  const fresh = await loadSimpleCashFlowRangeAction(wk, wk);
+  const fxScope = requireExplicitCountryScope(input.workCountry);
+  invalidateFlowWeekLoadCache(wk, fxScope.workCountry);
+  const fresh = await loadSimpleCashFlowRangeAction(wk, wk, fxScope.workCountry);
   const snapshot = fresh.ok ? fresh.data.weeks[0] : undefined;
   return { ok: true, revision: snapshot?.revision ?? row.revision, snapshot };
 }
@@ -355,6 +318,7 @@ export async function saveSimpleTurkeyAction(input: {
   amount: number;
   transferDate: string;
   expectedRevision: string;
+  workCountry?: WorkCountryCode | string | null;
 }): Promise<{ ok: boolean; error?: string; revision?: string }> {
   const me = await requireAuth();
   if (!isAdminUser(me) && !userHasAnyPermission(me, WRITE_PERMS)) {
@@ -363,7 +327,7 @@ export async function saveSimpleTurkeyAction(input: {
   if (!Number.isFinite(input.amount) || input.amount <= 0) {
     return { ok: false, error: "יש להזין סכום העברה" };
   }
-  const fresh = await rejectStaleRevision(input.week.trim(), input.expectedRevision);
+  const fresh = await rejectStaleRevision(input.week.trim(), input.expectedRevision, input.workCountry);
   if (!fresh.ok) return fresh;
   const sourceBook = input.source === "IL" ? "IL_USD" : "PS_USD";
   if (!movementWithinBalance(fresh.row.books[sourceBook].closing, input.amount)) {
@@ -378,10 +342,12 @@ export async function saveSimpleTurkeyAction(input: {
     transferDate: input.transferDate,
     userId: me.id,
     allowOrdersSettlement: true,
+    workCountry: input.workCountry,
   });
   if (!saved.ok) return saved;
-  invalidateFlowWeekLoadCache(input.week.trim(), DEFAULT_WORK_COUNTRY);
-  return { ok: true, revision: (await currentWeekRevision(input.week.trim())) ?? fresh.row.revision };
+  const turkeyScope = requireExplicitCountryScope(input.workCountry);
+  invalidateFlowWeekLoadCache(input.week.trim(), turkeyScope.workCountry);
+  return { ok: true, revision: (await currentWeekRevision(input.week.trim(), turkeyScope.workCountry)) ?? fresh.row.revision };
 }
 
 export async function saveSimpleCashMovementAction(input: {
@@ -392,8 +358,9 @@ export async function saveSimpleCashMovementAction(input: {
   paymentMethod: "CASH" | "BANK_TRANSFER";
   notes: string;
   dateYmd: string;
+  workCountry?: WorkCountryCode | string | null;
 }): Promise<{ ok: boolean; error?: string; revision?: string }> {
-  const fresh = await rejectStaleRevision(input.week.trim(), input.expectedRevision);
+  const fresh = await rejectStaleRevision(input.week.trim(), input.expectedRevision, input.workCountry);
   if (!fresh.ok) return fresh;
   const charge = movementCharge(input);
   if (charge && !movementWithinBalance(fresh.row.books[charge.book].closing, charge.amount)) {
@@ -409,8 +376,9 @@ export async function saveSimpleCashMovementAction(input: {
     notes: input.notes,
     dateYmd: input.dateYmd,
     week: input.week,
+    workCountry: input.workCountry ?? undefined,
   });
   if (!saved.ok) return saved;
-  return { ok: true, revision: (await currentWeekRevision(input.week.trim())) ?? fresh.row.revision };
+  return { ok: true, revision: (await currentWeekRevision(input.week.trim(), input.workCountry)) ?? fresh.row.revision };
 }
 

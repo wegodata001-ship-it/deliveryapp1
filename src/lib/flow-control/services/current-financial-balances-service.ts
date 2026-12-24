@@ -11,11 +11,10 @@ import type { FxPurchaseRecord } from "@/app/admin/cash-flow/flow-types";
 import { parseFxPurchasesJson } from "@/lib/flow-control/flow-calculation-service";
 import { loadTurkeyMovementsUpToWeekCached } from "@/lib/flow-control/flow-week-load-cache";
 import type { TurkeyTransferMovementDto } from "@/lib/flow-control/turkey-transfer-balance-types";
-import { cashExpenseWhereForCountryScope, resolveCountryScopeFromCode } from "@/lib/country-data-scope";
+import { cashExpenseWhereForCountryScope, requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { aggregateExpensesByMethod, cashDrawerExpenseTotals } from "@/lib/cash-expense-payment-method";
 import { loadFlowWeekBankTransactions } from "@/lib/flow-control/services/bank-transaction-service";
 import type { WorkCountryCode } from "@/lib/work-country";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
 import type {
   CurrentBalanceDrillKind,
   CurrentBalanceDrillResult,
@@ -166,7 +165,7 @@ export async function buildCumulativeBalanceInput(
     loadTurkeyMovementsUpToWeekCached(asOfWeek, workCountry),
   );
 
-  const countryScope = resolveCountryScopeFromCode(workCountry);
+  const countryScope = requireExplicitCountryScope(workCountry);
   const weekCodes = scopeRows.map((r) => r.weekCode);
   const expenseRows =
     weekCodes.length > 0
@@ -209,7 +208,8 @@ export async function getCurrentFinancialBalances(params: {
   workCountry?: WorkCountryCode;
   asOfWeek?: string;
 }): Promise<CurrentFinancialBalances> {
-  const workCountry = params.workCountry ?? DEFAULT_WORK_COUNTRY;
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const workCountry = requireExplicitCountryScope(params.workCountry).workCountry;
   const asOfWeek = (params.asOfWeek ?? ACTIVE_WORK_WEEK_CODE).trim();
   const input = await cashFlowPerfTimed("cashFlow.currentBalances", () =>
     buildCumulativeBalanceInput(workCountry, asOfWeek),

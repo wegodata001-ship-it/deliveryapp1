@@ -18,6 +18,7 @@ export async function saveFxPurchaseAction(input: {
   remainderBankLabel?: string | null;
   remainderBankAccountId?: string | null;
   note?: string | null;
+  workCountry?: string | null;
 }): Promise<{ ok: boolean; error?: string; auditId?: string }> {
   const authStart = Date.now();
   const me = await requireAuth();

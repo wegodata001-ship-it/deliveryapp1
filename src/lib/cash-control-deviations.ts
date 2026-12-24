@@ -149,12 +149,17 @@ function withMethodBreakdown(
 /**
  * חריגות לשבוע הזמנה (Order.weekCode) — כל התשלומים על הזמנות השבוע.
  */
-export async function computeCashControlDeviations(orderWeekCode: string): Promise<CashControlDeviationRow[]> {
+export async function computeCashControlDeviations(
+  orderWeekCode: string,
+  workCountry?: string | null,
+): Promise<CashControlDeviationRow[]> {
   const wk = orderWeekCode.trim();
   if (!wk) return [];
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
 
   const orders = await prisma.order.findMany({
-    where: { weekCode: wk, deletedAt: null, status: { not: "DEBT_WITHDRAWAL" } },
+    where: { weekCode: wk, deletedAt: null, status: { not: "DEBT_WITHDRAWAL" }, countryCode: scope.workCountry },
     select: {
       id: true,
       orderNumber: true,
@@ -175,7 +180,7 @@ export async function computeCashControlDeviations(orderWeekCode: string): Promi
 
   const orderIds = orders.map((o) => o.id);
   const payments = await prisma.payment.findMany({
-    where: { orderId: { in: orderIds } },
+    where: { orderId: { in: orderIds }, countryCode: scope.workCountry },
     orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
     select: {
       id: true,
@@ -425,8 +430,11 @@ export async function computeCashControlDeviations(orderWeekCode: string): Promi
   return rows;
 }
 
-export async function computeMethodDeviationsLegacy(orderWeekCode: string): Promise<CashMethodDeviationRowLegacy[]> {
-  const all = await computeCashControlDeviations(orderWeekCode);
+export async function computeMethodDeviationsLegacy(
+  orderWeekCode: string,
+  workCountry?: string | null,
+): Promise<CashMethodDeviationRowLegacy[]> {
+  const all = await computeCashControlDeviations(orderWeekCode, workCountry);
   const methodRows = all.filter((r) => r.deviationType === "method");
   const byOrder = new Map<string, CashControlDeviationRow[]>();
   for (const r of methodRows) {

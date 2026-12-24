@@ -13,6 +13,7 @@ export async function previewFxPurchaseAction(input: {
   rate: number;
   remainderCashIls: number;
   remainderBankIls: number;
+  workCountry?: string | null;
 }) {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return null;
@@ -23,5 +24,6 @@ export async function previewFxPurchaseAction(input: {
     rate: input.rate,
     remainderCashIls: input.remainderCashIls,
     remainderBankIls: input.remainderBankIls,
+    workCountry: input.workCountry,
   });
 }

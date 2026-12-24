@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { findActiveCustomerPayments } from "@/lib/payment-record-status";
 import { paymentRecordUsdEquivalent as paymentUsd } from "@/lib/payment-usd-equivalent";
 import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
+import { CountryScopeError } from "@/lib/country-data-scope";
 import {
   customerDebtPaymentsWhere,
 } from "@/lib/payment-adjustment-fee";
@@ -86,7 +87,10 @@ export async function calculateCustomerBalances(
   }
   if (ids.length === 0) return out;
 
-  const wc = scope.sourceCountry ? workCountryFromOrderSourceCountry(scope.sourceCountry) : null;
+  if (!scope.sourceCountry) {
+    throw new CountryScopeError("חישוב יתרת לקוח דורש מדינה");
+  }
+  const wc = workCountryFromOrderSourceCountry(scope.sourceCountry);
 
   const orderWhere = {
     customerId: { in: ids },
@@ -95,14 +99,15 @@ export async function calculateCustomerBalances(
       ? { in: scope.orderStatuses }
       : { not: OS.CANCELLED },
     ...dateWhere("orderDate", scope),
-    ...(scope.sourceCountry ? { sourceCountry: scope.sourceCountry, countryCode: wc! } : {}),
+    sourceCountry: scope.sourceCountry,
+    countryCode: wc,
   } satisfies Prisma.OrderWhereInput;
 
   const paymentDateFilter = dateWhere("paymentDate", scope);
   const paymentBaseWhere = {
     customerId: { in: ids },
     ...(paymentDateFilter ?? {}),
-    ...(wc ? { countryCode: wc } : {}),
+    countryCode: wc,
     ...customerDebtPaymentsWhere,
   } satisfies Prisma.PaymentWhereInput;
 

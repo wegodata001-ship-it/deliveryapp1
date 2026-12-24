@@ -202,7 +202,10 @@ import {
 } from "@/app/admin/invoice-cancel-requests/actions";
 import { CustomerPaymentOverageModal, type SurplusDisposition } from "@/components/admin/CustomerPaymentOverageModal";
 import { OrderCommissionDetailModal } from "@/components/admin/OrderCommissionDetailModal";
-import { PaymentIntakeCorrectionBanner } from "@/components/admin/PaymentIntakeCorrectionBanner";
+import {
+  PaymentIntakeCorrectionAlertButton,
+  PaymentIntakeCorrectionPopup,
+} from "@/components/admin/PaymentIntakeCorrectionBanner";
 import {
   PaymentShortfallAfterSaveModal,
   type PaymentShortfallResolution,
@@ -422,12 +425,19 @@ function paymentLinesFromAutoAdjustIntents(
       const line: PaymentLine = {
         ...createDefaultPaymentLine(newLineId()),
         ...(match ?? {}),
-        id: newLineId(),
+        id: match?.id ?? newLineId(),
         usdAmount: intent.currency === "USD" ? intent.amountNative : "",
         ilsAmount: intent.currency === "ILS" ? intent.amountNative : "",
         paymentMethod: intent.method,
         usdPaymentMethod: intent.method,
         ilsPaymentMethod: intent.method,
+        usdChecks: match?.usdChecks,
+        ilsChecks: match?.ilsChecks,
+        checks: match?.checks,
+        usdNote: match?.usdNote,
+        ilsNote: match?.ilsNote,
+        note: match?.note,
+        vatMode: match?.vatMode ?? createDefaultPaymentLine("tmp").vatMode,
       };
       return paymentMethodRequiresIlsOnly(intent.method) ? coercePaymentLineToIlsOnly(line, usdRate) : line;
     });
@@ -720,10 +730,12 @@ export function PaymentModalUpdated({
   const [overagePreview, setOveragePreview] = useState<PaymentOveragePreview | null>(null);
   const [postSaveOverageMode, setPostSaveOverageMode] = useState(false);
   const [intakeDevModalOpen, setIntakeDevModalOpen] = useState(false);
+  const [intakeCorrectionPopupOpen, setIntakeCorrectionPopupOpen] = useState(false);
   const [intakeDevRows, setIntakeDevRows] = useState<IntakeSaveDeviationRow[]>([]);
   const [intakeDevAutoFixBusy, setIntakeDevAutoFixBusy] = useState(false);
   const [methodControlOpen, setMethodControlOpen] = useState(false);
   const [autoAdjustOpen, setAutoAdjustOpen] = useState(false);
+  const [paymentCardOpenIds, setPaymentCardOpenIds] = useState<Record<string, boolean>>({});
   /** רענון מקור ההזמנות המשותף (טבלה ראשית + חלון מתוכננים) */
   const [sharedOrdersRefreshing, setSharedOrdersRefreshing] = useState(false);
   /** חזרה לחלון אמצעי מתוכננים אחרי עריכת הזמנה שנפתחה ממנו */
@@ -1546,6 +1558,10 @@ export function PaymentModalUpdated({
       ),
     [liveIntakeDevRows, paymentBalanceDisplay.state],
   );
+
+  useEffect(() => {
+    if (intakeCorrectionRows.length === 0) setIntakeCorrectionPopupOpen(false);
+  }, [intakeCorrectionRows.length]);
 
   const intakeDeviationViewLive = useMemo<IntakeDeviationModalView | null>(() => {
     const modalRows = intakeDeviationModalRows(
@@ -2999,6 +3015,22 @@ export function PaymentModalUpdated({
   function addPaymentLine(preset?: Partial<PaymentLine>) {
     // newest first — תשלום חדש מופיע ראשון, ישנים נדחפים למטה.
     setPayments((cur) => [{ ...createDefaultLine(), ...preset, id: newLineId() }, ...cur]);
+    setPaymentCardOpenIds({});
+    scrollToPaymentLineIndex(0);
+  }
+
+  function paymentCardCollapsed(line: PaymentLine, idx: number): boolean {
+    if (payments.length <= 1) return false;
+    if (Object.prototype.hasOwnProperty.call(paymentCardOpenIds, line.id)) {
+      return !paymentCardOpenIds[line.id];
+    }
+    if (idx === 0) return false;
+    return linePaymentMethod(normalizePaymentLine(line)) !== "CHECK";
+  }
+
+  function togglePaymentCardCollapsed(line: PaymentLine, idx: number) {
+    const collapsed = paymentCardCollapsed(line, idx);
+    setPaymentCardOpenIds((cur) => ({ ...cur, [line.id]: collapsed }));
   }
 
   function removePaymentLine(id: string) {
@@ -3284,6 +3316,7 @@ export function PaymentModalUpdated({
         customerId: customer.id,
         maxUsd: creditApplyUsd.toFixed(2),
         orderIds: includedIds ?? undefined,
+        workCountry: captureWorkCountry,
       });
       if (!creditRes.ok) {
         setSaveErr(creditRes.error);
@@ -4742,6 +4775,10 @@ export function PaymentModalUpdated({
                         <> · מאוזן $0.00</>
                       )}
                     </span>
+                    <PaymentIntakeCorrectionAlertButton
+                      visible={intakeCorrectionRows.length > 0}
+                      onOpen={() => setIntakeCorrectionPopupOpen(true)}
+                    />
                   </div>
                 ) : (
                 <div
@@ -4843,18 +4880,13 @@ export function PaymentModalUpdated({
                         איפוס יתרה
                       </button>
                     ) : null}
+                    <PaymentIntakeCorrectionAlertButton
+                      visible={intakeCorrectionRows.length > 0}
+                      onOpen={() => setIntakeCorrectionPopupOpen(true)}
+                    />
                   </span>
                 </div>
                 )
-              ) : null}
-              {intakeCorrectionRows.length > 0 ? (
-                <PaymentIntakeCorrectionBanner
-                  rows={intakeCorrectionRows}
-                  onShowDetail={() => {
-                    setIntakeDevRows(liveIntakeDevRows.filter((row) => row.rowTone !== "rate"));
-                    setIntakeDevModalOpen(true);
-                  }}
-                />
               ) : null}
               <div className="payment-modal-table-scroll" ref={tableScrollRef}>
                 <table className="payment-modal-table" dir="rtl">
@@ -5103,6 +5135,7 @@ export function PaymentModalUpdated({
           </div>
 
           <aside className="payment-modal-side payment-modal-side--compact payment-summary" dir="rtl">
+            <div className="payment-modal-side-head">
             <div className="payment-modal-side-code-readonly">
               <div className="payment-modal-lbl payment-modal-lbl--micro">
                 <span>קוד תשלום</span>
@@ -5126,8 +5159,6 @@ export function PaymentModalUpdated({
                 )}
               </div>
             </div>
-            <div className="payment-modal-side-body">
-              <div className="payment-modal-side-inner payment-modal-side-inner--payment-only">
                 <div className="payment-upd-addrow">
                   <button type="button" className="payment-upd-add-btn" onClick={() => addPaymentLine()} disabled={saveBusy || captureReadOnly}>
                     + הוסף תשלום
@@ -5180,7 +5211,9 @@ export function PaymentModalUpdated({
                     ) : null}
                   </button>
                 ) : null}
-
+            </div>
+            <div className="payment-modal-side-body">
+              <div className="payment-modal-side-inner payment-modal-side-inner--payment-only">
                 <PaymentMethodControlModal
                   open={methodControlOpen && showMethodControl}
                   methodViews={methodViews}
@@ -5207,7 +5240,9 @@ export function PaymentModalUpdated({
                     draftPaymentLines={payments}
                     onClose={() => setAutoAdjustOpen(false)}
                     onApplied={async (result) => {
-                      const nextLines = paymentLinesFromAutoAdjustIntents(result.intents, payments, rateN);
+                      const nextLines = result.draftsUnchanged
+                        ? payments
+                        : paymentLinesFromAutoAdjustIntents(result.intents, payments, rateN);
                       if (nextLines.length > 0) setPayments(nextLines);
                       if (result.hasOverpayment && result.surplusDisposition) {
                         const saved = await performSave(result.surplusDisposition, {
@@ -5255,6 +5290,9 @@ export function PaymentModalUpdated({
                         rateN={rateN}
                         highlightInvalidChecks={highlightInvalidCheckFields}
                         firstAmountInputRef={idx === 0 ? firstAmountInputRef : undefined}
+                        collapsed={paymentCardCollapsed(p, idx)}
+                        collapsible={payments.length > 1}
+                        onToggleCollapsed={() => togglePaymentCardCollapsed(p, idx)}
                         onUpdate={(patch) => updatePaymentLine(p.id, patch)}
                         onRemove={() => removePaymentLine(p.id)}
                         allowedMethods={allowedMethods}
@@ -5280,18 +5318,18 @@ export function PaymentModalUpdated({
 
             <div className="payment-modal-side-sticky payment-summary-stack payment-summary-stack--v2">
               <div
-                className="payment-upd-sticky-total payment-upd-sticky-total--basis-led payment-upd-sticky-total--current"
+                className="payment-upd-sticky-total payment-upd-sticky-total--basis-led payment-upd-sticky-total--current payment-upd-sticky-total--compact"
                 aria-live="polite"
               >
+                <div className="payment-upd-sticky-total-lbl">
+                  {isExistingPayment ? "סה״כ תשלום שמור" : "סה״כ תשלום נוכחי"}
+                </div>
+                {isExistingPayment ? (
+                  <span className="payment-modal-existing-badge payment-modal-existing-badge--side">
+                    תשלום קיים
+                  </span>
+                ) : null}
                 <div className="payment-upd-sticky-total-amounts">
-                  <div className="payment-upd-sticky-total-lbl">
-                    {isExistingPayment ? "סה״כ תשלום שמור" : "סה״כ תשלום נוכחי"}
-                  </div>
-                  {isExistingPayment ? (
-                    <span className="payment-modal-existing-badge payment-modal-existing-badge--side">
-                      תשלום קיים
-                    </span>
-                  ) : null}
                   <AnimatedMoneyValue
                     className="payment-upd-sticky-total-usd money-amount"
                     dir="ltr"
@@ -5384,6 +5422,16 @@ export function PaymentModalUpdated({
             </div>
           </aside>
         </div>
+        <PaymentIntakeCorrectionPopup
+          open={intakeCorrectionPopupOpen}
+          rows={intakeCorrectionRows}
+          canAutoAdjust={Boolean(customer) && canEditOrders && !captureReadOnly}
+          onClose={() => setIntakeCorrectionPopupOpen(false)}
+          onAutoAdjust={() => {
+            setIntakeCorrectionPopupOpen(false);
+            setAutoAdjustOpen(true);
+          }}
+        />
       </div>
 
       <PaymentShortfallAfterSaveModal

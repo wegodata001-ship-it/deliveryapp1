@@ -37,6 +37,7 @@ export type ManagerCountFxPurchaseFlowProps = {
   saving: boolean;
   onClose: () => void;
   onSaved: () => void;
+  workCountry?: string | null;
 };
 
 function FxRow({
@@ -69,6 +70,7 @@ export function ManagerCountFxPurchaseFlow({
   saving,
   onClose,
   onSaved,
+  workCountry,
 }: ManagerCountFxPurchaseFlowProps) {
   const [ilsAmount, setIlsAmount] = useState("");
   const [rate, setRate] = useState("");
@@ -106,7 +108,7 @@ export function ManagerCountFxPurchaseFlow({
   const reloadContext = useCallback(async () => {
     setContextLoading(true);
     try {
-      const ctx = await getFxPurchaseContextAction({ week, track });
+      const ctx = await getFxPurchaseContextAction({ week, track, workCountry });
       const base = ctx?.availableIls ?? 0;
       setAvailableIls(base + (editPurchase?.ilsAmount ?? 0));
     } finally {
@@ -171,7 +173,7 @@ export function ManagerCountFxPurchaseFlow({
       return;
     }
     setBankTargetsLoading(true);
-    void getFxRemainderBankTargetsAction({ week, track }).then((targets) => {
+    void getFxRemainderBankTargetsAction({ week, track, workCountry }).then((targets) => {
       setBankTargets(targets);
       setBankTargetsLoading(false);
       if (editPurchase?.remainderBankKey) {
@@ -218,6 +220,7 @@ export function ManagerCountFxPurchaseFlow({
         track,
         ilsAmount: ilsNum,
         purchaseRate: rateNum,
+        workCountry,
       }).then((data) => {
         setAllocation(data);
         setAllocationLoading(false);
@@ -348,7 +351,7 @@ export function ManagerCountFxPurchaseFlow({
       };
       const res = editPurchase
         ? await updateFxPurchaseAction({ ...payload, purchaseId: editPurchase.id })
-        : await saveFxPurchaseAction(payload);
+        : await saveFxPurchaseAction({ ...payload, workCountry });
       if (!res.ok) {
         setSubmitError(res.error ?? "שמירה נכשלה");
         return;

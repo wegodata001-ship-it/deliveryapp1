@@ -10,6 +10,8 @@ import { fxDifferenceDefaultDateRange, type FxDifferenceReportFilters } from "@/
 import { fxDifferenceTone } from "@/lib/payment-fx-difference";
 import { parseAhWeekNumber, toAhWeekCode } from "@/lib/weeks/ah-week-nav";
 import "./fx-differences.css";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 
 function money(n: number, currency: "USD" | "ILS"): string {
   const formatted = new Intl.NumberFormat("he-IL", {
@@ -39,7 +41,9 @@ export function FxDifferencesClient({
   initialError: string;
   customers: FxDifferenceCustomerOption[];
 }) {
-  const [filters, setFilters] = useState<FxDifferenceReportFilters>(initialFilters);
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
+  const [filters, setFilters] = useState<FxDifferenceReportFilters>({ ...initialFilters, workCountry });
   const [report, setReport] = useState<FxDifferenceReportPayload | null>(initialReport);
   const [error, setError] = useState(initialError);
   const [loading, setLoading] = useState(false);
@@ -55,7 +59,7 @@ export function FxDifferencesClient({
     setFilters(next);
     setLoading(true);
     setError("");
-    const loaded = await loadFxDifferenceReportAction(next);
+    const loaded = await loadFxDifferenceReportAction({ ...next, workCountry });
     setLoading(false);
     if (!loaded.ok) {
       setReport(null);
@@ -77,7 +81,7 @@ export function FxDifferencesClient({
     const res = await fetch("/api/fx-differences/export", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...filters, kind }),
+      body: JSON.stringify({ ...filters, workCountry, kind }),
     });
     if (!res.ok) {
       const payload = (await res.json().catch(() => null)) as { error?: string } | null;

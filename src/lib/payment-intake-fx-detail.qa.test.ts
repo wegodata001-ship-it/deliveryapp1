@@ -131,7 +131,10 @@ describe("Payment intake FX detail display", () => {
     assert.equal(detail.includes("@/lib/payment-fx-difference"), true);
     assert.equal(modal.includes("payment-upd-fx-diff"), false);
     assert.equal(modal.includes("הפרשי שער מול שער ההזמנה"), false);
-    assert.equal(modal.includes("PaymentIntakeCorrectionBanner"), true);
+    assert.equal(modal.includes("PaymentIntakeCorrectionAlertButton"), true);
+    assert.equal(modal.includes("PaymentIntakeCorrectionPopup"), true);
+    assert.equal(modal.includes("<PaymentIntakeCorrectionBanner"), false);
+    assert.equal(modal.includes("payment-intake-correction-banner"), false);
     assert.equal(modal.includes('row.rowTone !== "rate"'), true);
   });
 });

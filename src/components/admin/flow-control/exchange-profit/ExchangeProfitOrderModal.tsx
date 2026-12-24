@@ -9,6 +9,8 @@ import { ExchangeProfitCalculation } from "./ExchangeProfitCalculation";
 import { openPdfPreview } from "@/lib/pdf-preview";
 import { fmtDailyMoney } from "@/lib/cash-control-daily";
 import { fcNum } from "@/components/admin/flow-control/shared";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 
 export type ExchangeProfitOrderModalProps = {
   open: boolean;
@@ -28,6 +30,8 @@ function Skeleton() {
 }
 
 export function ExchangeProfitOrderModal({ open, week, orderId, onClose }: ExchangeProfitOrderModalProps) {
+  const { globalCountry } = useAdminGlobal();
+  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
   const [detail, setDetail] = useState<ExchangeProfitOrderDetailDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +44,7 @@ export function ExchangeProfitOrderModal({ open, week, orderId, onClose }: Excha
     let cancelled = false;
     setLoading(true);
     setError(null);
-    void getExchangeProfitOrderDetailAction({ week, orderId }).then((res) => {
+    void getExchangeProfitOrderDetailAction({ week, orderId, workCountry }).then((res) => {
       if (cancelled) return;
       if (!res) setError("לא נמצאו פרטי הזמנה");
       setDetail(res);

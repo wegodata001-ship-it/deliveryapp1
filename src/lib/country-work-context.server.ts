@@ -2,6 +2,7 @@ import "server-only";
 
 import {
   assertWriteCountryScope,
+  requireExplicitCountryScope,
   resolveCountryScopeFromCode,
   resolveWorkCountryParam,
   type CountryScope,
@@ -10,6 +11,7 @@ import type { WorkCountryCode } from "@/lib/work-country";
 
 export {
   assertWriteCountryScope,
+  requireExplicitCountryScope,
   resolveCountryScopeFromCode,
   resolveWorkCountryParam,
   type CountryScope,
@@ -19,5 +21,5 @@ export {
 export function requireWorkCountryScope(
   workCountry: WorkCountryCode | string | null | undefined,
 ): CountryScope {
-  return resolveCountryScopeFromCode(resolveWorkCountryParam(workCountry));
+  return requireExplicitCountryScope(workCountry);
 }

@@ -7,10 +7,9 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { CashWeekFlowLineId } from "@/lib/cash-control-week-flow";
 import { aggregateExpensesByMethod, cashDrawerExpenseTotals } from "@/lib/cash-expense-payment-method";
-import { cashExpenseWhereForCountryScope, resolveCountryScopeFromCode } from "@/lib/country-data-scope";
+import { cashExpenseWhereForCountryScope, requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { flowWeekCompositeKey, type FlowWorkScope } from "@/lib/flow-control/flow-country-scope";
 import type { WorkCountryCode } from "@/lib/work-country";
-import { DEFAULT_WORK_COUNTRY } from "@/lib/work-country";
 
 export type FlowWeekCashCount = {
   countedCashUsd: number | null;
@@ -39,11 +38,12 @@ function decToNum(v: Prisma.Decimal | null | undefined): number | null {
 
 export async function loadFlowWeekCashCount(
   weekCode: string,
-  workCountry: WorkCountryCode = DEFAULT_WORK_COUNTRY,
+  workCountry: WorkCountryCode,
 ): Promise<FlowWeekCashCount> {
+  const countryScope = requireExplicitCountryScope(workCountry);
+  workCountry = countryScope.workCountry;
   const wk = weekCode.trim();
   const scope: FlowWorkScope = { workCountry };
-  const countryScope = resolveCountryScopeFromCode(workCountry);
   const [flowRow, expenses] = await Promise.all([
     prisma.cashWeekFlow.findUnique({
       where: flowWeekCompositeKey(scope, wk),
@@ -91,7 +91,7 @@ export async function saveFlowWeekCashCount(input: {
   updatedById: string;
 }): Promise<void> {
   const wk = input.weekCode.trim();
-  const workCountry = input.workCountry ?? DEFAULT_WORK_COUNTRY;
+  const workCountry = requireExplicitCountryScope(input.workCountry).workCountry;
   const scope: FlowWorkScope = { workCountry };
   await prisma.cashWeekFlow.upsert({
     where: flowWeekCompositeKey(scope, wk),

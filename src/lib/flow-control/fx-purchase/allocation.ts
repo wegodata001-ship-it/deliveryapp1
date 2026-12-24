@@ -4,6 +4,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { cashControlWeekReconciliationPaymentsWhere } from "@/lib/cash-control-week-payments";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
 import {
   paymentAmountForDailyColumn,
   paymentDayKeyJerusalem,
@@ -253,9 +254,11 @@ export async function loadWeekIntakeReceipts(
   track: FxPurchaseTrack,
   snapshot: CashControlSnapshot,
   tx: PrismaTx = prisma,
+  workCountry?: string | null,
 ): Promise<FxIntakeReceipt[]> {
+  const scopedCountry = requireExplicitCountryScope(workCountry).workCountry;
   const payments = await tx.payment.findMany({
-    where: cashControlWeekReconciliationPaymentsWhere(weekCode.trim()),
+    where: cashControlWeekReconciliationPaymentsWhere(weekCode.trim(), scopedCountry),
     orderBy: [{ paymentDate: "asc" }, { createdAt: "asc" }],
     select: paymentSelect,
   });
@@ -272,7 +275,13 @@ export async function previewFxAllocation(input: {
 }): Promise<FxAllocationPreview> {
   const tx = input.tx ?? prisma;
   const snapshot =
-    input.snapshot ?? (await loadCashControlSnapshot(input.weekCode, tx));
-  const receipts = await loadWeekIntakeReceipts(input.weekCode, input.track, snapshot, tx);
+    input.snapshot ?? (await loadCashControlSnapshot(input.weekCode, tx, (input as { workCountry?: string | null }).workCountry));
+  const receipts = await loadWeekIntakeReceipts(
+    input.weekCode,
+    input.track,
+    snapshot,
+    tx,
+    (input as { workCountry?: string | null }).workCountry,
+  );
   return allocateFxIntakeReceipts(receipts, input.ilsAmount, input.purchaseRate);
 }

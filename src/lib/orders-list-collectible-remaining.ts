@@ -17,20 +17,25 @@ import { prisma } from "@/lib/prisma";
  */
 export async function loadCollectibleRemainingUsdByOrderId(
   customerIds: string[],
+  workCountry?: string | null,
 ): Promise<Map<string, number>> {
   const ids = [...new Set(customerIds.map((id) => id.trim()).filter(Boolean))];
   const out = new Map<string, number>();
   if (ids.length === 0) return out;
+  const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
+  const scope = requireExplicitCountryScope(workCountry);
 
   const [balances, credits] = await Promise.all([
-    calculateCustomerBalances(ids),
-    getCustomerCreditBalancesUsdMany(ids),
+    calculateCustomerBalances(ids, { sourceCountry: scope.sourceCountry }),
+    getCustomerCreditBalancesUsdMany(ids, { sourceCountry: scope.sourceCountry }),
   ]);
   const orders = await prisma.order.findMany({
     where: {
       customerId: { in: ids },
       deletedAt: null,
       status: { not: OS.CANCELLED },
+      countryCode: scope.workCountry,
+      sourceCountry: scope.sourceCountry,
     },
     select: {
       id: true,
