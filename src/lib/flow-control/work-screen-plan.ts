@@ -4,6 +4,7 @@
  * שער רכישה ב-PS הוא השער שהוזן. ב-IL שער רכישה = שקלים / דולרים.
  * העברת PS לטורקיה = דולר שיצא מקופת PS + דולר שנרכש + עמלת PS.
  * העברת IL לטורקיה = דולר שיצא מקופת IL + דולר שנרכש + עמלת דולר המיועדת להעברה.
+ * הסכום המחושב הוא ברירת המחדל. סכום ידני נשמר כפי שהוזן, גם מעל היתרה.
  * עמלת IL בשקלים נשארת בשקלים ואינה מחוברת לדולר בלי המרה.
  */
 
@@ -33,6 +34,7 @@ export type WorkSideDraft = {
   commissionIls: number;
   commissionDirection: CommissionDirection;
   turkeyUsd: number;
+  turkeyUsdManual: boolean;
   transferUsd: number;
   transferIls: number;
   cashOutUsd: number;
@@ -76,6 +78,7 @@ export function emptyWorkSideDraft(): WorkSideDraft {
     commissionIls: 0,
     commissionDirection: "OUT",
     turkeyUsd: 0,
+    turkeyUsdManual: false,
     transferUsd: 0,
     transferIls: 0,
     cashOutUsd: 0,
@@ -162,6 +165,62 @@ export function ilTurkeyUsd(
   return roundMoney(draft.fromUsd + purchasedUsd + pendingCommissionUsd(draft, "IL"));
 }
 
+export function suggestedTurkeyUsd(draft: WorkSideDraft, side: "PS" | "IL"): number {
+  const pendingPurchasedUsd = pendingFxUsd(draft, side);
+  return side === "PS" ? psTurkeyUsd(draft, pendingPurchasedUsd) : ilTurkeyUsd(draft, pendingPurchasedUsd);
+}
+
+export function splitTurkeyAssignment(
+  transferUsd: number,
+  pendingFxUsdAmount: number,
+  pendingCommissionUsdAmount: number,
+): { assignedFxUsd: number; assignedCommissionUsd: number; fromUsd: number } {
+  const transfer = roundMoney(Math.max(0, transferUsd));
+  const assignedCommissionUsd = roundMoney(Math.min(Math.max(0, pendingCommissionUsdAmount), transfer));
+  const assignedFxUsd = roundMoney(Math.min(Math.max(0, pendingFxUsdAmount), Math.max(0, transfer - assignedCommissionUsd)));
+  return {
+    assignedFxUsd,
+    assignedCommissionUsd,
+    fromUsd: roundMoney(Math.max(0, transfer - assignedCommissionUsd - assignedFxUsd)),
+  };
+}
+
+export function fxPurchaseIdsForAssignedUsd(
+  purchases: WeekFacts["fx"],
+  assignedFxUsd: number,
+): string[] {
+  let remaining = roundMoney(Math.max(0, assignedFxUsd));
+  const ids: string[] = [];
+  for (const row of purchases) {
+    const usd = fxPurchaseUsd(row);
+    if (!(usd > 0) || usd > remaining + 0.001) continue;
+    ids.push(row.id);
+    remaining = roundMoney(Math.max(0, remaining - usd));
+  }
+  return ids;
+}
+
+function reversedTurkeyIds(turkey: WeekFacts["turkey"]): Set<string> {
+  const reversed = new Set<string>();
+  for (const row of turkey) {
+    if (row.type.trim().toUpperCase() !== "TRANSFER_REVERSAL") continue;
+    const reversedId = (row.metadata?.reversedMovementId ?? "").trim();
+    if (reversedId) reversed.add(reversedId);
+  }
+  return reversed;
+}
+
+function openTurkeyUsdTransfers(turkey: WeekFacts["turkey"], source: "PS" | "IL"): WeekFacts["turkey"] {
+  const reversed = reversedTurkeyIds(turkey);
+  return turkey.filter(
+    (row) =>
+      row.type.trim().toUpperCase() === "TRANSFER_TO_TURKEY" &&
+      row.currency !== "ILS" &&
+      row.reference === source &&
+      !reversed.has(row.id),
+  );
+}
+
 function signedCommissionIls(draft: WorkSideDraft): number {
   const amount = roundMoney(Math.abs(draft.commissionIls));
   if (!(amount > 0)) return 0;
@@ -177,10 +236,11 @@ export function planWorkSide(
   const pendingPurchasedUsd = pendingFxUsd(draft, side);
   const commissionUsd = side === "PS" ? roundMoney(draft.commissionUsd) : 0;
   const commissionIls = side === "IL" ? signedCommissionIls(draft) : 0;
-  const turkeyUsd =
+  const autoTurkeyUsd =
     side === "PS"
       ? psTurkeyUsd(draft, pendingPurchasedUsd)
       : ilTurkeyUsd(draft, pendingPurchasedUsd);
+  const turkeyUsd = draft.turkeyUsdManual ? roundMoney(Math.max(0, draft.turkeyUsd)) : autoTurkeyUsd;
   const usdIn = side === "IL" ? roundMoney(draft.transferUsd) : 0;
   const usdOut =
     turkeyUsd + (side === "PS" ? roundMoney(draft.transferUsd + draft.cashOutUsd) : 0);
@@ -368,6 +428,7 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
       assignedCommissionUsd: psAssignedCommissionUsd,
       pendingTurkeyUsd: psPendingTurkeyUsd,
       turkeyUsd: psTurkeyUsd,
+      turkeyUsdManual: false,
       transferUsd: roundMoney(transferUsd.reduce((sum, row) => sum + row.amount, 0)),
       transferIls: roundMoney(transferIls.reduce((sum, row) => sum + row.amount, 0)),
       cashOutUsd: roundMoney(cashUsd.reduce((sum, row) => sum + row.amount, 0)),
@@ -395,6 +456,7 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
       assignedCommissionUsd: ilAssignedCommissionUsd,
       pendingTurkeyUsd: ilPendingTurkeyUsd,
       turkeyUsd: ilTurkeyUsd,
+      turkeyUsdManual: false,
       commissionInTurkey: ilCommissionInTurkey,
       fxId: firstId(ilFx),
       commissionId: firstId(ilCommission),
@@ -415,15 +477,26 @@ export function assignedPurchasedUsd(
   savedTurkeyUsd: number,
   assignedCommissionUsd: number,
 ): number {
+  const purchasedUsd = roundMoney(purchases.reduce((sum, row) => sum + fxPurchaseUsd(row), 0));
+  const openTransfers = openTurkeyUsdTransfers(turkey, source);
+  const metaComplete =
+    openTransfers.length > 0 && openTransfers.every((row) => row.metadata?.assignedFxUsd != null);
+  if (metaComplete) {
+    return roundMoney(
+      Math.min(
+        purchasedUsd,
+        openTransfers.reduce((sum, row) => sum + (row.metadata?.assignedFxUsd ?? 0), 0),
+      ),
+    );
+  }
   const explicit = roundMoney(
     purchases.filter((row) => Boolean(row.turkeyTransferId)).reduce((sum, row) => sum + fxPurchaseUsd(row), 0),
   );
   if (purchases.some((row) => Boolean(row.turkeyTransferId))) return explicit;
-  const savedAssignedFx = turkey
-    .filter((row) => row.reference === source && row.metadata?.assignedFxUsd != null)
+  const savedAssignedFx = openTransfers
+    .filter((row) => row.metadata?.assignedFxUsd != null)
     .reduce((sum, row) => sum + (row.metadata?.assignedFxUsd ?? 0), 0);
   if (savedAssignedFx > 0) return roundMoney(savedAssignedFx);
-  const purchasedUsd = roundMoney(purchases.reduce((sum, row) => sum + fxPurchaseUsd(row), 0));
   return roundMoney(Math.min(purchasedUsd, Math.max(0, savedTurkeyUsd - assignedCommissionUsd)));
 }
 
@@ -456,10 +529,11 @@ function assignedCommissionUsd(
   savedTurkeyUsd: number,
   commissionUsd: number,
 ): number {
-  const explicit = turkey
-    .filter((row) => row.reference === source && row.metadata?.assignedCommissionUsd != null)
+  const openTransfers = openTurkeyUsdTransfers(turkey, source);
+  const explicit = openTransfers
+    .filter((row) => row.metadata?.assignedCommissionUsd != null)
     .reduce((sum, row) => sum + (row.metadata?.assignedCommissionUsd ?? 0), 0);
-  if (turkey.some((row) => row.reference === source && row.metadata?.assignedCommissionUsd != null)) {
+  if (openTransfers.some((row) => row.metadata?.assignedCommissionUsd != null)) {
     return roundMoney(explicit);
   }
   if (!(commissionUsd > 0) || !(savedTurkeyUsd > 0)) return 0;

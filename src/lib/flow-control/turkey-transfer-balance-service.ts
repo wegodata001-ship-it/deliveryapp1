@@ -528,6 +528,7 @@ export async function reverseTurkeyTransferInTx(
       balanceAfter: new Prisma.Decimal(after.toFixed(4)),
       notes: params.reason.trim(),
       createdById: params.userId,
+      reference: original.reference,
       metadata: { reversedMovementId: original.id },
     },
   });

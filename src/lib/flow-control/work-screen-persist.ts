@@ -19,9 +19,11 @@ import {
   WORK_TRANSFER_USD_NOTE,
   buildWeekWorkState,
   isWorkCommissionNote,
+  fxPurchaseIdsForAssignedUsd,
   pendingCommissionUsd,
   pendingFxUsd,
   planWorkSide,
+  splitTurkeyAssignment,
   unassignedFxPurchases,
   WORK_COMMISSION_NOTE,
   type WorkSideDraft,
@@ -201,6 +203,7 @@ function turkeyAssignment(raw: Prisma.JsonValue | null | undefined): WeekFacts["
       ? Number(value.assignedCommissionUsd)
       : undefined,
     fromUsd: Number.isFinite(Number(value.fromUsd)) ? Number(value.fromUsd) : undefined,
+    reversedMovementId: typeof value.reversedMovementId === "string" ? value.reversedMovementId : undefined,
   };
 }
 
@@ -432,6 +435,8 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         transferIls: roundMoney(input.ps.transferIls),
         cashOutUsd: roundMoney(input.ps.cashOutUsd),
         cashOutIls: roundMoney(input.ps.cashOutIls),
+        turkeyUsd: roundMoney(input.ps.turkeyUsd),
+        turkeyUsdManual: Boolean(input.ps.turkeyUsdManual),
       };
       const ilDraft: WorkSideDraft = {
         ...work.il,
@@ -440,6 +445,8 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         commissionIls: roundMoney(input.il.commissionIls),
         commissionDirection: input.il.commissionDirection,
         commissionInTurkey: input.il.commissionInTurkey || work.il.commissionInTurkey,
+        turkeyUsd: roundMoney(input.il.turkeyUsd),
+        turkeyUsdManual: Boolean(input.il.turkeyUsdManual),
       };
       const psPlan = planWorkSide({ usd: 0, ils: 0 }, psDraft, "PS");
       const ilPlan = planWorkSide({ usd: 0, ils: 0 }, ilDraft, "IL");
@@ -459,6 +466,18 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         work.il.savedTurkeyUsd,
         work.il.assignedCommissionUsd,
       );
+      const psParts = splitTurkeyAssignment(
+        psPlan.turkeyUsd,
+        pendingFxUsd(psDraft, "PS"),
+        pendingCommissionUsd(psDraft, "PS"),
+      );
+      const ilParts = splitTurkeyAssignment(
+        ilPlan.turkeyUsd,
+        pendingFxUsd(ilDraft, "IL"),
+        pendingCommissionUsd(ilDraft, "IL"),
+      );
+      const psAssignedIds = fxPurchaseIdsForAssignedUsd(psUnassigned, psParts.assignedFxUsd);
+      const ilAssignedIds = fxPurchaseIdsForAssignedUsd(ilUnassigned, ilParts.assignedFxUsd);
       const psTransferId = await appendTurkeyTransfer(tx, {
         week: input.week,
         weekStartYmd: input.weekStartYmd,
@@ -466,10 +485,10 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         amount: psPlan.turkeyUsd,
         userId: input.userId,
         metadata: {
-          assignedFxIds: psUnassigned.map((row) => row.id),
-          assignedFxUsd: pendingFxUsd(psDraft, "PS"),
-          assignedCommissionUsd: pendingCommissionUsd(psDraft, "PS"),
-          fromUsd: psDraft.fromUsd,
+          assignedFxIds: psAssignedIds,
+          assignedFxUsd: psParts.assignedFxUsd,
+          assignedCommissionUsd: psParts.assignedCommissionUsd,
+          fromUsd: psParts.fromUsd,
         },
         workCountry: input.workCountry,
       });
@@ -480,10 +499,10 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         amount: ilPlan.turkeyUsd,
         userId: input.userId,
         metadata: {
-          assignedFxIds: ilUnassigned.map((row) => row.id),
-          assignedFxUsd: pendingFxUsd(ilDraft, "IL"),
-          assignedCommissionUsd: pendingCommissionUsd(ilDraft, "IL"),
-          fromUsd: ilDraft.fromUsd,
+          assignedFxIds: ilAssignedIds,
+          assignedFxUsd: ilParts.assignedFxUsd,
+          assignedCommissionUsd: ilParts.assignedCommissionUsd,
+          fromUsd: ilParts.fromUsd,
         },
         workCountry: input.workCountry,
       });
@@ -491,7 +510,7 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         await assignFxPurchases(tx, {
           week: input.week,
           track: "PS",
-          purchaseIds: psUnassigned.map((row) => row.id),
+          purchaseIds: psAssignedIds,
           transferId: psTransferId,
           userId: input.userId,
           workCountry: input.workCountry,
@@ -501,7 +520,7 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         await assignFxPurchases(tx, {
           week: input.week,
           track: "IL",
-          purchaseIds: ilUnassigned.map((row) => row.id),
+          purchaseIds: ilAssignedIds,
           transferId: ilTransferId,
           userId: input.userId,
           workCountry: input.workCountry,

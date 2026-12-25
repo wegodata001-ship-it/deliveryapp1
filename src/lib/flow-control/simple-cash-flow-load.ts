@@ -99,6 +99,7 @@ function turkeyAssignment(raw: Prisma.JsonValue | null | undefined): SimpleTurke
       ? Number(value.assignedCommissionUsd)
       : undefined,
     fromUsd: Number.isFinite(Number(value.fromUsd)) ? Number(value.fromUsd) : undefined,
+    reversedMovementId: typeof value.reversedMovementId === "string" ? value.reversedMovementId : undefined,
   };
 }
 

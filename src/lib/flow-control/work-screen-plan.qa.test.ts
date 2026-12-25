@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { turkeySettlement, turkeySettlementTone } from "@/lib/flow-control/simple-cash-flow";
 import {
@@ -10,6 +11,8 @@ import {
   purchasedUsdFromIls,
   reconstructFromUsd,
   restoreAvailableBeforeSavedWork,
+  splitTurkeyAssignment,
+  suggestedTurkeyUsd,
 } from "@/lib/flow-control/work-screen-plan";
 
 describe("work screen plan", () => {
@@ -362,6 +365,125 @@ describe("work screen plan", () => {
     });
     assert.equal(plan.il.turkeyUsd, 700);
     assert.equal(plan.il.purchasedUsd, 1900);
+  });
+
+  it("keeps the calculated Turkey amount as the default and saves a lower manual amount", () => {
+    const auto = planWorkScreen({
+      psAvailable: { usd: 1000, ils: 0 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: { ...emptyWorkSideDraft(), fromUsd: 1000 },
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(auto.ps.turkeyUsd, 1000);
+    assert.equal(auto.ps.usdAfter, 0);
+    const manual = planWorkScreen({
+      psAvailable: { usd: 1000, ils: 0 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: { ...emptyWorkSideDraft(), fromUsd: 1000, turkeyUsd: 800, turkeyUsdManual: true },
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(manual.ps.turkeyUsd, 800);
+    assert.equal(manual.ps.usdAfter, 200);
+    assert.equal(manual.turkeyPs, 800);
+  });
+
+  it("allows a manual Turkey amount above the available cash and shows a negative remainder", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 1000, ils: 0 },
+      ilAvailable: { usd: 1000, ils: 0 },
+      ps: { ...emptyWorkSideDraft(), fromUsd: 1000, turkeyUsd: 1200, turkeyUsdManual: true },
+      il: { ...emptyWorkSideDraft(), fromUsd: 1000, turkeyUsd: 1200, turkeyUsdManual: true },
+    });
+    assert.equal(plan.ps.turkeyUsd, 1200);
+    assert.equal(plan.ps.usdAfter, -200);
+    assert.equal(plan.ps.usdOverdraft, true);
+    assert.equal(plan.il.turkeyUsd, 1200);
+    assert.equal(plan.il.usdAfter, -200);
+    assert.equal(plan.il.usdOverdraft, true);
+  });
+
+  it("does not let the automatic formula overwrite a manual Turkey amount", () => {
+    const draft = { ...emptyWorkSideDraft(), fromUsd: 1000, turkeyUsd: 800, turkeyUsdManual: true };
+    assert.equal(suggestedTurkeyUsd(draft, "PS"), 1000);
+    const plan = planWorkScreen({
+      psAvailable: { usd: 1000, ils: 0 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: draft,
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(plan.ps.turkeyUsd, 800);
+  });
+
+  it("assigns only the transferred share of pending FX so a later transfer can use the rest", () => {
+    assert.deepEqual(splitTurkeyAssignment(800, 1000, 0), {
+      assignedFxUsd: 800,
+      assignedCommissionUsd: 0,
+      fromUsd: 0,
+    });
+    const work = buildWeekWorkState(
+      {
+        week: "AH-154",
+        intake: {},
+        expenses: [],
+        fx: [{ id: "fx-ps-1", track: "PS", ilsAmount: 3600, usdReceived: 1000, rate: 3.6, commissionUsd: 0, commissionIls: 0, remainderBankIls: 0 }],
+        turkey: [
+          {
+            id: "tr-ps-1",
+            type: "TRANSFER_TO_TURKEY",
+            currency: "USD",
+            amount: 800,
+            reference: "PS",
+            metadata: { assignedFxUsd: 800, assignedCommissionUsd: 0, fromUsd: 0 },
+          },
+        ],
+      },
+      3.6,
+    );
+    assert.equal(work.ps.savedTurkeyUsd, 800);
+    assert.equal(work.ps.assignedFxUsd, 800);
+    assert.equal(work.ps.pendingTurkeyUsd, 200);
+    const plan = planWorkScreen({
+      psAvailable: { usd: 0, ils: 0 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: work.ps,
+      il: work.il,
+    });
+    assert.equal(plan.ps.turkeyUsd, 200);
+    assert.equal(plan.ps.usdAfter, 0);
+  });
+
+  it("nets a sourced Turkey reversal so a cancelled transfer leaves the cash book", () => {
+    const work = buildWeekWorkState(
+      {
+        week: "AH-155",
+        intake: {},
+        expenses: [],
+        fx: [],
+        turkey: [
+          {
+            id: "tr-ps-5",
+            type: "TRANSFER_TO_TURKEY",
+            currency: "USD",
+            amount: 5,
+            reference: "PS",
+            metadata: { assignedFxUsd: 0, assignedCommissionUsd: 0, fromUsd: 5 },
+          },
+          {
+            id: "tr-ps-5-undo",
+            type: "TRANSFER_REVERSAL",
+            currency: "USD",
+            amount: 5,
+            reference: "PS",
+            metadata: { reversedMovementId: "tr-ps-5" },
+          },
+        ],
+      },
+      3.6,
+    );
+    assert.equal(work.ps.savedTurkeyUsd, 0);
+    assert.equal(work.il.savedTurkeyUsd, 0);
+    const reverseSrc = readFileSync("src/lib/flow-control/turkey-transfer-balance-service.ts", "utf8");
+    assert.match(reverseSrc, /reference: original\.reference/);
   });
 
   it("does not reuse a purchase already assigned to a saved transfer", () => {
