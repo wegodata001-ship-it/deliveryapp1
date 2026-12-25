@@ -31,6 +31,7 @@ import {
 import { cancelSimpleWorkAction, saveSimpleWorkAction } from "@/app/admin/cash-flow/work-screen-action";
 import { balanceToneFromTurkeyDue } from "@/lib/balance-color";
 import { CashflowClassicTable } from "@/components/admin/cashflow-control/CashflowClassicTable";
+import { TurkeyTransferHistoryModal } from "@/components/admin/cashflow-control/TurkeyTransferHistoryModal";
 import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
 import { WEGO_CASH_CONTROL_REFRESH_EVENT } from "@/lib/cash-control-refresh-bus";
 import { getAhWeekRange } from "@/lib/weeks/ah-week";
@@ -97,6 +98,7 @@ export function CashflowControlScreen({
   const [pickOpen, setPickOpen] = useState(false);
   const [pickedWeek, setPickedWeek] = useState(initialWeek);
   const [fxBuy, setFxBuy] = useState<{ week: string; side: Side; country: WorkCountryCode } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [fxUsd, setFxUsd] = useState("");
   const [fxIls, setFxIls] = useState("");
   const [fxRate, setFxRate] = useState("");
@@ -124,6 +126,7 @@ export function CashflowControlScreen({
     setFxIls("");
     setFxRate("");
     fxCountryRef.current = null;
+    setHistoryOpen(false);
   }, [workCountry]);
 
   const years = useMemo(() => yearOptions(toWeek), [toWeek]);
@@ -783,6 +786,9 @@ export function CashflowControlScreen({
           <button type="button" className="scf-btn scf-btn--work" onClick={openWorkFromBar}>
             מסך עבודה
           </button>
+          <button type="button" className="scf-btn" onClick={() => setHistoryOpen(true)}>
+            היסטוריית העברות לטורקיה
+          </button>
           <button type="button" className="scf-btn" disabled={!caps.canExport} onClick={() => download("excel")}>
             Excel
           </button>
@@ -902,6 +908,13 @@ export function CashflowControlScreen({
           onOpenPayment={(paymentId) => openWindow({ type: "paymentsUpdated", props: { paymentId } })}
         />
       ) : null}
+      <TurkeyTransferHistoryModal
+        open={historyOpen}
+        workCountry={workCountry}
+        reloadToken={reloadToken}
+        canExport={caps.canExport}
+        onClose={() => setHistoryOpen(false)}
+      />
       {fxBuy && range ? (
         <FxPurchaseDialog
           row={range.weeks.find((item) => item.week === fxBuy.week) ?? null}
