@@ -435,7 +435,7 @@ export function computePsAvailableIlsForFx(
 ): number {
   const spent = sumFxPurchases(fxPurchases, "PS").ils;
   const toBank = sumFxRemainderToBankIls(fxPurchases, "PS");
-  return Math.max(0, round2(Math.max(0, countedCashIls) - spent - toBank));
+  return round2(countedCashIls - spent - toBank);
 }
 
 /**
@@ -450,7 +450,7 @@ export function computeIlAvailableIlsForFx(
   const pool = computeIlSourcePoolIls(countedTransferIls, countedCreditIls, countedChecksIls);
   const spent = sumFxPurchases(fxPurchases, "IL").ils;
   const toBank = sumFxRemainderToBankIls(fxPurchases, "IL");
-  return Math.max(0, round2(pool - spent - toBank));
+  return round2(pool - spent - toBank);
 }
 
 /**
@@ -465,9 +465,18 @@ export function computeAvailableIlsForFx(
   return computePsAvailableIlsForFx(managerCashIls, fxPurchases);
 }
 
-/** יתרת שקלים אחרי רכישה */
+/** יתרת שקלים אחרי רכישה — כולל יתרה שלילית */
 export function computeFxRemainderAfterPurchase(availableIls: number, ilsAmount: number): number {
-  return Math.max(0, round2(availableIls - ilsAmount));
+  return round2(availableIls - ilsAmount);
+}
+
+/** יתרת מזומן יכולה להיות שלילית אחרי חריגה. יתרת בנק נשארת אי-שלילית. */
+export function fxRemainderInputValid(remainderCashIls: number, remainderBankIls: number): boolean {
+  return (
+    Number.isFinite(remainderCashIls) &&
+    Number.isFinite(remainderBankIls) &&
+    remainderBankIls >= -0.02
+  );
 }
 
 /** בדיקת חלוקת יתרה: נשאר בקופה + הועבר לבנק = יתרת שקלים */
@@ -563,9 +572,7 @@ export function computeIlSourcePoolIls(
   countedCreditIls: number,
   countedChecksIls: number,
 ): number {
-  return round2(
-    Math.max(0, countedTransferIls) + Math.max(0, countedCreditIls) + Math.max(0, countedChecksIls),
-  );
+  return round2(countedTransferIls + countedCreditIls + countedChecksIls);
 }
 
 /**
@@ -614,12 +621,12 @@ export const computeBankPsTransferIls = computeIlFxPurchaseIls;
 
 /** יתרת מסלול PS ₪ = מזומן PS − רכישות מט״ח PS */
 export function computePsRemainingIls(psCashIls: number, fxPsIls: number): number {
-  return round2(Math.max(0, psCashIls) - Math.max(0, fxPsIls));
+  return round2(psCashIls - fxPsIls);
 }
 
 /** יתרת מסלול IL ₪ = מאגר IL − רכישות מט״ח IL */
 export function computeIlRemainingIls(ilPoolIls: number, fxIlIls: number): number {
-  return round2(Math.max(0, ilPoolIls) - Math.max(0, fxIlIls));
+  return round2(ilPoolIls - fxIlIls);
 }
 
 /**

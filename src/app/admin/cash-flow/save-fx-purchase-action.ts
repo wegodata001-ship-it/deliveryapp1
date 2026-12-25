@@ -32,5 +32,6 @@ export async function saveFxPurchaseAction(input: {
     track: input.track === "IL" ? "IL" : "PS",
     updatedById: me.id,
     createdByName: me.fullName ?? me.email ?? null,
+    allowOverdraft: true,
   });
 }

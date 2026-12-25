@@ -18,13 +18,6 @@ function decimalNumber(value: { toString(): string } | null | undefined): number
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function formatIls(amount: number): string {
-  return `₪${amount.toLocaleString("he-IL", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
 export function computeFxAvailableBalances(
   snapshot: CashControlSnapshot,
 ): FxAvailableBalances {
@@ -88,12 +81,12 @@ export function buildBalanceSourceAudit(snapshot: CashControlSnapshot) {
     psPurchasesIls,
     ilPurchasesIls,
     ilReturnedToMainCashIls: ilToBankIls,
-    psCalculation: `max(0, CashWeekFlow.countedCashIls(${snapshot.countedCashIls.toFixed(2)}) - psPurchases(${psPurchasesIls.toFixed(2)}) - psToBank(${psToBank.toFixed(2)}))`,
-    ilCalculation: `max(0, pool(${pool.toFixed(2)}) - ilPurchases(${ilPurchasesIls.toFixed(2)}) - ilToBank(${ilToBankIls.toFixed(2)}))`,
+    psCalculation: `CashWeekFlow.countedCashIls(${snapshot.countedCashIls.toFixed(2)}) - psPurchases(${psPurchasesIls.toFixed(2)}) - psToBank(${psToBank.toFixed(2)})`,
+    ilCalculation: `pool(${pool.toFixed(2)}) - ilPurchases(${ilPurchasesIls.toFixed(2)}) - ilToBank(${ilToBankIls.toFixed(2)})`,
   };
 }
 
-/** Single validation gate — Requested ≤ Available (0 = ללא רכישה, תקין) */
+/** Single validation gate — amount must be valid. Overdraft of ILS is allowed. */
 export function evaluateFxPurchaseGate(
   availableIls: number,
   requestedIls: number,
@@ -116,18 +109,9 @@ export function evaluateFxPurchaseGate(
     };
   }
   const shortfall = Math.max(0, Math.round((requestedIls - availableIls) * 100) / 100);
-  if (shortfall > 0.02) {
-    return {
-      ok: false,
-      shortfall,
-      availableIls,
-      requiredIls: requestedIls,
-      error: `קיים:\n${formatIls(availableIls)}\n\nנדרש:\n${formatIls(requestedIls)}\n\nחסר:\n${formatIls(shortfall)}`,
-    };
-  }
   return {
     ok: true,
-    shortfall: 0,
+    shortfall,
     availableIls,
     requiredIls: requestedIls,
   };

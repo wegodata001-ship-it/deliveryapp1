@@ -14,7 +14,6 @@ import { fcNum } from "@/components/admin/flow-control/shared";
 import {
   computeFxPurchaseFormPreview,
   FX_PURCHASE_AMOUNT_REQUIRED_ERROR,
-  FX_PURCHASE_OVER_LIMIT_ERROR,
   validateFxPurchaseFormInput,
 } from "@/components/admin/manager-count/manager-count-utils";
 import {
@@ -44,18 +43,20 @@ function FxRow({
   label,
   value,
   highlight,
+  debt,
   input,
 }: {
   label: string;
   value?: string;
   highlight?: boolean;
+  debt?: boolean;
   input?: ReactNode;
 }) {
   return (
     <div className={`mc-fx-row${highlight ? " mc-fx-row--highlight" : ""}`}>
       <span>{label}</span>
       {input ?? (
-        <strong dir="ltr">{value ?? "—"}</strong>
+        <strong dir="ltr" style={debt ? { color: "#b91c1c" } : undefined}>{value ?? "—"}</strong>
       )}
     </div>
   );
@@ -283,6 +284,7 @@ export function ManagerCountFxPurchaseFlow({
             rate: 0,
             remainderCashIls: 0,
             remainderBankIls: 0,
+            workCountry,
           });
           if (!res.ok) {
             setSubmitError(res.error ?? "עדכון נכשל");
@@ -298,14 +300,17 @@ export function ManagerCountFxPurchaseFlow({
       return;
     }
 
-    const remainderCashIls =
-      remainderMode === "split"
+    const overdraftRemainder = preview.remainingIlsAfter < -0.02;
+    const remainderCashIls = overdraftRemainder
+      ? preview.remainingIlsAfter
+      : remainderMode === "split"
         ? fcNum(remainderCash)
         : remainderMode === "cash"
           ? preview.remainingIlsAfter
           : 0;
-    const remainderBankIls =
-      remainderMode === "split"
+    const remainderBankIls = overdraftRemainder
+      ? 0
+      : remainderMode === "split"
         ? fcNum(remainderBank)
         : remainderMode === "bank"
           ? preview.remainingIlsAfter
@@ -350,7 +355,7 @@ export function ManagerCountFxPurchaseFlow({
           remainderBankIls > 0.02 ? selectedBank?.bankAccountId ?? null : null,
       };
       const res = editPurchase
-        ? await updateFxPurchaseAction({ ...payload, purchaseId: editPurchase.id })
+        ? await updateFxPurchaseAction({ ...payload, purchaseId: editPurchase.id, workCountry })
         : await saveFxPurchaseAction({ ...payload, workCountry });
       if (!res.ok) {
         setSubmitError(res.error ?? "שמירה נכשלה");
@@ -434,7 +439,11 @@ export function ManagerCountFxPurchaseFlow({
               label="יתרת ₪ בקופה לאחר רכישה"
               value={fmtDailyMoney("ILS", preview.remainingIlsAfter)}
               highlight
+              debt={preview.remainingIlsAfter < 0}
             />
+            {preview.remainingIlsAfter < 0 ? (
+              <p className="mc-fx-card__hint">הרכישה תגדיל את יתרת החובה בקופה</p>
+            ) : null}
             {isZeroPurchase ? (
               <p className="mc-fx-card__hint">
                 לא תבוצע רכישת מט״ח במסלול זה. מלוא היתרה תישאר זמינה.

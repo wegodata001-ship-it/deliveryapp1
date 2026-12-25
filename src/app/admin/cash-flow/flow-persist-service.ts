@@ -126,7 +126,7 @@ export async function persistFxPurchase(input: {
 
   if (res.ok) {
     const { invalidateFlowWeekLoadCache } = await import("@/lib/flow-control/flow-week-load-cache");
-    invalidateFlowWeekLoadCache(wk);
+    invalidateFlowWeekLoadCache(wk, fxScope.workCountry);
     revalidatePath("/admin/cash-flow");
     perf.mark("revalidate");
   }
@@ -150,9 +150,11 @@ export async function persistFxPurchaseUpdate(input: {
   note?: string | null;
   updatedById: string;
   createdByName?: string | null;
+  workCountry?: WorkCountryCode | string | null;
 }): Promise<{ ok: boolean; error?: string; auditId?: string }> {
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
+  const fxScope = requireWorkCountryScope(input.workCountry);
 
   const res = await updateFxPurchase({
     weekCode: wk,
@@ -169,11 +171,13 @@ export async function persistFxPurchaseUpdate(input: {
     note: input.note,
     updatedById: input.updatedById,
     createdByName: input.createdByName,
+    allowOverdraft: true,
+    workCountry: fxScope.workCountry,
   });
 
   if (res.ok) {
     const { invalidateFlowWeekLoadCache } = await import("@/lib/flow-control/flow-week-load-cache");
-    invalidateFlowWeekLoadCache(wk);
+    invalidateFlowWeekLoadCache(wk, fxScope.workCountry);
     revalidatePath("/admin/cash-flow");
   }
   return res;

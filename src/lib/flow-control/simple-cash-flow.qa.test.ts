@@ -634,7 +634,7 @@ describe("cash flow week range", () => {
     assert.equal(preview.usdAfter, 1522.09);
     assert.equal(fxPurchaseWithinBalance(2830, 2000), true);
     assert.equal(fxPurchaseWithinBalance(2830, 2830), true);
-    assert.equal(fxPurchaseWithinBalance(2830, 2830.03), false);
+    assert.equal(fxPurchaseWithinBalance(2830, 2830.03), true);
   });
 
   it("an IL purchase credits the entered dollars once and spends the entered shekels", () => {
@@ -656,7 +656,7 @@ describe("cash flow week range", () => {
     const repeated = projectWeek(week({ week: "AH-1", fx: [fx, { ...fx }] }), { ...emptyBooks(), IL_ILS: 40000 });
     assert.equal(repeated.books.IL_USD.closing, 10000);
     assert.equal(repeated.books.IL_ILS.closing, 10000);
-    assert.equal(fxPurchaseWithinBalance(20000, 30000), false);
+    assert.equal(fxPurchaseWithinBalance(20000, 30000), true);
     assert.equal(fxPurchaseWithinBalance(30000, 30000), true);
   });
 
@@ -787,7 +787,7 @@ describe("cash flow week range", () => {
       bridge.usd.opening + bridge.usd.incoming + bridge.usd.fx - bridge.usd.turkey - bridge.usd.otherOut,
       bridge.usd.closing,
     );
-    assert.equal(fxPurchaseWithinBalance(20000, 30000), false);
+    assert.equal(fxPurchaseWithinBalance(20000, 30000), true);
     assert.equal(movementWithinBalance(2000, 8000), false);
   });
 
@@ -903,10 +903,11 @@ describe("cash flow week range", () => {
     assert.equal(describeWeekActivity(facts).turkeyOutUsd.PS, 60);
   });
 
-  it("blocks a purchase above the shekel balance of that book", () => {
+  it("allows a purchase above the shekel balance of that book", () => {
     assert.equal(fxPurchaseWithinBalance(150, 150), true);
-    assert.equal(fxPurchaseWithinBalance(150, 150.02), false);
-    assert.equal(fxPurchaseWithinBalance(0, 1), false);
+    assert.equal(fxPurchaseWithinBalance(150, 150.02), true);
+    assert.equal(fxPurchaseWithinBalance(0, 1), true);
+    assert.equal(fxPurchaseWithinBalance(-1950, 1000), true);
     assert.equal(fxPurchaseWithinBalance(10, 0), false);
   });
 });

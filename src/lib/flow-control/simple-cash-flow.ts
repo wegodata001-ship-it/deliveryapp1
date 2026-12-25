@@ -582,10 +582,9 @@ export function movementCharge(input: {
   return { book, amount: input.amount };
 }
 
-/** רכישה מותרת רק עד יתרת השקלים של אותו ספר. אין העברה בין PS ל-IL. */
-export function fxPurchaseWithinBalance(availableIls: number, ilsAmount: number): boolean {
-  if (!Number.isFinite(ilsAmount) || ilsAmount <= 0) return false;
-  return movementWithinBalance(availableIls, ilsAmount);
+/** רכישת מט״ח מותרת גם כשסכום הרכישה גדול מיתרת השקלים. הסכום חייב להיות חיובי. */
+export function fxPurchaseWithinBalance(_availableIls: number, ilsAmount: number): boolean {
+  return Number.isFinite(ilsAmount) && ilsAmount > 0;
 }
 
 export function movementRevision(facts: WeekFacts, ordersUsd = 0): string {

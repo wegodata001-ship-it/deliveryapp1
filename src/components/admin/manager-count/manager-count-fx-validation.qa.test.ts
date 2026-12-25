@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import { fcNum } from "@/components/admin/flow-control/shared";
 import {
   FX_PURCHASE_AMOUNT_REQUIRED_ERROR,
-  FX_PURCHASE_OVER_LIMIT_ERROR,
   FX_PURCHASE_RATE_REQUIRED_ERROR,
   computeFxPurchaseFormPreview,
   validateFxPurchaseFormInput,
@@ -100,15 +99,27 @@ describe("QA: FX purchase validation — PS/IL + retry after error", () => {
     assert.equal(simulateSubmit(state).submitError, null);
   });
 
-  it("amount greater than balance → blocked", () => {
+  it("amount greater than balance → save stays enabled", () => {
     const state: FxFormState = {
       ilsAmount: "99999",
       rate: "3.2",
       availNum: avail,
       submitError: null,
     };
-    assert.equal(clientValidationError(state), FX_PURCHASE_OVER_LIMIT_ERROR);
-    assert.equal(isSaveDisabled(state), true);
+    assert.equal(clientValidationError(state), null);
+    assert.equal(isSaveDisabled(state), false);
+    assert.equal(simulateSubmit(state).submitError, null);
+  });
+
+  it("negative available balance → save stays enabled", () => {
+    const state: FxFormState = {
+      ilsAmount: "1000",
+      rate: "3.0030",
+      availNum: -1950,
+      submitError: null,
+    };
+    assert.equal(clientValidationError(state), null);
+    assert.equal(isSaveDisabled(state), false);
   });
 
   it("business math unchanged: 200 @ 2 from 264.24", () => {

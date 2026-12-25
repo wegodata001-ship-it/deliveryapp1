@@ -11,6 +11,7 @@ function requireWorkCountry(workCountry?: string | null) {
 import { prisma } from "@/lib/prisma";
 import {
   computeFxRemainderAfterPurchase,
+  fxRemainderInputValid,
   computeFxUsdReceived,
   normalizeFxTrack,
   sumFxPurchases,
@@ -213,11 +214,7 @@ export async function executeFxPurchase(
 
   const amountValid = Number.isFinite(input.ilsAmount) && input.ilsAmount > 0;
   const rateValid = Number.isFinite(input.rate) && input.rate > 0;
-  const remainderValidInput =
-    Number.isFinite(input.remainderCashIls) &&
-    Number.isFinite(input.remainderBankIls) &&
-    input.remainderCashIls >= -0.02 &&
-    input.remainderBankIls >= -0.02;
+  const remainderValidInput = fxRemainderInputValid(input.remainderCashIls, input.remainderBankIls);
 
   if (!amountValid) {
     return blockResult(auditId, "Validation Failed", "סכום רכישה חייב להיות חיובי");
@@ -271,7 +268,7 @@ export async function executeFxPurchase(
           });
 
           step = Date.now();
-          const receipts = await loadWeekIntakeReceipts(wk, track, snapshot, tx);
+          const receipts = await loadWeekIntakeReceipts(wk, track, snapshot, tx, input.workCountry);
           txnTimings.receiptsMs = Date.now() - step;
           step = Date.now();
           const allocation = allocateFxIntakeReceipts(
@@ -383,7 +380,7 @@ export async function executeFxPurchase(
 
           const all = [...snapshot.fxPurchases, record];
           const totals = sumFxPurchases(all, "PS");
-          const balanceAfter = Math.max(0, availableBefore - input.ilsAmount);
+          const balanceAfter = round2(availableBefore - input.ilsAmount);
 
           step = Date.now();
           await tx.cashWeekFlow.upsert({
@@ -511,11 +508,7 @@ export async function updateFxPurchase(
 
   const amountValid = Number.isFinite(input.ilsAmount) && input.ilsAmount > 0;
   const rateValid = Number.isFinite(input.rate) && input.rate > 0;
-  const remainderValidInput =
-    Number.isFinite(input.remainderCashIls) &&
-    Number.isFinite(input.remainderBankIls) &&
-    input.remainderCashIls >= -0.02 &&
-    input.remainderBankIls >= -0.02;
+  const remainderValidInput = fxRemainderInputValid(input.remainderCashIls, input.remainderBankIls);
 
   if (!input.purchaseId.trim()) {
     return blockResult(auditId, "Validation Failed", "חסר מזהה רכישה");
@@ -608,7 +601,7 @@ export async function updateFxPurchase(
           const availableBefore = availableIlsForTrack(balances, track);
           const availableForEdit = availableBefore + existing.ilsAmount;
 
-          const receipts = await loadWeekIntakeReceipts(wk, track, snapshot, tx);
+          const receipts = await loadWeekIntakeReceipts(wk, track, snapshot, tx, input.workCountry);
           const allocation = allocateFxIntakeReceipts(
             receipts,
             input.ilsAmount,

@@ -53,12 +53,18 @@ describe("QA: FX purchase SSOT balance", () => {
     assert.equal(gate.ok, true);
   });
 
-  it("יתרה נמוכה — נחסם עם קיים/נדרש/חסר", () => {
+  it("יתרה נמוכה — הרכישה מותרת והחריגה נשמרת", () => {
     const balances = computeFxAvailableBalances(snapshot({ countedCashIls: 1900 }));
     const gate = evaluateFxPurchaseGate(balances.psCash, 2000);
-    assert.equal(gate.ok, false);
+    assert.equal(gate.ok, true);
     assert.equal(gate.shortfall, 100);
-    assert.match(gate.error ?? "", /קיים:/);
+  });
+
+  it("יתרה שלילית — הרכישה מותרת", () => {
+    const balances = computeFxAvailableBalances(snapshot({ countedCashIls: -1950 }));
+    assert.equal(balances.psCash, -1950);
+    const gate = evaluateFxPurchaseGate(balances.psCash, 1000);
+    assert.equal(gate.ok, true);
   });
 
   it("אחרי IL remainderBank — PS לא מקבל את ההחזרה", () => {

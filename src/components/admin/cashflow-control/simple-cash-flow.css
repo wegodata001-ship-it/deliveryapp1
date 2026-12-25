@@ -463,6 +463,11 @@
   color: #64748b;
 }
 
+.scf-fx__note {
+  color: #64748b;
+  font-size: 12px;
+}
+
 .scf-fx__actions {
   display: flex;
   gap: 8px;

@@ -504,14 +504,6 @@ export function CashflowControlScreen({
         setMessageError(true);
         return false;
       }
-      const available = side === "IL" ? target.books.IL_ILS.closing : target.books.PS_ILS.closing;
-      if (!movementWithinBalance(available, fxIls)) {
-        setMessage(
-          `רכישת המט"ח גדולה מיתרת השקלים הזמינה בקופת ${side}. יתרה זמינה: ${available.toLocaleString("he-IL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₪`,
-        );
-        setMessageError(true);
-        return false;
-      }
       writes.push((expectedRevision) =>
         saveSimpleFxAction({
           week: target.week,
@@ -1020,6 +1012,9 @@ function FxPurchaseDialog({
         <p className={preview.ilsAfter < 0 ? "is-debt" : ""}>
           יתרת שקלים לאחר הרכישה: {money(preview.ilsAfter, "ILS")}
         </p>
+        {preview.ilsAfter < 0 ? (
+          <p className="scf-fx__note">הרכישה תגדיל את יתרת החובה בקופה</p>
+        ) : null}
         <p>יתרת דולרים לאחר הרכישה: {money(preview.usdAfter, "USD")}</p>
         {error ? <p className="is-debt">{error}</p> : null}
         <div className="scf-fx__actions">

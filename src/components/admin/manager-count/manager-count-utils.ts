@@ -187,9 +187,6 @@ export function computeFxPurchaseFormPreview(
   };
 }
 
-export const FX_PURCHASE_OVER_LIMIT_ERROR =
-  "לא ניתן לרכוש סכום גבוה מהיתרה הזמינה בקופה";
-
 export const FX_PURCHASE_RATE_REQUIRED_ERROR = "יש להזין שער רכישה";
 
 export const FX_PURCHASE_AMOUNT_REQUIRED_ERROR =
@@ -207,7 +204,8 @@ export function validateFxPurchaseFormInput(params: {
   const { trimmedIls, ilsNum, rateNum, availNum, isZeroPurchase, isNegativePurchase } = params;
   if (trimmedIls === "") return null;
   if (isNegativePurchase) return "סכום רכישה לא יכול להיות שלילי";
-  if (ilsNum > availNum + 0.02) return FX_PURCHASE_OVER_LIMIT_ERROR;
+  void ilsNum;
+  void availNum;
   if (!isZeroPurchase && !(Number.isFinite(rateNum) && rateNum > 0)) {
     return FX_PURCHASE_RATE_REQUIRED_ERROR;
   }

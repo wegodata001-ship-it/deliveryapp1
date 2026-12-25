@@ -16,7 +16,6 @@ import {
   commissionMovement,
   describeWeekActivity,
   emptyTurkeySettlement,
-  fxPurchaseWithinBalance,
   ilFxRate,
   movementCharge,
   movementWithinBalance,
@@ -278,12 +277,6 @@ export async function saveSimpleFxAction(input: {
     return { ok: false, error: "השבוע השתנה אחרי הטעינה. רעננו את המסך ושמרו שוב." };
   }
   const availableIls = input.track === "IL" ? row.books.IL_ILS.closing : row.books.PS_ILS.closing;
-  if (!fxPurchaseWithinBalance(availableIls, input.ilsAmount)) {
-    return {
-      ok: false,
-      error: `רכישת המט"ח גדולה מיתרת השקלים הזמינה בקופת ${input.track}. יתרה זמינה: ${availableIls.toLocaleString("he-IL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₪`,
-    };
-  }
 
   const saved = await persistFxPurchase({
     week: wk,
@@ -298,7 +291,7 @@ export async function saveSimpleFxAction(input: {
     note: "בקרת תזרים",
     updatedById: me.id,
     createdByName: me.fullName ?? me.email ?? null,
-    allowOverdraft: false,
+    allowOverdraft: true,
     workCountry: input.workCountry,
   });
   if (!saved.ok) {
