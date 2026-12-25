@@ -94,6 +94,12 @@ function methodLabel(method: string): string {
   return PAYMENT_BUCKET_LABELS[paymentMethodBucketKey(method)];
 }
 
+function afterBreakdownMethodLabel(lines: OrderBreakdownLineInput[], fallbackMethod: string): string {
+  const methods = [...new Set(lines.map((line) => paymentMethodBucketKey(line.paymentMethod)))];
+  if (methods.length > 1) return methods.map((method) => methodLabel(method)).join(" · ");
+  return methodLabel(methods[0] ?? fallbackMethod);
+}
+
 function kpiOrderIndex(method: string): number {
   const key = paymentMethodBucketKey(method) as PaymentMethodKpiKey;
   const idx = PAYMENT_METHOD_KPI_META.findIndex((row) => row.key === key);
@@ -410,6 +416,20 @@ export function planPaymentIntentAdjustments(params: {
 
         primaryFrom = primaryFrom ?? fromKey;
         try {
+          const sourceCurrency = row.currency === "ILS" ? "ILS" : "USD";
+          const remNative =
+            typeof row.remaining === "number" && Number.isFinite(row.remaining)
+              ? roundMoney2(Math.max(0, row.remaining))
+              : rem;
+          const lastTakeFromRow = rem - take <= EPS;
+          const moveNative =
+            sourceCurrency === "ILS"
+              ? lastTakeFromRow
+                ? remNative
+                : rate && rate > 0
+                  ? roundMoney2(take * rate)
+                  : remNative
+              : take;
           const lastTakeForTarget = left - take <= EPS;
           const targetNative = paymentMethodRequiresIlsOnly(toKey)
             ? lastTakeForTarget
@@ -423,8 +443,8 @@ export function planPaymentIntentAdjustments(params: {
             fromMethod: fromKey,
             toMethod: toKey,
             moveUsd: take,
-            sourceCurrency: "USD",
-            moveNative: take,
+            sourceCurrency,
+            moveNative,
             exchangeRate: rate,
             targetNative,
           });
@@ -466,13 +486,7 @@ export function planPaymentIntentAdjustments(params: {
           existing.afterBreakdown = afterBreakdown;
           existing.partial = availableBefore - existing.moveUsd > EPS;
           existing.toMethod = toKey;
-          existing.toLabel = methodLabel(toKey);
-          const afterMethods = [
-            ...new Set(afterBreakdown.map((line) => paymentMethodBucketKey(line.paymentMethod))),
-          ];
-          if (afterMethods.length > 1) {
-            existing.toLabel = afterMethods.map((method) => methodLabel(method)).join(" · ");
-          }
+          existing.toLabel = afterBreakdownMethodLabel(afterBreakdown, toKey);
         } else {
           orderChangeMap.set(order.id, {
             orderId: order.id,
@@ -481,7 +495,7 @@ export function planPaymentIntentAdjustments(params: {
             fromMethod: primaryFrom,
             fromLabel: methodLabel(primaryFrom),
             toMethod: toKey,
-            toLabel: methodLabel(toKey),
+            toLabel: afterBreakdownMethodLabel(afterBreakdown, toKey),
             moveUsd: orderTake,
             availableUsd: availableBefore,
             partial: availableBefore - orderTake > EPS,

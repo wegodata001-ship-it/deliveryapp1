@@ -39,19 +39,24 @@ const screenshotLines: PaymentLine[] = [
   line({ id: "4", paymentMethod: "CHECK", ilsAmount: 1000 }),
 ];
 
-function cashOrder(remainingUsd: number): PaymentIntakeOrderRow {
+function plannedOrder(params: {
+  method: string;
+  currency: "USD" | "ILS";
+  planned: number;
+  remainingUsd: number;
+}): PaymentIntakeOrderRow {
   return {
     id: "o1",
     orderNumber: "TR-1",
     dateYmd: "2026-12-20",
     paymentCode: null,
     week: "AH-154",
-    amountUsd: String(remainingUsd),
+    amountUsd: String(params.remainingUsd),
     commissionUsd: "0",
-    totalIls: String(remainingUsd * RATE),
-    totalAmountUsd: String(remainingUsd),
+    totalIls: String(params.remainingUsd * RATE),
+    totalAmountUsd: String(params.remainingUsd),
     dbPaidUsd: "0",
-    dbRemainingUsd: String(remainingUsd),
+    dbRemainingUsd: String(params.remainingUsd),
     status: "unpaid",
     lastPaymentDateYmd: null,
     sourceCountry: "TURKEY",
@@ -61,18 +66,27 @@ function cashOrder(remainingUsd: number): PaymentIntakeOrderRow {
     rate: String(RATE),
     breakdown: [
       {
-        method: "CASH",
-        label: "CASH",
-        currency: "USD",
-        planned: remainingUsd,
-        plannedUsd: remainingUsd,
+        method: params.method,
+        label: params.method,
+        currency: params.currency,
+        planned: params.planned,
+        plannedUsd: params.remainingUsd,
         paid: 0,
         paidUsd: 0,
-        remaining: remainingUsd,
-        remainingUsd,
+        remaining: params.planned,
+        remainingUsd: params.remainingUsd,
       },
     ],
   };
+}
+
+function cashOrder(remainingUsd: number): PaymentIntakeOrderRow {
+  return plannedOrder({
+    method: "CASH",
+    currency: "USD",
+    planned: remainingUsd,
+    remainingUsd,
+  });
 }
 
 function screenshotPlan() {
@@ -260,6 +274,56 @@ describe("original currency validation in automatic reconciliation", () => {
       plan.methodAllocation.find((row) => row.method === "BANK_TRANSFER" && row.currency === "ILS")?.amountNative,
       1200,
     );
+  });
+
+  it("shekel credit order paid with bank transfer and shekel credit keeps both methods", () => {
+    const plan = planPaymentIntentAdjustments({
+      orders: [
+        plannedOrder({
+          method: "CREDIT",
+          currency: "ILS",
+          planned: 3600,
+          remainingUsd: 1000,
+        }),
+      ],
+      intents: [
+        { method: "BANK_TRANSFER", currency: "ILS", amountNative: 1800 },
+        { method: "CREDIT", currency: "ILS", amountNative: 1800 },
+      ],
+      exchangeRate: RATE,
+      customerOpenDebtUsd: 1000,
+    });
+    assert.equal(plan.ok, true);
+    if (!plan.ok) return;
+    assert.ok(plan.moves.some((row) => row.fromMethod === "CREDIT" && row.toMethod === "BANK_TRANSFER"));
+    const after = plan.orderChanges[0]!.afterBreakdown;
+    assert.equal(after.find((row) => row.paymentMethod === "CREDIT")?.currency, "ILS");
+    assert.equal(after.find((row) => row.paymentMethod === "BANK_TRANSFER")?.currency, "ILS");
+    assert.equal(firstPaymentMethodCurrencyError(after), null);
+    assert.match(plan.orderChanges[0]!.toLabel, /העברה בנקאית/);
+    assert.match(plan.orderChanges[0]!.toLabel, /אשראי/);
+  });
+
+  it("shekel cash order can move to shekel credit without treating credit as dollars", () => {
+    const plan = planPaymentIntentAdjustments({
+      orders: [
+        plannedOrder({
+          method: "CASH",
+          currency: "ILS",
+          planned: 3600,
+          remainingUsd: 1000,
+        }),
+      ],
+      intents: [{ method: "CREDIT", currency: "ILS", amountNative: 3600 }],
+      exchangeRate: RATE,
+      customerOpenDebtUsd: 1000,
+    });
+    assert.equal(plan.ok, true);
+    if (!plan.ok) return;
+    const credit = plan.orderChanges[0]!.afterBreakdown.find((row) => row.paymentMethod === "CREDIT");
+    assert.equal(credit?.currency, "ILS");
+    assert.equal(credit?.amount, "3600.00");
+    assert.equal(firstPaymentMethodCurrencyError(plan.orderChanges[0]!.afterBreakdown), null);
   });
 
   it("TEST 11 country isolation stays explicit for reconciliation scope", () => {
