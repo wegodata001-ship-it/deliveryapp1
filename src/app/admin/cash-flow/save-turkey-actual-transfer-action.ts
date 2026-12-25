@@ -12,10 +12,11 @@ export async function saveTurkeyActualTransferAction(input: {
   reference?: string | null;
   notes?: string | null;
   transferDate?: string | null;
+  workCountry?: string | null;
 }): Promise<{ ok: boolean; error?: string; movementId?: string }> {
   const me = await requireAuth();
   if (!isAdminUser(me) && !userHasAnyPermission(me, WRITE_PERMS)) {
     return { ok: false, error: "אין הרשאה" };
   }
-  return persistTurkeyActualTransfer({ ...input, userId: me.id });
+  return persistTurkeyActualTransfer({ ...input, userId: me.id, workCountry: input.workCountry });
 }

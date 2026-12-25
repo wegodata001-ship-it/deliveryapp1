@@ -10,8 +10,14 @@ import type { ManagerCountForm } from "@/app/admin/cash-flow/flow-types";
 import { dec } from "@/app/admin/cash-flow/week-flow-service";
 import type { CashWeekFlowLineId } from "@/lib/cash-control-week-flow";
 import { requireWorkCountryScope } from "@/lib/country-work-context.server";
+import { countryScopeErrorMessage } from "@/lib/country-data-scope";
 import { flowWeekCompositeKey, type FlowWorkScope } from "@/lib/flow-control/flow-country-scope";
 import type { WorkCountryCode } from "@/lib/work-country";
+
+function countryScopeFailure(error: unknown): { ok: false; error: string } | null {
+  const message = countryScopeErrorMessage(error);
+  return message ? { ok: false, error: message } : null;
+}
 
 function fcNum(v: string | null | undefined): number {
   const n = Number(String(v ?? "").replace(",", "."));
@@ -26,7 +32,12 @@ export async function persistManagerCount(input: {
 }): Promise<{ ok: boolean; error?: string }> {
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
-  const scope = requireWorkCountryScope(input.workCountry);
+  let scope;
+  try {
+    scope = requireWorkCountryScope(input.workCountry);
+  } catch (error) {
+    return countryScopeFailure(error) ?? { ok: false, error: "שמירה נכשלה" };
+  }
   const flowScope: FlowWorkScope = { workCountry: scope.workCountry };
 
   const f = input.form;
@@ -100,7 +111,12 @@ export async function persistFxPurchase(input: {
 }): Promise<{ ok: boolean; error?: string; auditId?: string }> {
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
-  const fxScope = requireWorkCountryScope(input.workCountry);
+  let fxScope;
+  try {
+    fxScope = requireWorkCountryScope(input.workCountry);
+  } catch (error) {
+    return countryScopeFailure(error) ?? { ok: false, error: "שמירת רכישת המט\"ח נכשלה" };
+  }
 
   const perf = createFxPerfTimer();
   const res = await executeFxPurchase({
@@ -154,7 +170,12 @@ export async function persistFxPurchaseUpdate(input: {
 }): Promise<{ ok: boolean; error?: string; auditId?: string }> {
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
-  const fxScope = requireWorkCountryScope(input.workCountry);
+  let fxScope;
+  try {
+    fxScope = requireWorkCountryScope(input.workCountry);
+  } catch (error) {
+    return countryScopeFailure(error) ?? { ok: false, error: "עדכון רכישת המט\"ח נכשל" };
+  }
 
   const res = await updateFxPurchase({
     weekCode: wk,
@@ -203,7 +224,12 @@ export async function persistLegacyWeekFlow(input: {
   workCountry?: WorkCountryCode | string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const wk = input.week.trim();
-  const scope = requireWorkCountryScope(input.workCountry);
+  let scope;
+  try {
+    scope = requireWorkCountryScope(input.workCountry);
+  } catch (error) {
+    return countryScopeFailure(error) ?? { ok: false, error: "שמירה נכשלה" };
+  }
   if (input.fxPurchaseIls !== undefined || input.fxPurchaseUsd !== undefined) {
     return {
       ok: false,
@@ -260,7 +286,12 @@ export async function persistTurkeyActualTransfer(input: {
 }): Promise<{ ok: boolean; error?: string; movementId?: string }> {
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
-  const scope = requireWorkCountryScope(input.workCountry);
+  let scope;
+  try {
+    scope = requireWorkCountryScope(input.workCountry);
+  } catch (error) {
+    return countryScopeFailure(error) ?? { ok: false, error: "שמירת העברה נכשלה" };
+  }
 
   try {
     const movementId = await prisma.$transaction(async (tx) => {

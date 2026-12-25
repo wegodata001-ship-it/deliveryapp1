@@ -18,6 +18,7 @@ import { setPaymentCashAuditReviewAction } from "@/app/admin/cash-control/review
 import type { CashDailyMethodDetailRow } from "@/app/admin/cash-control/daily-types";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
 import { fcNum } from "@/components/admin/flow-control/shared";
+import { useActiveWorkCountry } from "@/hooks/useActiveWorkCountry";
 
 const COL_LABEL = channelColLabels();
 
@@ -44,6 +45,7 @@ export function FlowWeekDrillPanel({
   onManagerCountSaved,
 }: FlowWeekDrillPanelProps) {
   const { openWindow } = useAdminWindows();
+  const workCountry = useActiveWorkCountry();
   const [methodDrill, setMethodDrill] = useState<CashDailyMethodId | null>(null);
   const [methodRows, setMethodRows] = useState<CashDailyMethodDetailRow[] | null>(null);
   const [methodLoading, setMethodLoading] = useState(false);
@@ -63,13 +65,14 @@ export function FlowWeekDrillPanel({
           week: drill.week,
           dateYmd,
           column: method,
+          workCountry,
         });
         setMethodRows(rows);
       } finally {
         setMethodLoading(false);
       }
     },
-    [drill],
+    [drill, workCountry],
   );
 
   const toggleReviewed = useCallback(

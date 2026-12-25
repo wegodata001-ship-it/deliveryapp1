@@ -24,6 +24,7 @@ import type {
 } from "@/app/admin/cash-expenses/types";
 import type { CashCurrency } from "@/app/admin/cash-control/constants";
 import type { CashExpensePaymentMethod } from "@/lib/cash-expense-payment-method";
+import { countryScopeErrorMessage } from "@/lib/country-data-scope";
 import { listCashExpenseTypes } from "@/app/admin/cash-expenses/type-service";
 import type { CashExpenseTypeDto } from "@/lib/cash-expense-types";
 
@@ -96,12 +97,18 @@ export async function listCashExpensesFullAction(
 ): Promise<CashExpenseRowDto[]> {
   const me = await requireAuth();
   if (!canManageAllCashExpenses(me)) return [];
-  return listCashExpensesFull(filter);
+  try {
+    return await listCashExpensesFull(filter);
+  } catch (error) {
+    if (countryScopeErrorMessage(error)) return [];
+    throw error;
+  }
 }
 
 export async function getDayExpenseTotalsAction(input: {
   week: string;
   dateYmd: string;
+  workCountry?: string | null;
 }): Promise<{ ils: number; usd: number }> {
   const me = await requireAuth();
   if (!canManageAllCashExpenses(me)) return { ils: 0, usd: 0 };
@@ -144,22 +151,27 @@ export async function createCashExpenseAction(input: {
   if (!owner.ok) return { ok: false, error: owner.error };
 
   const manager = canManageAllCashExpenses(me);
-  const res = await createCashExpense({
-    amount: input.amount,
-    currency: input.currency,
-    direction: input.direction,
-    reason: input.reason,
-    newTypeLabel: input.newTypeLabel,
-    paymentMethod: input.paymentMethod ?? "CASH",
-    notes: input.notes,
-    dateYmd: input.dateYmd,
-    timeHm: input.timeHm,
-    week: input.week,
-    draftKey: manager ? input.draftKey : undefined,
-    createdById: me.id,
-    expenseOwnerUserId: owner.ownerId,
-    workCountry: input.workCountry,
-  });
+  let res;
+  try {
+    res = await createCashExpense({
+      amount: input.amount,
+      currency: input.currency,
+      direction: input.direction,
+      reason: input.reason,
+      newTypeLabel: input.newTypeLabel,
+      paymentMethod: input.paymentMethod ?? "CASH",
+      notes: input.notes,
+      dateYmd: input.dateYmd,
+      timeHm: input.timeHm,
+      week: input.week,
+      draftKey: manager ? input.draftKey : undefined,
+      createdById: me.id,
+      expenseOwnerUserId: owner.ownerId,
+      workCountry: input.workCountry,
+    });
+  } catch (error) {
+    return { ok: false, error: countryScopeErrorMessage(error) ?? "שמירת ההוצאה נכשלה" };
+  }
   if (res.ok) revalidateCashExpensePaths();
   return res;
 }
@@ -176,6 +188,7 @@ export async function updateCashExpenseAction(input: {
   dateYmd?: string;
   timeHm?: string;
   expenseOwnerUserId?: string;
+  workCountry?: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const me = await requireAuth();
   if (!canManageAllCashExpenses(me)) return { ok: false, error: "אין הרשאה" };
@@ -192,6 +205,7 @@ export async function updateCashExpenseAction(input: {
     expenseOwnerUserId,
     updatedById: me.id,
     updatedByName: me.fullName ?? me.email ?? null,
+    workCountry: input.workCountry,
   });
   if (res.ok) revalidateCashExpensePaths();
   return res;
@@ -199,6 +213,7 @@ export async function updateCashExpenseAction(input: {
 
 export async function deleteCashExpenseAction(
   id: string,
+  workCountry?: string | null,
 ): Promise<{ ok: boolean; error?: string; alreadyDeleted?: boolean }> {
   const me = await requireAuth();
   if (!canManageAllCashExpenses(me)) {
@@ -208,6 +223,7 @@ export async function deleteCashExpenseAction(
     id,
     deletedById: me.id,
     deletedByName: me.fullName ?? me.email ?? null,
+    workCountry,
   });
   if (res.ok) revalidateCashExpensePaths();
   return res;

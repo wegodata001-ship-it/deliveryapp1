@@ -37,6 +37,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import {
   cashExpenseWhereForCountryScope,
+  countryScopeErrorMessage,
   mergeOrderWhere,
   mergePaymentWhere,
   requireExplicitCountryScope,
@@ -283,7 +284,13 @@ export async function saveSimpleFxAction(input: {
   if (purchasedUsd == null || !Number.isFinite(purchasedUsd) || purchasedUsd <= 0) {
     return { ok: false, error: "לא ניתן לחשב את סכום הדולרים שנרכש" };
   }
-  const loaded = await loadSimpleCashFlowRangeAction(wk, wk, input.workCountry);
+  let fxScope;
+  try {
+    fxScope = requireExplicitCountryScope(input.workCountry);
+  } catch (error) {
+    return { ok: false, error: countryScopeErrorMessage(error) ?? "שמירת רכישת המט\"ח נכשלה" };
+  }
+  const loaded = await loadSimpleCashFlowRangeAction(wk, wk, fxScope.workCountry);
   const row = loaded.ok ? loaded.data.weeks[0] : null;
   if (!loaded.ok || !row) return { ok: false, error: loaded.ok ? "לא ניתן לחשב את השבוע" : loaded.error };
   if (row.revision !== input.expectedRevision) {
@@ -305,13 +312,12 @@ export async function saveSimpleFxAction(input: {
     updatedById: me.id,
     createdByName: me.fullName ?? me.email ?? null,
     allowOverdraft: true,
-    workCountry: input.workCountry,
+    workCountry: fxScope.workCountry,
   });
   if (!saved.ok) {
     const error = (saved.error ?? "").replace(/^\[[^\]]+\]\s*/, "").trim();
     return { ok: false, error: error || "שמירת רכישת המט\"ח נכשלה" };
   }
-  const fxScope = requireExplicitCountryScope(input.workCountry);
   invalidateFlowWeekLoadCache(wk, fxScope.workCountry);
   const fresh = await loadSimpleCashFlowRangeAction(wk, wk, fxScope.workCountry);
   const snapshot = fresh.ok ? fresh.data.weeks[0] : undefined;

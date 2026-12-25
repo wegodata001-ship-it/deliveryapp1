@@ -3,6 +3,8 @@
 import { useCallback, useState } from "react";
 import { saveTurkeyActualTransferAction } from "@/app/admin/cash-flow/save-turkey-actual-transfer-action";
 import { fmtWeekFlowAmount } from "@/lib/cash-control-week-flow";
+import { useFrozenWorkCountry } from "@/hooks/useActiveWorkCountry";
+import { workEnvironmentLabelHe } from "@/lib/work-country";
 
 type Props = {
   open: boolean;
@@ -13,6 +15,7 @@ type Props = {
 };
 
 export function TurkeyTransferModal({ open, weekCode, currentBalanceUsd, onClose, onSaved }: Props) {
+  const { workCountry, countryError } = useFrozenWorkCountry(open);
   const [amount, setAmount] = useState("");
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
@@ -43,6 +46,10 @@ export function TurkeyTransferModal({ open, weekCode, currentBalanceUsd, onClose
       setErr("לא ניתן להעביר סכום גדול מהיתרה הממתינה לטורקיה");
       return;
     }
+    if (countryError || !workCountry) {
+      setErr(countryError ?? "יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      return;
+    }
     setBusy(true);
     try {
       const res = await saveTurkeyActualTransferAction({
@@ -52,6 +59,7 @@ export function TurkeyTransferModal({ open, weekCode, currentBalanceUsd, onClose
         reference: reference.trim() || null,
         notes: notes.trim() || null,
         transferDate,
+        workCountry,
       });
       if (!res.ok) {
         setErr(res.error ?? "שמירה נכשלה");
@@ -81,6 +89,10 @@ export function TurkeyTransferModal({ open, weekCode, currentBalanceUsd, onClose
           </p>
         </header>
         <div className="fc-modal__body">
+          <label>
+            מדינה
+            <input type="text" value={workCountry ? workEnvironmentLabelHe(workCountry) : "—"} readOnly />
+          </label>
           <label>
             שבוע
             <input type="text" value={weekCode} readOnly dir="ltr" />

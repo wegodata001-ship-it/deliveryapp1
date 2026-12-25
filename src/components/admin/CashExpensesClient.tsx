@@ -48,6 +48,7 @@ import {
   useTableFilters,
   type TableFilterFieldConfig,
 } from "@/components/admin/filters";
+import { useActiveWorkCountry } from "@/hooks/useActiveWorkCountry";
 
 function buildWeekOptions(): string[] {
   const active = parseAhWeekNumber(ACTIVE_WORK_WEEK_CODE) ?? 127;
@@ -70,6 +71,7 @@ export function CashExpensesClient({
   initialWeek: string;
   currentUserId: string;
 }) {
+  const workCountry = useActiveWorkCountry();
   const weekOptions = useMemo(buildWeekOptions, []);
   const filterDefaults = useMemo(
     () => ({
@@ -179,8 +181,9 @@ export function CashExpensesClient({
       currency,
       search: search.trim() || undefined,
       expenseOwnerUserId: employeeId.trim() || undefined,
+      workCountry: workCountry ?? undefined,
     }),
-    [week, dateYmd, reason, paymentMethod, currency, search, employeeId],
+    [week, dateYmd, reason, paymentMethod, currency, search, employeeId, workCountry],
   );
 
   useEffect(() => {
@@ -231,7 +234,7 @@ export function CashExpensesClient({
     const id = deleteTarget.id;
     setBusy(id);
     try {
-      const res = await deleteCashExpenseAction(id);
+      const res = await deleteCashExpenseAction(id, workCountry);
       if (!res.ok) {
         alert(res.error ?? "מחיקה נכשלה");
         return;

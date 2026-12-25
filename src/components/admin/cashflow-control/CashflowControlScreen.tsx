@@ -6,7 +6,7 @@ import type { DrillActionRequest } from "@/app/admin/cash-flow/simple-cash-flow-
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
 import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
 import { isStaleCountryResponse } from "@/lib/country-data-scope";
-import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
+import { normalizeWorkCountryCode, workEnvironmentLabelHe, type WorkCountryCode } from "@/lib/work-country";
 import { CashflowDrillModal, type DrillStackItem } from "@/components/admin/cashflow-control/CashflowDrillModal";
 import {
   loadSimpleCashFlowRangeAction,
@@ -96,7 +96,7 @@ export function CashflowControlScreen({
   const [workCancel, setWorkCancel] = useState(false);
   const [pickOpen, setPickOpen] = useState(false);
   const [pickedWeek, setPickedWeek] = useState(initialWeek);
-  const [fxBuy, setFxBuy] = useState<{ week: string; side: Side } | null>(null);
+  const [fxBuy, setFxBuy] = useState<{ week: string; side: Side; country: WorkCountryCode } | null>(null);
   const [fxUsd, setFxUsd] = useState("");
   const [fxIls, setFxIls] = useState("");
   const [fxRate, setFxRate] = useState("");
@@ -105,9 +105,10 @@ export function CashflowControlScreen({
   const [drillStack, setDrillStack] = useState<DrillStackItem[]>([]);
   const { openWindow } = useAdminWindows();
   const { globalCountry } = useAdminGlobal();
-  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
+  const workCountry = normalizeWorkCountryCode(globalCountry);
   const workCountryRef = useRef(workCountry);
   workCountryRef.current = workCountry;
+  const fxCountryRef = useRef<WorkCountryCode | null>(null);
 
   useEffect(() => {
     setRange(null);
@@ -122,6 +123,7 @@ export function CashflowControlScreen({
     setFxUsd("");
     setFxIls("");
     setFxRate("");
+    fxCountryRef.current = null;
   }, [workCountry]);
 
   const years = useMemo(() => yearOptions(toWeek), [toWeek]);
@@ -146,6 +148,12 @@ export function CashflowControlScreen({
     setLoading(true);
     const requestedCountry = workCountry;
     setRange(null);
+    if (!requestedCountry) {
+      setLoading(false);
+      setMessage("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      setMessageError(true);
+      return;
+    }
     loadSimpleCashFlowRangeAction(fromWeek, toWeek, requestedCountry)
       .then((res) => {
         if (cancelled) return;
@@ -314,6 +322,11 @@ export function CashflowControlScreen({
     if (!workWeek || workSaving || saving || saveGate.current) return;
     const row = range?.weeks.find((item) => item.week === workWeek);
     if (!row) return;
+    if (!workCountry) {
+      setMessage("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      setMessageError(true);
+      return;
+    }
     if (!workConfirm) {
       setWorkConfirm(true);
       return;
@@ -370,6 +383,11 @@ export function CashflowControlScreen({
     if (!workWeek || workSaving || saving || saveGate.current) return;
     const row = range?.weeks.find((item) => item.week === workWeek);
     if (!row) return;
+    if (!workCountry) {
+      setMessage("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      setMessageError(true);
+      return;
+    }
     if (!workCancel) {
       setWorkCancel(true);
       return;
@@ -489,6 +507,17 @@ export function CashflowControlScreen({
   async function saveSide(side: Side, target = data, form = side === "PS" ? workPs : workIl): Promise<boolean> {
     if (!target) return false;
     if (saveGate.current) return false;
+    const saveCountry = fxBuy?.country ?? workCountry;
+    if (!saveCountry) {
+      setMessage("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      setMessageError(true);
+      return false;
+    }
+    if (fxBuy && workCountry && fxBuy.country !== workCountry) {
+      setMessage("המדינה הפעילה השתנתה. סגרו את החלון ופתחו אותו מחדש.");
+      setMessageError(true);
+      return false;
+    }
     saveGate.current = true;
     try {
     const writes: Array<(revision: string) => Promise<{ ok: boolean; error?: string; revision?: string; snapshot?: SimpleCashFlowSnapshot }>> = [];
@@ -522,7 +551,7 @@ export function CashflowControlScreen({
           rate: fxRate,
           purchasedUsd: fxUsd,
           expectedRevision,
-          workCountry,
+          workCountry: saveCountry,
         }),
       );
     }
@@ -549,8 +578,8 @@ export function CashflowControlScreen({
         setMessageError(true);
         return false;
       }
-      if (cashUsd != null) writes.push((expectedRevision) => saveExpense(target, "USD", cashUsd, "CASH", "SCF|PS_CASH_OUT", expectedRevision, workCountry));
-      if (cashIls != null) writes.push((expectedRevision) => saveExpense(target, "ILS", cashIls, "CASH", "SCF|PS_CASH_OUT", expectedRevision, workCountry));
+      if (cashUsd != null) writes.push((expectedRevision) => saveExpense(target, "USD", cashUsd, "CASH", "SCF|PS_CASH_OUT", expectedRevision, saveCountry));
+      if (cashIls != null) writes.push((expectedRevision) => saveExpense(target, "ILS", cashIls, "CASH", "SCF|PS_CASH_OUT", expectedRevision, saveCountry));
     }
     const commission = positive(form.commissionUsd);
     if (form.commissionUsd.trim() && commission == null) {
@@ -572,7 +601,7 @@ export function CashflowControlScreen({
           side === "PS" ? "CASH" : "BANK_TRANSFER",
           "SCF|COMMISSION",
           expectedRevision,
-          workCountry,
+          saveCountry,
         ),
       );
     }
@@ -594,7 +623,7 @@ export function CashflowControlScreen({
         setMessageError(true);
         return false;
       }
-      writes.push((expectedRevision) => saveExpense(target, "ILS", bank, "CASH", "SCF|TRANSFER|PS_TO_IL|ILS", expectedRevision, workCountry));
+      writes.push((expectedRevision) => saveExpense(target, "ILS", bank, "CASH", "SCF|TRANSFER|PS_TO_IL|ILS", expectedRevision, saveCountry));
     }
     if (side === "PS") {
       const usdOut = (positive(form.cashOutUsd) ?? 0) + (positive(form.commissionUsd) ?? 0);
@@ -619,12 +648,19 @@ export function CashflowControlScreen({
     setSaving(side);
     setMessage("");
     const results: { ok: boolean; error?: string }[] = [];
+    try {
     for (const write of writes) {
       const result = await write(revision);
       results.push(result);
       if (!result.ok) break;
       if (result.revision) revision = result.revision;
       if (result.snapshot) snapshot = result.snapshot;
+    }
+    } catch (error) {
+      setSaving(null);
+      setMessage(error instanceof Error ? error.message : "השמירה נכשלה");
+      setMessageError(true);
+      return false;
     }
     setSaving(null);
     const failed = results.find((result) => !result.ok);
@@ -654,6 +690,7 @@ export function CashflowControlScreen({
     return true;
     } finally {
       saveGate.current = false;
+      setSaving(null);
     }
   }
 
@@ -829,7 +866,13 @@ export function CashflowControlScreen({
               }}
               onEdit={(week, _side, key) => openClassic(week, key)}
               onFx={(week, side) => {
-                setFxBuy({ week, side });
+                if (!workCountry) {
+                  setMessage("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+                  setMessageError(true);
+                  return;
+                }
+                fxCountryRef.current = workCountry;
+                setFxBuy({ week, side, country: workCountry });
                 setFxUsd("");
                 setFxIls("");
                 setMessage("");
@@ -863,6 +906,7 @@ export function CashflowControlScreen({
         <FxPurchaseDialog
           row={range.weeks.find((item) => item.week === fxBuy.week) ?? null}
           side={fxBuy.side}
+          country={fxBuy.country}
           usd={fxUsd}
           ils={fxIls}
           rate={fxRate}
@@ -956,7 +1000,13 @@ export function CashflowControlScreen({
             if (row) openMovement(side, field, row);
           }}
           onFx={(side) => {
-            setFxBuy({ week: workWeek, side });
+            if (!workCountry) {
+              setMessage("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+              setMessageError(true);
+              return;
+            }
+            fxCountryRef.current = workCountry;
+            setFxBuy({ week: workWeek, side, country: workCountry });
             setFxUsd("");
             setFxIls("");
             setFxRate("");
@@ -984,6 +1034,7 @@ export function CashflowControlScreen({
 function FxPurchaseDialog({
   row,
   side,
+  country,
   usd,
   ils,
   rate,
@@ -998,6 +1049,7 @@ function FxPurchaseDialog({
 }: {
   row: SimpleCashFlowSnapshot | null;
   side: Side;
+  country: WorkCountryCode;
   usd: string;
   ils: string;
   rate: string;
@@ -1051,7 +1103,8 @@ function FxPurchaseDialog({
         }}
       >
         <h2>רכישת מט״ח {side}</h2>
-        <p>שבוע עבודה {row.week}</p>
+        <p>מדינה: {workEnvironmentLabelHe(country)}</p>
+        <p>שבוע: {row.week}</p>
         <p className={availableIls < 0 ? "is-debt" : ""}>יתרת שקלים זמינה לרכישה: {money(availableIls, "ILS")}</p>
         <label>
           סכום השקלים לרכישה

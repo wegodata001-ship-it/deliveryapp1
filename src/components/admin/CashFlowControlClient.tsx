@@ -296,7 +296,7 @@ export function CashFlowControlClient({
     const id = deleteExpenseTarget.id;
     setExpenseBusy(id);
     try {
-      const res = await deleteCashExpenseAction(id);
+      const res = await deleteCashExpenseAction(id, workCountry);
       if (!res.ok) {
         alert(res.error ?? "מחיקה נכשלה");
         return;

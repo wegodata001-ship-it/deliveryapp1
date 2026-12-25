@@ -13,16 +13,20 @@ export async function getFxPurchaseContextAction(input: {
 }) {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, READ_PERMS)) return null;
-  const ctx = await getFxPurchaseContext(
-    input.week.trim(),
-    input.track === "IL" ? "IL" : "PS",
-    input.workCountry,
-  );
-  return {
-    weekCode: ctx.weekCode,
-    track: ctx.track,
-    availablePsCash: ctx.balances.psCash,
-    availableIlTransfers: ctx.balances.ilTransfers,
-    availableIls: ctx.availableIls,
-  };
+  try {
+    const ctx = await getFxPurchaseContext(
+      input.week.trim(),
+      input.track === "IL" ? "IL" : "PS",
+      input.workCountry,
+    );
+    return {
+      weekCode: ctx.weekCode,
+      track: ctx.track,
+      availablePsCash: ctx.balances.psCash,
+      availableIlTransfers: ctx.balances.ilTransfers,
+      availableIls: ctx.availableIls,
+    };
+  } catch {
+    return null;
+  }
 }

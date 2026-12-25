@@ -14,6 +14,7 @@ import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
 import { CASH_EXPENSE_AMOUNT_ERROR } from "@/lib/cash-control-movement";
 import type { CashExpensePaymentMethod } from "@/lib/cash-expense-payment-method";
 import { formatYmdJerusalem } from "@/lib/weeks/ah-week";
+import { useFrozenWorkCountry } from "@/hooks/useActiveWorkCountry";
 
 export type EmployeeExpenseEntryModalProps = {
   open: boolean;
@@ -38,6 +39,7 @@ export function EmployeeExpenseEntryModal({
   canSelectExpenseOwner = false,
   allowDate = false,
 }: EmployeeExpenseEntryModalProps) {
+  const { workCountry, countryError } = useFrozenWorkCountry(open);
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [reasonQuery, setReasonQuery] = useState("");
@@ -91,6 +93,10 @@ export function EmployeeExpenseEntryModal({
       setErr(CASH_EXPENSE_AMOUNT_ERROR);
       return;
     }
+    if (countryError || !workCountry) {
+      setErr(countryError ?? "יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      return;
+    }
 
     setSaving(true);
     try {
@@ -104,6 +110,7 @@ export function EmployeeExpenseEntryModal({
         dateYmd: allowDate ? dateYmd : undefined,
         week: ACTIVE_WORK_WEEK_CODE,
         expenseOwnerUserId: canSelectExpenseOwner ? expenseOwnerUserId : undefined,
+        workCountry,
       });
       if (!res.ok) {
         setErr(res.error ?? "שמירה נכשלה");

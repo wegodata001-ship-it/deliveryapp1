@@ -7,6 +7,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   cashExpenseWhereForCountryScope,
+  countryScopeErrorMessage,
   requireExplicitCountryScope,
   resolveWorkCountryParam,
 } from "@/lib/country-data-scope";
@@ -141,7 +142,7 @@ export async function listCashExpensesFull(
 export async function getDayExpenseTotals(input: {
   week: string;
   dateYmd: string;
-  workCountry?: string;
+  workCountry?: string | null;
 }): Promise<{ ils: number; usd: number }> {
   const wk = input.week.trim();
   const day = input.dateYmd.trim();
@@ -189,7 +190,12 @@ export async function createCashExpense(input: {
   const dateYmd = period.dateYmd;
   const weekCode = period.weekCode;
   const paymentMethod = normalizePaymentMethod(input.paymentMethod);
-  const countryScope = requireExplicitCountryScope(resolveWorkCountryParam(input.workCountry));
+  let countryScope;
+  try {
+    countryScope = requireExplicitCountryScope(resolveWorkCountryParam(input.workCountry));
+  } catch (error) {
+    return { ok: false, error: countryScopeErrorMessage(error) ?? "שמירת ההוצאה נכשלה" };
+  }
   await ensureCashExpenseTypesTable();
 
   let reasonCode = "";
@@ -261,11 +267,21 @@ export async function updateCashExpense(input: {
   expenseOwnerUserId?: string;
   updatedById?: string;
   updatedByName?: string | null;
+  workCountry?: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const id = input.id.trim();
   if (!id) return { ok: false, error: "חסר מזהה" };
+  let countryScope;
+  try {
+    countryScope = requireExplicitCountryScope(input.workCountry);
+  } catch (error) {
+    return { ok: false, error: countryScopeErrorMessage(error) ?? "עדכון ההוצאה נכשל" };
+  }
   const existing = await prisma.cashExpense.findUnique({ where: { id } });
   if (!existing) return { ok: false, error: "ההוצאה לא נמצאה" };
+  if ((existing.countryCode ?? "") !== countryScope.workCountry) {
+    return { ok: false, error: "ההוצאה אינה שייכת למדינה הפעילה" };
+  }
 
   const persisted = resolveCreateCashMovement({ amount: input.amount });
   if (!persisted.ok) return { ok: false, error: persisted.error };
@@ -368,9 +384,16 @@ export async function deleteCashExpense(input: {
   id: string;
   deletedById: string;
   deletedByName?: string | null;
+  workCountry?: string | null;
 }): Promise<{ ok: boolean; error?: string; alreadyDeleted?: boolean }> {
   const id = input.id.trim();
   if (!id) return { ok: false, error: "חסר מזהה" };
+  let countryScope;
+  try {
+    countryScope = requireExplicitCountryScope(input.workCountry);
+  } catch (error) {
+    return { ok: false, error: countryScopeErrorMessage(error) ?? "מחיקה נכשלה" };
+  }
 
   try {
     let alreadyDeleted = false;
@@ -379,6 +402,9 @@ export async function deleteCashExpense(input: {
     await prisma.$transaction(async (tx) => {
       const expense = await tx.cashExpense.findUnique({ where: { id } });
       if (!expense) throw new Error("NOT_FOUND");
+      if ((expense.countryCode ?? "") !== countryScope.workCountry) {
+        throw new Error("COUNTRY_MISMATCH");
+      }
       if (expense.status === "CANCELLED") {
         alreadyDeleted = true;
         return;
@@ -432,6 +458,9 @@ export async function deleteCashExpense(input: {
   } catch (e) {
     if (e instanceof Error && e.message === "NOT_FOUND") {
       return { ok: false, error: "ההוצאה לא נמצאה" };
+    }
+    if (e instanceof Error && e.message === "COUNTRY_MISMATCH") {
+      return { ok: false, error: "ההוצאה אינה שייכת למדינה הפעילה" };
     }
     return { ok: false, error: e instanceof Error ? e.message : "מחיקה נכשלה" };
   }

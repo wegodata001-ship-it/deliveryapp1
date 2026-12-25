@@ -26,6 +26,7 @@ import {
   allowedCurrenciesForPaymentMethod,
   type CashExpensePaymentMethod,
 } from "@/lib/cash-expense-payment-method";
+import { useFrozenWorkCountry } from "@/hooks/useActiveWorkCountry";
 
 export type CashExpenseQuickModalProps = {
   open: boolean;
@@ -88,6 +89,7 @@ export function CashExpenseQuickModal({
   balancedWeekLabel = null,
   onSaved,
 }: CashExpenseQuickModalProps) {
+  const { workCountry, countryError } = useFrozenWorkCountry(open);
   const defaultDate = activeDateYmd?.trim() || todayYmd();
   const [form, setForm] = useState(() => resetFormFields(defaultDate));
   const [rows, setRows] = useState<CashExpenseRowDto[]>([]);
@@ -108,14 +110,14 @@ export function CashExpenseQuickModal({
   const loadRows = useCallback(async () => {
     setLoadingRows(true);
     try {
-      const data = await listCashExpensesFullAction({ week, dateYmd: listDate });
+      const data = await listCashExpensesFullAction({ week, dateYmd: listDate, workCountry: workCountry ?? undefined });
       setRows(
         [...data].sort((a, b) => new Date(a.expenseDateIso).getTime() - new Date(b.expenseDateIso).getTime()),
       );
     } finally {
       setLoadingRows(false);
     }
-  }, [week, listDate]);
+  }, [week, listDate, workCountry]);
 
   useEffect(() => {
     if (!open) return;
@@ -141,7 +143,7 @@ export function CashExpenseQuickModal({
     if (!open) return;
     let cancelled = false;
     setVarianceLoading(true);
-    void getCashControlDayDetailAction({ week, dateYmd: listDate })
+    void getCashControlDayDetailAction({ week, dateYmd: listDate, workCountry })
       .then((detail) => {
         if (cancelled) return;
         setVarianceLines(detail ? reconLinesToVariance(detail.reconciliation) : []);
@@ -152,7 +154,7 @@ export function CashExpenseQuickModal({
     return () => {
       cancelled = true;
     };
-  }, [open, week, listDate]);
+  }, [open, week, listDate, workCountry]);
 
   const dateLabel = useMemo(() => {
     const [, m, d] = listDate.split("-");
@@ -195,14 +197,14 @@ export function CashExpenseQuickModal({
     }
     setDeleteBusy(true);
     try {
-      const res = await deleteCashExpenseAction(deleteTarget.id);
+      const res = await deleteCashExpenseAction(deleteTarget.id, workCountry);
       if (!res.ok) {
         alert(res.error ?? "מחיקה נכשלה");
         return;
       }
       setDeleteTarget(null);
       await loadRows();
-      const detail = await getCashControlDayDetailAction({ week, dateYmd: listDate });
+      const detail = await getCashControlDayDetailAction({ week, dateYmd: listDate, workCountry });
       setVarianceLines(detail ? reconLinesToVariance(detail.reconciliation) : []);
       await onSaved();
       dispatchCashControlRefresh(week);
@@ -236,6 +238,10 @@ export function CashExpenseQuickModal({
     setErr(null);
     const datePart = form.dateYmd.trim() || todayYmd();
 
+    if (countryError || !workCountry) {
+      setErr(countryError ?? "יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      return;
+    }
     setSaving(true);
     try {
       const res = await createCashExpenseAction({
@@ -249,6 +255,7 @@ export function CashExpenseQuickModal({
         timeHm: form.timeDisplay,
         week,
         expenseOwnerUserId: canSelectExpenseOwner ? expenseOwnerUserId : undefined,
+        workCountry,
       });
       if (!res.ok) {
         setErr(res.error ?? "שמירה נכשלה");
@@ -257,7 +264,7 @@ export function CashExpenseQuickModal({
       if (res.typeCreated) setTypesTick((n) => n + 1);
       setForm(resetFormFields(datePart));
       await loadRows();
-      const detail = await getCashControlDayDetailAction({ week, dateYmd: datePart });
+      const detail = await getCashControlDayDetailAction({ week, dateYmd: datePart, workCountry });
       setVarianceLines(detail ? reconLinesToVariance(detail.reconciliation) : []);
       await onSaved();
       dispatchCashControlRefresh(week);

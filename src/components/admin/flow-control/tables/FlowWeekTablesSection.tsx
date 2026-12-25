@@ -12,6 +12,7 @@ import { setPaymentCashAuditReviewAction } from "@/app/admin/cash-control/review
 import type { CashDailyMethodDetailRow } from "@/app/admin/cash-control/daily-types";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
 import { getFlowWeekVarianceLines } from "@/lib/flow-control/services/flow-variance.service";
+import { useActiveWorkCountry } from "@/hooks/useActiveWorkCountry";
 
 export type FlowWeekTablesSectionProps = {
   drill: FlowWeekDrillPayload | null;
@@ -32,6 +33,7 @@ export function FlowWeekTablesSection({
   onVarianceOpenChange,
 }: FlowWeekTablesSectionProps) {
   const { openWindow } = useAdminWindows();
+  const workCountry = useActiveWorkCountry();
   const [varianceOpenLocal, setVarianceOpenLocal] = useState(false);
   const varianceOpen = varianceOpenExternal ?? varianceOpenLocal;
   const setVarianceOpen = (open: boolean) => {
@@ -53,13 +55,13 @@ export function FlowWeekTablesSection({
       setIntakeRows(null);
       setIntakeLoading(true);
       try {
-        const rows = await listCashControlDayIntakesAction({ week: drill.week, dateYmd, column: method });
+        const rows = await listCashControlDayIntakesAction({ week: drill.week, dateYmd, column: method, workCountry });
         setIntakeRows(rows);
       } finally {
         setIntakeLoading(false);
       }
     },
-    [drill],
+    [drill, workCountry],
   );
 
   const toggleReviewed = useCallback(

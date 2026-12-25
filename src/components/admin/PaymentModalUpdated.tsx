@@ -3686,6 +3686,7 @@ export function PaymentModalUpdated({
         postSavePaymentCode && postSavePaymentNumber
           ? { primaryPaymentCode: postSavePaymentCode, paymentNumber: postSavePaymentNumber }
           : null,
+      workCountry: intakeDocumentWorkCountry,
     });
     if (!result.ok) {
       setPostSaveBusyAction(null);

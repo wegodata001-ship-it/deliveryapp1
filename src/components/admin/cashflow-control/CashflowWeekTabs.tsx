@@ -9,6 +9,7 @@ import { TURKEY_MOVEMENT_TYPE_LABELS } from "@/lib/flow-control/turkey-transfer-
 import { CurrencyExchangeModal } from "@/components/admin/flow-control/CurrencyExchangeModal";
 import { saveFxPurchaseAction } from "@/app/admin/cash-flow/save-fx-purchase-action";
 import { Coins } from "lucide-react";
+import { useActiveWorkCountry } from "@/hooks/useActiveWorkCountry";
 
 type TabId = "intakes" | "count" | "fx" | "turkey" | "match" | "diffs";
 
@@ -30,6 +31,7 @@ export type CashflowWeekTabsProps = {
 };
 
 export function CashflowWeekTabs({ row, drill, loading, canManageFlow, onFxSaved }: CashflowWeekTabsProps) {
+  const workCountry = useActiveWorkCountry();
   const [tab, setTab] = useState<TabId>("intakes");
   const [fxOpen, setFxOpen] = useState(false);
   const [fxSaving, setFxSaving] = useState(false);
@@ -327,7 +329,12 @@ export function CashflowWeekTabs({ row, drill, loading, canManageFlow, onFxSaved
         onSave={async (input) => {
           setFxSaving(true);
           try {
-            const res = await saveFxPurchaseAction({ week: row.week, track: "PS", ...input });
+            const res = await saveFxPurchaseAction({
+              week: row.week,
+              track: "PS",
+              ...input,
+              workCountry: input.workCountry ?? workCountry,
+            });
             if (res.ok) {
               setFxOpen(false);
               onFxSaved();

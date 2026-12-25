@@ -29,6 +29,7 @@ import {
   type CashExpenseDeleteTarget,
 } from "@/components/admin/cash-control/CashExpenseDeleteConfirmModal";
 import { PaymentMethodColorDot } from "@/components/admin/PaymentMethodColorDot";
+import { useActiveWorkCountry } from "@/hooks/useActiveWorkCountry";
 
 export type WeekExpensesSummary = {
   ils: number;
@@ -128,6 +129,7 @@ export const WeekExpensesPanel = forwardRef<WeekExpensesPanelHandle, Props>(func
   },
   ref,
 ) {
+  const workCountry = useActiveWorkCountry();
   const rootRef = useRef<HTMLElement>(null);
   const [rows, setRows] = useState<CashExpenseRowDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -143,7 +145,7 @@ export const WeekExpensesPanel = forwardRef<WeekExpensesPanelHandle, Props>(func
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    void listCashExpensesFullAction({ week: week.trim() || undefined }).then((data) => {
+    void listCashExpensesFullAction({ week: week.trim() || undefined, workCountry: workCountry ?? undefined }).then((data) => {
       if (cancelled) return;
       setRows(data);
       setLoading(false);
@@ -153,7 +155,7 @@ export const WeekExpensesPanel = forwardRef<WeekExpensesPanelHandle, Props>(func
     return () => {
       cancelled = true;
     };
-  }, [week, tick, reloadKey, onSummaryChange]);
+  }, [week, tick, reloadKey, onSummaryChange, workCountry]);
 
   useEffect(() => {
     onSummaryChange?.(emptySummary());
@@ -203,7 +205,7 @@ export const WeekExpensesPanel = forwardRef<WeekExpensesPanelHandle, Props>(func
     const id = deleteTarget.id;
     setBusyId(id);
     try {
-      const res = await deleteCashExpenseAction(id);
+      const res = await deleteCashExpenseAction(id, workCountry);
       if (!res.ok) {
         alert(res.error ?? "מחיקה נכשלה");
         return;

@@ -236,3 +236,9 @@ export function isStaleCountryResponse(
   const active = normalizeWorkCountryCode(activeCountry != null ? String(activeCountry) : null);
   return !requested || !active || requested !== active;
 }
+
+export function countryScopeErrorMessage(error: unknown): string | null {
+  if (error instanceof CountryScopeError) return error.message;
+  if (error instanceof Error && error.message === COUNTRY_SCOPE_REQUIRED_ERROR) return error.message;
+  return null;
+}

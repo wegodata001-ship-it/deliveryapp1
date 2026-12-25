@@ -19,6 +19,7 @@ import {
   normalizePaymentMethod,
   type CashExpensePaymentMethod,
 } from "@/lib/cash-expense-payment-method";
+import { useFrozenWorkCountry } from "@/hooks/useActiveWorkCountry";
 
 export type CashExpenseEditable = {
   id: string;
@@ -86,6 +87,7 @@ export function CashExpenseFormModal({
   varianceLines,
   varianceLoading,
 }: CashExpenseFormModalProps) {
+  const { workCountry, countryError } = useFrozenWorkCountry(open);
   const isEdit = !!expense;
   const [dateYmd, setDateYmd] = useState("");
   const [timeHm, setTimeHm] = useState("");
@@ -152,6 +154,10 @@ export function CashExpenseFormModal({
       setErr("יש לבחור או לכתוב סוג הוצאה");
       return;
     }
+    if (countryError || !workCountry) {
+      setErr(countryError ?? "יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      return;
+    }
     setSaving(true);
     try {
       const res = isEdit
@@ -165,6 +171,7 @@ export function CashExpenseFormModal({
             notes,
             dateYmd,
             timeHm,
+            workCountry,
           })
         : await createCashExpenseAction({
             amount,
@@ -177,6 +184,7 @@ export function CashExpenseFormModal({
             timeHm,
             week,
             draftKey,
+            workCountry,
           });
       if (!res.ok) {
         setErr(res.error ?? "שמירה נכשלה");

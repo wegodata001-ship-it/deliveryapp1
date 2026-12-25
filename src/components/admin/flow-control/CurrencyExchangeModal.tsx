@@ -6,8 +6,8 @@ import { fmtDailyMoney } from "@/lib/cash-control-daily";
 import { previewFxPurchaseAction } from "@/app/admin/cash-flow/preview-fx-purchase-action";
 import { getFxPurchaseContextAction } from "@/app/admin/cash-flow/get-fx-purchase-balance-action";
 import { fcNum } from "@/components/admin/flow-control/shared";
-import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
-import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
+import { useFrozenWorkCountry } from "@/hooks/useActiveWorkCountry";
+import { workEnvironmentLabelHe } from "@/lib/work-country";
 
 export type CurrencyExchangeModalProps = {
   open: boolean;
@@ -21,6 +21,7 @@ export type CurrencyExchangeModalProps = {
     remainderCashIls: number;
     remainderBankIls: number;
     note?: string | null;
+    workCountry?: string | null;
   }) => Promise<{ ok: boolean; error?: string }>;
 };
 
@@ -40,8 +41,7 @@ export function CurrencyExchangeModal({
   onClose,
   onSave,
 }: CurrencyExchangeModalProps) {
-  const { globalCountry } = useAdminGlobal();
-  const workCountry = workCountryFromOrderSourceCountry(globalCountry);
+  const { workCountry, countryError } = useFrozenWorkCountry(open);
   const [rate, setRate] = useState("");
   const [ilsAmount, setIlsAmount] = useState("");
   const [remainderCash, setRemainderCash] = useState("");
@@ -77,7 +77,7 @@ export function CurrencyExchangeModal({
     return () => {
       cancelled = true;
     };
-  }, [open, week]);
+  }, [open, week, workCountry]);
 
   useEffect(() => {
     if (!open || availableIls === null) return;
@@ -96,7 +96,7 @@ export function CurrencyExchangeModal({
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [open, week, availableIls, ilsAmount, rate, remainderCash, remainderBank]);
+  }, [open, week, availableIls, ilsAmount, rate, remainderCash, remainderBank, workCountry]);
 
   const handleSave = async () => {
     const ilsNum = fcNum(ilsAmount);
@@ -113,12 +113,17 @@ export function CurrencyExchangeModal({
       );
       return;
     }
+    if (countryError || !workCountry) {
+      alert(countryError ?? "יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      return;
+    }
     const res = await onSave({
       ilsAmount: ilsNum,
       rate: rateNum,
       remainderCashIls: fcNum(remainderCash),
       remainderBankIls: fcNum(remainderBank),
       note: note.trim() || null,
+      workCountry,
     });
     if (!res.ok) alert(res.error ?? "שמירה נכשלה");
   };
@@ -138,7 +143,9 @@ export function CurrencyExchangeModal({
             <X size={16} />
           </button>
         </header>
-        <p className="fc-modal__meta">{weekLabel ?? week}</p>
+        <p className="fc-modal__meta">
+          מדינה: {workCountry ? workEnvironmentLabelHe(workCountry) : "—"} · שבוע: {weekLabel ?? week}
+        </p>
         <div className="fc-modal__body">
           <p className="fc-muted">
             זמין:{" "}

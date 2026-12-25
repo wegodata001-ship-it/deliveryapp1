@@ -2110,6 +2110,7 @@ export async function resetCustomerDebtViaCommissionsAction(input: {
     allowNegativeCommission: true,
     ledgerLabel: plan.ledgerLabel,
     commissionBalanceBeforeUsd: plan.commissionBeforeUsd,
+    workCountry: resetCustomer.countryCode,
   });
 
   if (!result.ok) return result;

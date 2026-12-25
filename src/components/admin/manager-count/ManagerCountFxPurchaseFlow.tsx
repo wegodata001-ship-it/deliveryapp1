@@ -20,6 +20,8 @@ import {
   pickDefaultBankTarget,
   type FxRemainderBankTarget,
 } from "@/lib/flow-control/fx-purchase/remainder-bank-resolution.shared";
+import { useFrozenWorkCountry } from "@/hooks/useActiveWorkCountry";
+import { normalizeWorkCountryCode, workEnvironmentLabelHe } from "@/lib/work-country";
 
 type AllocationPreview = NonNullable<
   Awaited<ReturnType<typeof previewFxIntakeAllocationAction>>
@@ -73,6 +75,9 @@ export function ManagerCountFxPurchaseFlow({
   onSaved,
   workCountry,
 }: ManagerCountFxPurchaseFlowProps) {
+  const frozen = useFrozenWorkCountry(open);
+  const inheritedCountry = frozen.workCountry ?? normalizeWorkCountryCode(workCountry);
+  const countryError = frozen.countryError;
   const [ilsAmount, setIlsAmount] = useState("");
   const [rate, setRate] = useState("");
   const [remainderMode, setRemainderMode] = useState<RemainderMode>("cash");
@@ -109,13 +114,13 @@ export function ManagerCountFxPurchaseFlow({
   const reloadContext = useCallback(async () => {
     setContextLoading(true);
     try {
-      const ctx = await getFxPurchaseContextAction({ week, track, workCountry });
+      const ctx = await getFxPurchaseContextAction({ week, track, workCountry: inheritedCountry });
       const base = ctx?.availableIls ?? 0;
       setAvailableIls(base + (editPurchase?.ilsAmount ?? 0));
     } finally {
       setContextLoading(false);
     }
-  }, [week, track, editPurchase?.id, editPurchase?.ilsAmount]);
+  }, [week, track, editPurchase?.id, editPurchase?.ilsAmount, inheritedCountry]);
 
   useEffect(() => {
     if (!open) {
@@ -174,7 +179,7 @@ export function ManagerCountFxPurchaseFlow({
       return;
     }
     setBankTargetsLoading(true);
-    void getFxRemainderBankTargetsAction({ week, track, workCountry }).then((targets) => {
+    void getFxRemainderBankTargetsAction({ week, track, workCountry: inheritedCountry }).then((targets) => {
       setBankTargets(targets);
       setBankTargetsLoading(false);
       if (editPurchase?.remainderBankKey) {
@@ -184,7 +189,7 @@ export function ManagerCountFxPurchaseFlow({
       const def = pickDefaultBankTarget(targets);
       if (def) setSelectedBankKey(def.bankKey);
     });
-  }, [open, week, track, hasRemainder, editPurchase?.remainderBankKey]);
+  }, [open, week, track, hasRemainder, editPurchase?.remainderBankKey, inheritedCountry]);
 
   const selectedBank =
     bankTargets.find((t) => t.bankKey === selectedBankKey) ??
@@ -221,7 +226,7 @@ export function ManagerCountFxPurchaseFlow({
         track,
         ilsAmount: ilsNum,
         purchaseRate: rateNum,
-        workCountry,
+        workCountry: inheritedCountry,
       }).then((data) => {
         setAllocation(data);
         setAllocationLoading(false);
@@ -230,7 +235,7 @@ export function ManagerCountFxPurchaseFlow({
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [week, track, ilsNum, rateNum, isZeroPurchase]);
+  }, [week, track, ilsNum, rateNum, isZeroPurchase, inheritedCountry]);
 
   const handleClose = () => {
     reset();
@@ -284,7 +289,7 @@ export function ManagerCountFxPurchaseFlow({
             rate: 0,
             remainderCashIls: 0,
             remainderBankIls: 0,
-            workCountry,
+            workCountry: inheritedCountry,
           });
           if (!res.ok) {
             setSubmitError(res.error ?? "עדכון נכשל");
@@ -337,6 +342,10 @@ export function ManagerCountFxPurchaseFlow({
       return;
     }
 
+    if (countryError || !inheritedCountry) {
+      setSubmitError(countryError ?? "יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      return;
+    }
     saveInFlightRef.current = true;
     setBusy(true);
     try {
@@ -355,8 +364,8 @@ export function ManagerCountFxPurchaseFlow({
           remainderBankIls > 0.02 ? selectedBank?.bankAccountId ?? null : null,
       };
       const res = editPurchase
-        ? await updateFxPurchaseAction({ ...payload, purchaseId: editPurchase.id, workCountry })
-        : await saveFxPurchaseAction({ ...payload, workCountry });
+        ? await updateFxPurchaseAction({ ...payload, purchaseId: editPurchase.id, workCountry: inheritedCountry })
+        : await saveFxPurchaseAction({ ...payload, workCountry: inheritedCountry });
       if (!res.ok) {
         setSubmitError(res.error ?? "שמירה נכשלה");
         return;
@@ -384,7 +393,9 @@ export function ManagerCountFxPurchaseFlow({
             <X size={16} />
           </button>
         </header>
-        <p className="mc-fx-wizard__meta">{weekLabel ?? week}</p>
+        <p className="mc-fx-wizard__meta">
+          מדינה: {inheritedCountry ? workEnvironmentLabelHe(inheritedCountry) : "—"} · שבוע: {weekLabel ?? week}
+        </p>
 
         <div className="mc-fx-wizard__body">
           <section className="mc-fx-card">

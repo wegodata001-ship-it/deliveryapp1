@@ -49,7 +49,7 @@ import {
   type ExistingCaptureForEdit,
 } from "@/lib/payment-capture-edit";
 import { DEFAULT_WORK_COUNTRY, normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
-import { assertSameCountryAllocation } from "@/lib/country-data-scope";
+import { assertSameCountryAllocation, countryScopeErrorMessage, requireExplicitCountryScope } from "@/lib/country-data-scope";
 import {
   getCustomerInternalBalanceUsd,
   getCustomerOpenDebtUsdNumber,
@@ -511,6 +511,9 @@ export async function savePaymentUpdatedAction(
   if (resetOnly) {
     const weekCode = resolveSubmittedPaymentWorkWeek(form.weekCode);
     if (!weekCode) return { ok: false, error: PAYMENT_WORK_WEEK_REQUIRED_ERROR };
+    if (!normalizeWorkCountryCode(form.workCountry)) {
+      return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
+    }
     const resetOrderIds = (form.balanceResetOrderIds ?? []).map((id) => id.trim()).filter(Boolean);
     if (resetOrderIds.length === 0) {
       return { ok: false, error: "לא נמצאה יתרה פתוחה לאיפוס" };
@@ -524,6 +527,7 @@ export async function savePaymentUpdatedAction(
           orderIds: resetOrderIds,
           allowNegativeCommission: true,
           shortfallOnly: true,
+          workCountry: normalizeWorkCountryCode(form.workCountry),
         });
         if (applied.auditEntries.length > 0) {
           await tx.auditLog.createMany({ data: applied.auditEntries });
@@ -2103,6 +2107,7 @@ export async function savePaymentUpdatedAction(
           orderIds: resetOrderIds,
           allowNegativeCommission: true,
           shortfallOnly: true,
+          workCountry: payWorkCountry,
           paymentCaptureContext: {
             primaryPaymentCode: primaryCode,
             paymentNumber: allocated.paymentNumber,
@@ -2759,6 +2764,7 @@ async function applyCustomerOutstandingBalanceResetInTx(
     };
     ledgerLabel?: string | null;
     commissionBalanceBeforeUsd?: number | null;
+    workCountry?: string | null;
   },
 ): Promise<{
   totalResetUsd: string;
@@ -2777,6 +2783,7 @@ async function applyCustomerOutstandingBalanceResetInTx(
     where: {
       customerId: cid,
       deletedAt: null,
+      countryCode: requireExplicitCountryScope(params.workCountry ?? params.paymentCaptureContext?.payWorkCountry).workCountry,
       ...(params.orderIds && params.orderIds.length > 0
         ? { id: { in: params.orderIds } }
         : (weekDateWhere ?? {})),
@@ -3481,6 +3488,7 @@ export async function resetCustomerOutstandingBalancesAction(input: {
   } | null;
   ledgerLabel?: string | null;
   commissionBalanceBeforeUsd?: number | null;
+  workCountry?: string | null;
 }): Promise<
   | {
       ok: true;
@@ -3506,6 +3514,12 @@ export async function resetCustomerOutstandingBalancesAction(input: {
 
   const weekCode = input.weekCode?.trim() || null;
   const orderIds = (input.orderIds ?? []).map((id) => id.trim()).filter(Boolean);
+  let resetCountry;
+  try {
+    resetCountry = requireExplicitCountryScope(input.workCountry).workCountry;
+  } catch (error) {
+    return { ok: false, error: countryScopeErrorMessage(error) ?? "איפוס יתרה נכשל" };
+  }
 
   try {
     const result = await prisma.$transaction(async (tx) => {
@@ -3514,6 +3528,7 @@ export async function resetCustomerOutstandingBalancesAction(input: {
         weekCode,
         userId: me.id,
         orderIds,
+        workCountry: resetCountry,
         allowNegativeCommission,
         paymentCaptureContext: input.paymentCaptureContext ?? undefined,
         ledgerLabel: input.ledgerLabel,
