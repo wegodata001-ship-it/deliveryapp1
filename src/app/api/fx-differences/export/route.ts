@@ -25,6 +25,7 @@ export async function POST(req: Request): Promise<Response> {
       customerId: text(body.customerId),
       paymentQuery: text(body.paymentQuery),
       orderQuery: text(body.orderQuery),
+      purchaseQuery: text(body.purchaseQuery),
       workCountry: text(body.workCountry),
     };
     const loaded = await loadFxDifferenceReportAction(filters);
@@ -36,7 +37,9 @@ export async function POST(req: Request): Promise<Response> {
     const filename = `fx-differences-${stamp}`;
     if (kind === "excel") {
       const XLSX = await import("xlsx");
-      const sheet = XLSX.utils.aoa_to_sheet(fxDifferenceReportSheet(loaded.data.rows, loaded.data.summary, filters));
+      const sheet = XLSX.utils.aoa_to_sheet(
+        fxDifferenceReportSheet(loaded.data.rows, loaded.data.summary, filters, loaded.data.missing),
+      );
       const book = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(book, sheet, "הפרשי שער");
       const bytes = XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
@@ -49,7 +52,9 @@ export async function POST(req: Request): Promise<Response> {
       });
     }
 
-    const pdf = await renderHtmlToPdf(fxDifferenceReportPdfHtml(loaded.data.rows, loaded.data.summary, filters));
+    const pdf = await renderHtmlToPdf(
+      fxDifferenceReportPdfHtml(loaded.data.rows, loaded.data.summary, filters, loaded.data.missing),
+    );
     if (!pdf) return NextResponse.json({ ok: false, error: "יצירת PDF נכשלה" }, { status: 500 });
     const pdfBytes = new Uint8Array(pdf.byteLength);
     pdfBytes.set(pdf);

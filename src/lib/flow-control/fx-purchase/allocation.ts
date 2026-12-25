@@ -3,8 +3,11 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import { cashControlWeekReconciliationPaymentsWhere } from "@/lib/cash-control-week-payments";
-import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { mergePaymentWhere, requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { cashControlExcludeInternalPaymentsWhere } from "@/lib/cash-control-internal-payments";
+import { activePaidPaymentWhere } from "@/lib/payment-record-status-shared";
+import { parseFxPurchasesJson } from "@/lib/flow-control/flow-calculation-service";
+import { realizedFxFromAllocatedIls } from "@/lib/realized-fx-difference";
 import {
   paymentAmountForDailyColumn,
   paymentDayKeyJerusalem,
@@ -42,7 +45,7 @@ function round2(n: number): number {
 }
 
 const PS_COLUMNS = ["CASH_ILS"] as const;
-const IL_COLUMNS = ["BANK_TRANSFER_ILS", "CREDIT_CARD_ILS", "CHECK_ILS"] as const;
+const IL_COLUMNS = ["BANK_TRANSFER_ILS", "CREDIT_CARD_ILS", "CHECK_ILS", "OTHER_ILS"] as const;
 
 function columnsForTrack(track: FxPurchaseTrack) {
   return track === "IL" ? IL_COLUMNS : PS_COLUMNS;
@@ -68,8 +71,7 @@ export function computeIntakeLineFxPl(
   intakeRate: number,
   purchaseRate: number,
 ): number {
-  if (ilsAmount <= 0 || intakeRate <= 0 || purchaseRate <= 0) return 0;
-  return round2((ilsAmount * (purchaseRate - intakeRate)) / purchaseRate);
+  return realizedFxFromAllocatedIls(ilsAmount, intakeRate, purchaseRate).differenceIls;
 }
 
 export function buildIntakeReceipts(
@@ -82,6 +84,7 @@ export function buildIntakeReceipts(
     paymentDate: Date | null;
     createdAt: Date;
     exchangeRate: import("@prisma/client").Prisma.Decimal | null;
+    snapshotFinalDollarRate?: import("@prisma/client").Prisma.Decimal | null;
     paymentMethod: string | null;
     usdPaymentMethod: string | null;
     ilsPaymentMethod: string | null;
@@ -114,7 +117,9 @@ export function buildIntakeReceipts(
     const remainingIls = round2(gross - consumedIls);
     if (remainingIls <= 0.005) continue;
 
-    const rate = Number(payment.exchangeRate?.toString() ?? 0);
+    const snapshotRate = Number(payment.snapshotFinalDollarRate?.toString() ?? 0);
+    const storedRate = Number(payment.exchangeRate?.toString() ?? 0);
+    const rate = snapshotRate > 0 ? snapshotRate : storedRate;
     const when = new Date(payment.paymentDate ?? payment.createdAt);
     const orderNumber = payment.order?.orderNumber ?? null;
 
@@ -244,6 +249,7 @@ const paymentSelect = {
   usdPaymentMethod: true,
   ilsPaymentMethod: true,
   exchangeRate: true,
+  snapshotFinalDollarRate: true,
   methodAllocations: { select: { method: true, currency: true, sourceAmount: true } },
   customer: { select: { displayName: true } },
   order: { select: { orderNumber: true } },
@@ -255,14 +261,32 @@ export async function loadWeekIntakeReceipts(
   snapshot: CashControlSnapshot,
   tx: PrismaTx = prisma,
   workCountry?: string | null,
+  excludePurchaseId?: string | null,
 ): Promise<FxIntakeReceipt[]> {
   const scopedCountry = requireExplicitCountryScope(workCountry).workCountry;
-  const payments = await tx.payment.findMany({
-    where: cashControlWeekReconciliationPaymentsWhere(weekCode.trim(), scopedCountry),
-    orderBy: [{ paymentDate: "asc" }, { createdAt: "asc" }],
-    select: paymentSelect,
-  });
-  return buildTrackAllocationReceipts(payments, snapshot, track);
+  const [payments, flows] = await Promise.all([
+    tx.payment.findMany({
+      where: mergePaymentWhere(
+        { AND: [activePaidPaymentWhere, cashControlExcludeInternalPaymentsWhere] },
+        requireExplicitCountryScope(scopedCountry),
+      ),
+      orderBy: [{ paymentDate: "asc" }, { createdAt: "asc" }],
+      select: paymentSelect,
+    }),
+    tx.cashWeekFlow.findMany({
+      where: { countryCode: scopedCountry },
+      select: { weekCode: true, fxPurchases: true },
+    }),
+  ]);
+  const countryPurchases = flows.flatMap((flow) => parseFxPurchasesJson(flow.fxPurchases));
+  const purchases = (countryPurchases.length > 0 ? countryPurchases : snapshot.fxPurchases).filter(
+    (purchase) => !excludePurchaseId || purchase.id !== excludePurchaseId,
+  );
+  const allocationSnapshot = {
+    ...snapshot,
+    fxPurchases: purchases,
+  };
+  return buildTrackAllocationReceipts(payments, allocationSnapshot, track);
 }
 
 export async function previewFxAllocation(input: {

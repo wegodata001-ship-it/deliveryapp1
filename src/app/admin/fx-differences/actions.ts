@@ -4,7 +4,8 @@ import { isAdminUser, requireAuth, userHasAnyPermission } from "@/lib/admin-auth
 import { prisma } from "@/lib/prisma";
 import { primaryCustomerDisplayName } from "@/lib/customer-names";
 import { requireExplicitCountryScope } from "@/lib/country-data-scope";
-import { loadPaymentFxDifferenceMovements } from "@/lib/payment-fx-difference-load";
+import { loadRealizedFxDifferenceReport } from "@/lib/realized-fx-difference-load";
+import { realizedFxRowsForReport, REALIZED_FX_FIFO_NOTE, type RealizedFxMissing } from "@/lib/realized-fx-difference";
 import {
   filterFxDifferenceMovements,
   fxDifferenceWeekCodes,
@@ -23,9 +24,11 @@ export type FxDifferenceCustomerOption = {
 
 export type FxDifferenceReportPayload = {
   rows: FxDifferenceReportRow[];
+  missing: RealizedFxMissing[];
   summary: FxDifferenceReportSummary;
   filters: FxDifferenceReportFilters;
   canExport: boolean;
+  linkingNote: string;
 };
 
 async function requireFxViewer() {
@@ -88,12 +91,15 @@ export async function loadFxDifferenceReportAction(
 
   try {
     const scope = requireExplicitCountryScope(filters.workCountry);
-    const loaded = await loadPaymentFxDifferenceMovements({
-      scope,
-      customerId: filters.customerId,
-      weekCodes: weekCodes.length > 0 ? weekCodes : undefined,
+    const loaded = await loadRealizedFxDifferenceReport(scope);
+    const matched = realizedFxRowsForReport(loaded.rows);
+    const filtered = filterFxDifferenceMovements(matched, filters);
+    const purchaseQuery = (filters.purchaseQuery ?? "").trim().toLowerCase();
+    const missing = loaded.missing.filter((row) => {
+      if (weekCodes.length > 0 && !weekCodes.includes(row.weekCode)) return false;
+      if (purchaseQuery && !row.purchaseId.toLowerCase().includes(purchaseQuery)) return false;
+      return true;
     });
-    const filtered = filterFxDifferenceMovements(loaded, filters);
     const ids = [...new Set(filtered.map((row) => row.customerId).filter(Boolean))];
     const customers = ids.length
       ? await prisma.customer.findMany({
@@ -126,9 +132,11 @@ export async function loadFxDifferenceReportAction(
       ok: true,
       data: {
         rows,
+        missing,
         summary: summarizeFxDifferenceReport(rows),
         filters,
         canExport: canExportFx(me),
+        linkingNote: REALIZED_FX_FIFO_NOTE,
       },
     };
   } catch (error) {

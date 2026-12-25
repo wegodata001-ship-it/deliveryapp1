@@ -98,6 +98,8 @@ export function FxDifferencesClient({
   }
 
   const summary = report?.summary;
+  const positiveTone = fxDifferenceTone(summary?.positiveIls ?? 0);
+  const negativeTone = fxDifferenceTone(summary?.negativeIls ?? 0);
   const netTone = fxDifferenceTone(summary?.netIls ?? 0);
 
   return (
@@ -187,6 +189,14 @@ export function FxDifferencesClient({
             placeholder="TR-154-0006"
           />
         </label>
+        <label>
+          רכישת מט״ח
+          <input
+            value={filters.purchaseQuery ?? ""}
+            onChange={(e) => void apply({ ...filters, purchaseQuery: e.target.value })}
+            placeholder="fx-"
+          />
+        </label>
       </section>
 
       {error ? (
@@ -195,16 +205,17 @@ export function FxDifferencesClient({
         </p>
       ) : null}
       {loading ? <p className="fxd-note">טוען הפרשי שער…</p> : null}
+      {report?.linkingNote ? <p className="fxd-note">{report.linkingNote}</p> : null}
 
       <section className="fxd-cards" aria-label="סיכום הפרשי שער">
         <article className="fxd-card">
-          <span>סה״כ הפרשים חיוביים</span>
-          <strong className="is-credit">{summary ? money(summary.positiveIls, "ILS") : "—"}</strong>
+          <span>סה״כ הפרשי שער חיוביים</span>
+          <strong className={`is-${positiveTone}`}>{summary ? money(summary.positiveIls, "ILS") : "—"}</strong>
           <small>{summary ? money(summary.positiveUsd, "USD") : ""}</small>
         </article>
         <article className="fxd-card">
-          <span>סה״כ הפרשים שליליים</span>
-          <strong className="is-debt">{summary ? money(summary.negativeIls, "ILS") : "—"}</strong>
+          <span>סה״כ הפרשי שער שליליים</span>
+          <strong className={`is-${negativeTone}`}>{summary ? money(summary.negativeIls, "ILS") : "—"}</strong>
           <small>{summary ? money(summary.negativeUsd, "USD") : ""}</small>
         </article>
         <article className="fxd-card">
@@ -221,17 +232,22 @@ export function FxDifferencesClient({
         <table className="fxd-table">
           <thead>
             <tr>
-              <th>תאריך</th>
+              <th>תאריך רכישה</th>
               <th>שבוע</th>
+              <th>מדינה</th>
+              <th>קופה</th>
               <th>לקוח</th>
               <th>הזמנה</th>
-              <th>תשלום</th>
-              <th>סכום $</th>
-              <th>שער ייחוס</th>
+              <th>קליטת תשלום</th>
+              <th>רכישת מט״ח</th>
+              <th>שקלים ששויכו</th>
               <th>שער קליטה</th>
+              <th>שער רכישה</th>
+              <th>דולר לפי שער קליטה</th>
+              <th>דולר שנרכש</th>
               <th>הפרש שער</th>
-              <th>הפרש ₪</th>
-              <th>הפרש $</th>
+              <th>רווח/הפסד ₪</th>
+              <th>רווח/הפסד $</th>
             </tr>
           </thead>
           <tbody>
@@ -239,17 +255,22 @@ export function FxDifferencesClient({
               const tone = fxDifferenceTone(row.differenceIls);
               return (
                 <tr key={row.id}>
-                  <td>{row.dateYmd || "—"}</td>
+                  <td>{row.purchaseDateYmd || "—"}</td>
                   <td>{row.weekCode || "—"}</td>
+                  <td>{row.countryCode}</td>
+                  <td>{row.track}</td>
                   <td>
                     {row.customerName}
                     {row.customerCode ? ` · ${row.customerCode}` : ""}
                   </td>
-                  <td>{row.orderNumber}</td>
-                  <td>{row.paymentCode}</td>
-                  <td>{row.paidIlsUsd.toFixed(2)}</td>
-                  <td>{row.orderRate.toFixed(4)}</td>
+                  <td>{row.orderNumber || "—"}</td>
+                  <td>{row.paymentCode || "—"}</td>
+                  <td>{row.purchaseId}</td>
+                  <td>{row.allocatedIls.toFixed(2)}</td>
                   <td>{row.paymentRate.toFixed(4)}</td>
+                  <td>{row.purchaseRate.toFixed(4)}</td>
+                  <td>{row.referenceUsd.toFixed(2)}</td>
+                  <td>{row.purchasedUsd.toFixed(2)}</td>
                   <td>{row.rateDiff.toFixed(4)}</td>
                   <td className={`is-${tone}`}>{money(row.differenceIls, "ILS")}</td>
                   <td className={`is-${tone}`}>{money(row.differenceUsd, "USD")}</td>
@@ -260,6 +281,34 @@ export function FxDifferencesClient({
         </table>
         {!loading && (report?.rows.length ?? 0) === 0 ? <p className="fxd-note">אין הפרשי שער בטווח שנבחר.</p> : null}
       </section>
+
+      {(report?.missing.length ?? 0) > 0 ? (
+        <section className="fxd-table-wrap" aria-label="רכישות עם מידע חסר">
+          <p className="fxd-note">רכישות שלא ניתן לחשב עליהן הפרש מלא, בלי המצאת שער או שיוך:</p>
+          <table className="fxd-table">
+            <thead>
+              <tr>
+                <th>שבוע</th>
+                <th>קופה</th>
+                <th>רכישת מט״ח</th>
+                <th>שקלים</th>
+                <th>סיבה</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(report?.missing ?? []).map((row, index) => (
+                <tr key={`${row.purchaseId}-${index}`}>
+                  <td>{row.weekCode}</td>
+                  <td>{row.track}</td>
+                  <td>{row.purchaseId}</td>
+                  <td>{row.allocatedIls.toFixed(2)}</td>
+                  <td>{row.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
     </div>
   );
 }

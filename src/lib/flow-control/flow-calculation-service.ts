@@ -748,7 +748,9 @@ export function weightedIntakeRateFromAllocations(
 
 function intakeLineFxPl(ilsAmount: number, intakeRate: number, purchaseRate: number): number {
   if (ilsAmount <= 0 || intakeRate <= 0 || purchaseRate <= 0) return 0;
-  return round2((ilsAmount * (purchaseRate - intakeRate)) / purchaseRate);
+  const purchasedUsd = ilsAmount / purchaseRate;
+  const referenceUsd = ilsAmount / intakeRate;
+  return round2((purchasedUsd - referenceUsd) * purchaseRate);
 }
 
 /** רווח/הפסד מט״ח — רק על תקבולים שהוקצו לרכישה (FIFO matching). ללא הקצאה → 0. */
@@ -771,10 +773,7 @@ export function computePurchaseMatchedFxPl(p: FxPurchaseRecord): {
   let matchedIls = 0;
   for (const a of allocations) {
     matchedIls += a.ilsAmount;
-    const pl =
-      Number.isFinite(a.profitIls) && Math.abs(a.profitIls) > 0.005
-        ? a.profitIls
-        : intakeLineFxPl(a.ilsAmount, a.intakeRate, a.purchaseRate);
+    const pl = intakeLineFxPl(a.ilsAmount, a.intakeRate, a.purchaseRate);
     if (pl > 0.005) profitIls += pl;
     else if (pl < -0.005) lossIls += Math.abs(pl);
   }

@@ -1,10 +1,11 @@
 /**
  * דוח הפרשי שער מט״ח.
- * הסיכום והפירוט נגזרים מתנועות projectFxDifferenceMovements בלבד.
+ * הסיכום והפירוט נגזרים מהפרש ממומש בין שער קליטת התשלום לשער רכישת המט״ח.
  * אינו משנה חוב, זכות, עמלה, תקבול או יתרות קופה.
  */
 
-import { roundFxMoney, type FxDifferenceMovement } from "@/lib/payment-fx-difference";
+import { roundFxMoney } from "@/lib/payment-fx-difference";
+import type { RealizedFxDifferenceRow, RealizedFxMissing } from "@/lib/realized-fx-difference";
 import { defaultPaymentIntakeDateYmd } from "@/lib/payment-intake-default-week";
 import { getAhWeekRange } from "@/lib/weeks/ah-week";
 import { parseAhWeekNumber, toAhWeekCode } from "@/lib/weeks/ah-week-nav";
@@ -18,6 +19,7 @@ export type FxDifferenceReportFilters = {
   customerId?: string;
   paymentQuery?: string;
   orderQuery?: string;
+  purchaseQuery?: string;
   workCountry?: string | null;
 };
 
@@ -33,7 +35,7 @@ export function fxDifferenceDefaultDateRange(weekFrom?: string, weekTo?: string)
   };
 }
 
-export type FxDifferenceReportRow = FxDifferenceMovement & {
+export type FxDifferenceReportRow = RealizedFxDifferenceRow & {
   customerName: string;
 };
 
@@ -72,7 +74,10 @@ function matchesQuery(value: string, query: string): boolean {
 }
 
 export function movementMatchesFxFilters(
-  row: Pick<FxDifferenceMovement, "weekCode" | "dateYmd" | "customerId" | "paymentCode" | "paymentNumber" | "orderNumber">,
+  row: Pick<
+    RealizedFxDifferenceRow,
+    "weekCode" | "purchaseDateYmd" | "customerId" | "paymentCode" | "paymentNumber" | "orderNumber" | "purchaseId"
+  >,
   filters: FxDifferenceReportFilters,
 ): boolean {
   const weekFrom = parseAhWeekNumber(filters.weekFrom);
@@ -86,8 +91,8 @@ export function movementMatchesFxFilters(
   }
   const dateFrom = clean(filters.dateFrom);
   const dateTo = clean(filters.dateTo);
-  if (dateFrom && row.dateYmd && row.dateYmd < dateFrom) return false;
-  if (dateTo && row.dateYmd && row.dateYmd > dateTo) return false;
+  if (dateFrom && row.purchaseDateYmd && row.purchaseDateYmd < dateFrom) return false;
+  if (dateTo && row.purchaseDateYmd && row.purchaseDateYmd > dateTo) return false;
   const customerId = clean(filters.customerId);
   if (customerId && row.customerId !== customerId) return false;
   const paymentQuery = clean(filters.paymentQuery);
@@ -97,17 +102,22 @@ export function movementMatchesFxFilters(
   }
   const orderQuery = clean(filters.orderQuery);
   if (orderQuery && !matchesQuery(row.orderNumber, orderQuery)) return false;
+  const purchaseQuery = clean(filters.purchaseQuery);
+  if (purchaseQuery && !matchesQuery(row.purchaseId, purchaseQuery)) return false;
   return true;
 }
 
 export function filterFxDifferenceMovements<
-  T extends Pick<FxDifferenceMovement, "weekCode" | "dateYmd" | "customerId" | "paymentCode" | "paymentNumber" | "orderNumber">,
+  T extends Pick<
+    RealizedFxDifferenceRow,
+    "weekCode" | "purchaseDateYmd" | "customerId" | "paymentCode" | "paymentNumber" | "orderNumber" | "purchaseId"
+  >,
 >(rows: T[], filters: FxDifferenceReportFilters): T[] {
   return rows.filter((row) => movementMatchesFxFilters(row, filters));
 }
 
 export function summarizeFxDifferenceReport(
-  rows: Array<Pick<FxDifferenceMovement, "differenceIls" | "differenceUsd">>,
+  rows: Array<Pick<RealizedFxDifferenceRow, "differenceIls" | "differenceUsd">>,
 ): FxDifferenceReportSummary {
   let positiveIls = 0;
   let negativeIls = 0;
@@ -149,34 +159,43 @@ export function fxDifferenceReportSheet(
   rows: FxDifferenceReportRow[],
   summary: FxDifferenceReportSummary,
   filters: FxDifferenceReportFilters,
+  missing: RealizedFxMissing[] = [],
 ): (string | number)[][] {
   const header = [
-    "תאריך",
+    "תאריך רכישה",
     "שבוע",
+    "מדינה",
+    "קופה",
     "לקוח",
     "קוד לקוח",
     "הזמנה",
-    "תשלום",
-    "סכום $",
-    "שער ייחוס",
+    "קליטת תשלום",
+    "רכישת מט״ח",
+    "שקלים ששויכו",
     "שער קליטה",
+    "שער רכישה",
+    "דולר לפי שער קליטה",
+    "דולר שנרכש",
     "הפרש שער",
-    "שולם בשקלים $",
-    "הפרש ₪",
-    "הפרש $",
+    "רווח/הפסד ₪",
+    "רווח/הפסד $",
   ];
   const body = rows.map((row) => [
-    row.dateYmd,
+    row.purchaseDateYmd,
     row.weekCode,
+    row.countryCode,
+    row.track,
     row.customerName,
     row.customerCode,
     row.orderNumber,
     row.paymentCode,
-    row.paidIlsUsd,
-    row.orderRate,
+    row.purchaseId,
+    row.allocatedIls,
     row.paymentRate,
+    row.purchaseRate,
+    row.referenceUsd,
+    row.purchasedUsd,
     row.rateDiff,
-    row.paidIlsUsd,
     row.differenceIls,
     row.differenceUsd,
   ]);
@@ -189,13 +208,15 @@ export function fxDifferenceReportSheet(
     ["קליטת תשלום", filters.paymentQuery ?? ""],
     ["הזמנה", filters.orderQuery ?? ""],
     [],
-    ["סה״כ הפרשים חיוביים ₪", summary.positiveIls],
-    ["סה״כ הפרשים שליליים ₪", summary.negativeIls],
+    ["סה״כ הפרשי שער חיוביים ₪", summary.positiveIls],
+    ["סה״כ הפרשי שער שליליים ₪", summary.negativeIls],
     ["הפרש נטו ₪", summary.netIls],
     ["הפרש נטו $", summary.netUsd],
     [],
     header,
     ...body,
+    [],
+    ...missing.map((row) => ["חסר מידע", row.weekCode, row.track, row.purchaseId, row.allocatedIls, row.reason]),
   ];
 }
 
@@ -203,23 +224,34 @@ export function fxDifferenceReportPdfHtml(
   rows: FxDifferenceReportRow[],
   summary: FxDifferenceReportSummary,
   filters: FxDifferenceReportFilters,
+  missing: RealizedFxMissing[] = [],
 ): string {
   const body = rows
     .map(
       (row) => `<tr>
-        <td>${escapeHtml(row.dateYmd)}</td>
+        <td>${escapeHtml(row.purchaseDateYmd)}</td>
         <td>${escapeHtml(row.weekCode)}</td>
+        <td>${escapeHtml(row.countryCode)}</td>
+        <td>${escapeHtml(row.track)}</td>
         <td>${escapeHtml(row.customerName)}</td>
-        <td>${escapeHtml(row.customerCode)}</td>
         <td>${escapeHtml(row.orderNumber)}</td>
         <td>${escapeHtml(row.paymentCode)}</td>
-        <td>${escapeHtml(row.paidIlsUsd.toFixed(2))}</td>
-        <td>${escapeHtml(row.orderRate.toFixed(4))}</td>
+        <td>${escapeHtml(row.purchaseId)}</td>
+        <td>${escapeHtml(row.allocatedIls.toFixed(2))}</td>
         <td>${escapeHtml(row.paymentRate.toFixed(4))}</td>
+        <td>${escapeHtml(row.purchaseRate.toFixed(4))}</td>
+        <td>${escapeHtml(row.referenceUsd.toFixed(2))}</td>
+        <td>${escapeHtml(row.purchasedUsd.toFixed(2))}</td>
         <td>${escapeHtml(row.rateDiff.toFixed(4))}</td>
         <td>${escapeHtml(money(row.differenceIls, "ILS"))}</td>
         <td>${escapeHtml(money(row.differenceUsd, "USD"))}</td>
       </tr>`,
+    )
+    .join("");
+  const missingHtml = missing
+    .map(
+      (row) =>
+        `<p>${escapeHtml(row.weekCode)} · ${escapeHtml(row.track)} · ${escapeHtml(row.purchaseId)} · ₪${escapeHtml(row.allocatedIls.toFixed(2))} · ${escapeHtml(row.reason)}</p>`,
     )
     .join("");
   const range = [
@@ -252,20 +284,22 @@ export function fxDifferenceReportPdfHtml(
   <h1>WEGO DELIVER — הפרשי שער מט״ח${filters.workCountry ? ` — ${escapeHtml(workEnvironmentLabelHe(filters.workCountry))}` : ""}</h1>
   <p>${escapeHtml(range || "כל התנועות")}</p>
   <div class="cards">
-    <div class="card">סה״כ הפרשים חיוביים<strong>${escapeHtml(money(summary.positiveIls, "ILS"))}</strong></div>
-    <div class="card">סה״כ הפרשים שליליים<strong>${escapeHtml(money(summary.negativeIls, "ILS"))}</strong></div>
+    <div class="card">סה״כ הפרשי שער חיוביים<strong>${escapeHtml(money(summary.positiveIls, "ILS"))}</strong></div>
+    <div class="card">סה״כ הפרשי שער שליליים<strong>${escapeHtml(money(summary.negativeIls, "ILS"))}</strong></div>
     <div class="card">הפרש נטו בשקלים<strong>${escapeHtml(money(summary.netIls, "ILS"))}</strong></div>
     <div class="card">הפרש נטו בדולרים<strong>${escapeHtml(money(summary.netUsd, "USD"))}</strong></div>
   </div>
   <table>
     <thead>
       <tr>
-        <th>תאריך</th><th>שבוע</th><th>לקוח</th><th>קוד לקוח</th><th>הזמנה</th><th>תשלום</th>
-        <th>סכום $</th><th>שער ייחוס</th><th>שער קליטה</th><th>הפרש שער</th><th>הפרש ₪</th><th>הפרש $</th>
+        <th>תאריך רכישה</th><th>שבוע</th><th>מדינה</th><th>קופה</th><th>לקוח</th><th>הזמנה</th>
+        <th>קליטה</th><th>רכישה</th><th>שקלים</th><th>שער קליטה</th><th>שער רכישה</th>
+        <th>דולר קליטה</th><th>דולר שנרכש</th><th>הפרש שער</th><th>הפרש ₪</th><th>הפרש $</th>
       </tr>
     </thead>
     <tbody>${body}</tbody>
   </table>
+  ${missingHtml}
 </body>
 </html>`;
 }

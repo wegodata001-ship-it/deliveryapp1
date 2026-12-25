@@ -26,6 +26,7 @@ export default async function FxDifferencesPage({
     customerId: "",
     paymentQuery: "",
     orderQuery: "",
+    purchaseQuery: "",
     workCountry: sp.country ?? "",
   };
   const [loaded, customers] = await Promise.all([

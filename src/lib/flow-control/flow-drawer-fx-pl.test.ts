@@ -123,7 +123,8 @@ describe("רווח שער — קליטה מול רכישה", () => {
     assert.equal(rows[0]!.intakeRate, 3.82);
     assert.equal(rows[0]!.purchaseRate, 4.03);
     assert.ok((rows[0]!.rateDiff ?? 0) > 0.2);
-    assert.ok(rows[0]!.profitIls > 0);
+    assert.ok(rows[0]!.lossIls > 0);
+    assert.equal(rows[0]!.profitIls, 0);
   });
 
   it("ללא intakeAllocations — אין רווח/הפסד (לא לפי עלות רכישה בלבד)", () => {
@@ -175,7 +176,7 @@ describe("רווח שער — קליטה מול רכישה", () => {
       intakeLossIls: 0,
     };
     const summary = computeFxProfitLoss([p]);
-    assert.ok(summary.totalProfitIls > 100);
-    assert.equal(summary.totalLossIls, 0);
+    assert.equal(summary.totalProfitIls, 0);
+    assert.ok(summary.totalLossIls > 100);
   });
 });

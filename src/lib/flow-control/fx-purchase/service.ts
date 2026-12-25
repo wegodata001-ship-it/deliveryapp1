@@ -604,7 +604,14 @@ export async function updateFxPurchase(
           const availableBefore = availableIlsForTrack(balances, track);
           const availableForEdit = availableBefore + existing.ilsAmount;
 
-          const receipts = await loadWeekIntakeReceipts(wk, track, snapshot, tx, input.workCountry);
+          const receipts = await loadWeekIntakeReceipts(
+            wk,
+            track,
+            snapshot,
+            tx,
+            input.workCountry,
+            input.purchaseId,
+          );
           const allocation = allocateFxIntakeReceipts(
             receipts,
             input.ilsAmount,
