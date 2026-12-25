@@ -155,34 +155,6 @@
   cursor: pointer;
 }
 
-.scf-viewbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  padding: 6px 8px;
-  background: #fff;
-  border-bottom: 1px solid #e1e6ec;
-}
-
-.scf-viewbar__btn {
-  height: 28px;
-  border-radius: 8px;
-  border: 1px solid #e1e6ec;
-  background: #fff;
-  color: #193451;
-  padding: 0 10px;
-  font: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.scf-viewbar__btn.is-on {
-  background: #193451;
-  color: #fff;
-  border-color: #193451;
-}
-
 .scf-view-panel {
   animation: scf-view-in 200ms ease;
 }

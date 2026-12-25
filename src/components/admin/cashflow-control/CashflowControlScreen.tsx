@@ -80,7 +80,6 @@ export function CashflowControlScreen({
 }) {
   const [fromWeek, setFromWeek] = useState(initialWeek);
   const [toWeek, setToWeek] = useState(initialWeek);
-  const [view, setView] = useState<"old" | "new">("old");
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
   const placeRef = useRef({ left: 0, top: 0 });
   const [range, setRange] = useState<SimpleCashFlowRange | null>(null);
@@ -143,15 +142,10 @@ export function CashflowControlScreen({
   const data = range?.weeks.find((row) => row.week === toWeek) ?? range?.weeks.at(-1) ?? null;
 
   useEffect(() => {
-    const saved = window.localStorage.getItem("scf-cashflow-view");
-    if (saved === "old" || saved === "new") setView(saved);
-  }, []);
-
-  useEffect(() => {
-    if (loading || view !== "old") return;
+    if (loading) return;
     const node = tableScrollRef.current;
     if (node) node.scrollLeft = placeRef.current.left;
-  }, [loading, view, range]);
+  }, [loading, range]);
 
   useEffect(() => {
     let cancelled = false;
@@ -422,12 +416,6 @@ export function CashflowControlScreen({
       saveGate.current = false;
       setWorkSaving(false);
     }
-  }
-
-  function chooseView(next: "old" | "new") {
-    rememberPlace();
-    setView(next);
-    window.localStorage.setItem("scf-cashflow-view", next);
   }
 
   useEffect(() => {
@@ -868,16 +856,8 @@ export function CashflowControlScreen({
       ) : null}
       {loading ? <p className="scf-note">טוען את השבוע…</p> : null}
       <section className="scf-legacy">
-        <div className="scf-viewbar" role="tablist" aria-label="בחירת תצוגה">
-          <button type="button" role="tab" aria-selected={view === "old"} className={view === "old" ? "scf-viewbar__btn is-on" : "scf-viewbar__btn"} onClick={() => chooseView("old")}>
-            ‹ תצוגה ישנה
-          </button>
-          <button type="button" role="tab" aria-selected={view === "new"} className={view === "new" ? "scf-viewbar__btn is-on" : "scf-viewbar__btn"} onClick={() => chooseView("new")}>
-            תצוגה חדשה ›
-          </button>
-        </div>
-        <div className="scf-view-panel" key={view}>
-          {range && !loading && view === "old" ? (
+        <div className="scf-view-panel">
+          {range && !loading ? (
             <CashflowClassicTable
               weeks={range.weeks}
               scrollRef={(node) => {
@@ -901,9 +881,6 @@ export function CashflowControlScreen({
                 setMessage("");
               }}
             />
-          ) : null}
-          {range && !loading && view === "new" ? (
-            <ModernWeeks weeks={range.weeks} onOpenWeek={openWork} onAmount={openClassic} />
           ) : null}
           {!range || loading ? <p className="scf-note">טוען את הטבלה…</p> : null}
         </div>
@@ -1655,13 +1632,6 @@ function turkeyRemainingAmount(settlement: TurkeySettlement): string {
   return money(settlement.balanceUsd, "USD");
 }
 
-function turkeyChipText(settlement: TurkeySettlement): string {
-  const tone = turkeySettlementTone(settlement.balanceUsd);
-  if (tone === "credit") return `זכות ${money(-settlement.balanceUsd, "USD")}`;
-  if (tone === "done") return "טורקיה $0.00";
-  return `טורקיה ${money(settlement.balanceUsd, "USD")}`;
-}
-
 function money(n: number, currency: "USD" | "ILS"): string {
   const formatted = new Intl.NumberFormat("he-IL", {
     minimumFractionDigits: 2,
@@ -1780,45 +1750,6 @@ function yearOptions(selected: string): number[] {
     if (year) years.add(year);
   }
   return [...years];
-}
-
-function ModernWeeks({
-  weeks,
-  onOpenWeek,
-  onAmount,
-}: {
-  weeks: SimpleCashFlowSnapshot[];
-  onOpenWeek: (week: string) => void;
-  onAmount: (week: string, key: string) => void;
-}) {
-  const ordered = [...weeks].sort((a, b) => (parseAhWeekNumber(a.week) ?? 0) - (parseAhWeekNumber(b.week) ?? 0));
-  return (
-    <div className="scf-modern">
-      {ordered.map((row) => {
-        const day = row.weekStartYmd.slice(8, 10);
-        const month = row.weekStartYmd.slice(5, 7);
-        return (
-          <article key={row.week} className="scf-modern__row">
-            <button type="button" className="scf-week-link scf-cell-btn" onClick={() => onOpenWeek(row.week)}>
-              {row.week}
-            </button>
-            <span>{day}/{month}</span>
-            <button type="button" className="scf-chip scf-chip--auto" onClick={() => onAmount(row.week, "orders")}>הזמנות {money(row.ordersUsd, "USD")}</button>
-            <button type="button" className="scf-chip scf-chip--auto" onClick={() => onAmount(row.week, "usd")}>התקבל {money(row.receipts.receivedUsd, "USD")}</button>
-            <button type="button" className="scf-chip scf-chip--auto" onClick={() => onAmount(row.week, "ils")}>שקל {money(row.receipts.receivedCashIls, "ILS")}</button>
-            <button type="button" className="scf-chip scf-chip--move" onClick={() => onAmount(row.week, "psMoveUsd")}>העברות PS {money(psUsdTransferUsd(row.activity), "USD")}</button>
-            <button type="button" className="scf-chip scf-chip--ps" onClick={() => onAmount(row.week, "bPsUsd")}>קופת PS בדולר {money(row.books.PS_USD.closing, "USD")}</button>
-            <button type="button" className={`scf-chip scf-chip--ps${row.books.PS_ILS.closing < -0.005 ? " is-debt" : ""}`} onClick={() => onAmount(row.week, "bPsIls")}>קופת PS בשקל {money(row.books.PS_ILS.closing, "ILS")}</button>
-            <button type="button" className="scf-chip scf-chip--il" onClick={() => onAmount(row.week, "bIlUsd")}>קופת IL בדולר {money(row.books.IL_USD.closing, "USD")}</button>
-            <button type="button" className="scf-chip scf-chip--bal" onClick={() => onAmount(row.week, "bIlIls")}>קופת IL בשקל {money(row.books.IL_ILS.closing, "ILS")}</button>
-            <button type="button" className={`scf-chip scf-chip--${balanceToneFromTurkeyDue(row.turkeySettlement.balanceUsd)}`} onClick={() => onAmount(row.week, "turkeyDue")}>
-              {turkeyChipText(row.turkeySettlement)}
-            </button>
-          </article>
-        );
-      })}
-    </div>
-  );
 }
 
 function classicDrill(row: SimpleCashFlowSnapshot, key: string): DrillStackItem | null {
