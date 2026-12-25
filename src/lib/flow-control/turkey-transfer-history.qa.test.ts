@@ -145,5 +145,32 @@ describe("turkey transfer history", () => {
     assert.match(action, /countryCode: scope\.workCountry/);
     assert.match(screen, /היסטוריית העברות לטורקיה/);
     assert.match(screen, /TurkeyTransferHistoryModal/);
+    assert.match(screen, /העברות לטורקיה מ-PS/);
+    assert.match(screen, /העברות לטורקיה מ-IL/);
+    assert.match(screen, /סה״כ העברות לטורקיה/);
+    assert.match(screen, /יתרה להעברה לטורקיה/);
+    assert.match(screen, /openHistory\("PS", true\)/);
+    assert.match(screen, /openHistory\("IL", true\)/);
+    assert.match(screen, /turkeySettlement\(ordersAmount, turkeyOutUsd\.PS, turkeyOutUsd\.IL\)/);
+  });
+
+  it("keeps IL transfers out of the PS total and remaining equal to orders minus both sources", () => {
+    const settlement = accumulateTurkeySettlement(
+      ["AH-154"],
+      { "AH-154": 13410.55 },
+      new Map([
+        [
+          "AH-154",
+          [
+            { id: "ps", type: "TRANSFER_TO_TURKEY", currency: "USD" as const, amount: 4686.33, reference: "PS" },
+            { id: "il", type: "TRANSFER_TO_TURKEY", currency: "USD" as const, amount: 1000, reference: "IL" },
+          ],
+        ],
+      ]),
+    ).get("AH-154");
+    assert.equal(settlement?.psUsd, 4686.33);
+    assert.equal(settlement?.ilUsd, 1000);
+    assert.equal(settlement?.transfersUsd, 5686.33);
+    assert.equal(settlement?.balanceUsd, 7724.22);
   });
 });

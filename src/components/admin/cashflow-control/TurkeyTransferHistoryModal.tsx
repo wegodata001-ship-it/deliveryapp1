@@ -40,26 +40,43 @@ export function TurkeyTransferHistoryModal({
   workCountry,
   reloadToken,
   canExport,
+  initialSource = "ALL",
+  initialFromWeek = "",
+  initialToWeek = "",
   onClose,
 }: {
   open: boolean;
   workCountry: WorkCountryCode | null;
   reloadToken: number;
   canExport: boolean;
+  initialSource?: TurkeyHistorySourceFilter;
+  initialFromWeek?: string;
+  initialToWeek?: string;
   onClose: () => void;
 }) {
   const weeks = useMemo(() => weekChoices(), []);
   const years = useMemo(() => yearChoices(weeks), [weeks]);
   const [year, setYear] = useState("");
-  const [fromWeek, setFromWeek] = useState("");
-  const [toWeek, setToWeek] = useState("");
+  const [fromWeek, setFromWeek] = useState(initialFromWeek);
+  const [toWeek, setToWeek] = useState(initialToWeek);
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
-  const [source, setSource] = useState<TurkeyHistorySourceFilter>("ALL");
+  const [source, setSource] = useState<TurkeyHistorySourceFilter>(initialSource);
   const [data, setData] = useState<TurkeyHistoryResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setYear("");
+    setFromWeek(initialFromWeek);
+    setToWeek(initialToWeek);
+    setFromDate("");
+    setToDate("");
+    setSource(initialSource);
+    setSelectedId(null);
+  }, [open, initialSource, initialFromWeek, initialToWeek]);
 
   const filters = useMemo(
     () => ({

@@ -15,7 +15,8 @@ import {
   type SimpleCashFlowRange,
   type SimpleCashFlowSnapshot,
 } from "@/app/admin/cash-flow/simple-cash-flow-action";
-import { cashFlowFxPurchasePreview, ilBankIlsReceipts, ilBookBridges, ilFxRate, ilIlsBankBreakdown, movementWithinBalance, proposedPsBankTransferIls, psFxPurchaseQuote, psUsdTransferUsd, roundMoney, turkeySettlementTone, usdFromIls, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
+import { cashFlowFxPurchasePreview, ilBankIlsReceipts, ilBookBridges, ilFxRate, ilIlsBankBreakdown, movementWithinBalance, proposedPsBankTransferIls, psFxPurchaseQuote, psUsdTransferUsd, roundMoney, turkeySettlement, turkeySettlementTone, usdFromIls, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
+import type { TurkeyHistorySourceFilter } from "@/lib/flow-control/turkey-transfer-history";
 import {
   amountText,
   availableBeforeWork,
@@ -99,6 +100,9 @@ export function CashflowControlScreen({
   const [pickedWeek, setPickedWeek] = useState(initialWeek);
   const [fxBuy, setFxBuy] = useState<{ week: string; side: Side; country: WorkCountryCode } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historySource, setHistorySource] = useState<TurkeyHistorySourceFilter>("ALL");
+  const [historyFromWeek, setHistoryFromWeek] = useState("");
+  const [historyToWeek, setHistoryToWeek] = useState("");
   const [fxUsd, setFxUsd] = useState("");
   const [fxIls, setFxIls] = useState("");
   const [fxRate, setFxRate] = useState("");
@@ -127,6 +131,9 @@ export function CashflowControlScreen({
     setFxRate("");
     fxCountryRef.current = null;
     setHistoryOpen(false);
+    setHistorySource("ALL");
+    setHistoryFromWeek("");
+    setHistoryToWeek("");
   }, [workCountry]);
 
   const years = useMemo(() => yearOptions(toWeek), [toWeek]);
@@ -729,11 +736,14 @@ export function CashflowControlScreen({
   const transferPair = singleWeek && data ? data.receipts.transfer : { ils: range?.summary.transferIls ?? 0, usd: range?.summary.transferUsd ?? 0 };
   const checksPair = singleWeek && data ? data.receipts.checks : { ils: range?.summary.checksIls ?? 0, usd: range?.summary.checksUsd ?? 0 };
   const bankIlsAmount = ilBankIlsReceipts({ credit: creditPair, transfer: transferPair, checks: checksPair });
-  const psTransferUsd = psUsdTransferUsd(
-    singleWeek && data
-      ? data.activity
-      : { psToIlUsd: range?.summary.psToIlUsd ?? 0, turkeyOutUsd: range?.summary.turkeyOutUsd ?? { PS: 0, IL: 0 } },
-  );
+  const turkeyOutUsd = singleWeek && data ? data.activity.turkeyOutUsd : (range?.summary.turkeyOutUsd ?? { PS: 0, IL: 0 });
+  const turkeyTransfers = turkeySettlement(ordersAmount, turkeyOutUsd.PS, turkeyOutUsd.IL);
+  function openHistory(source: TurkeyHistorySourceFilter, scopedToRange: boolean) {
+    setHistorySource(source);
+    setHistoryFromWeek(scopedToRange ? fromWeek : "");
+    setHistoryToWeek(scopedToRange ? toWeek : "");
+    setHistoryOpen(true);
+  }
   const showMoney = (amount: number, currency: "USD" | "ILS") => (ready ? money(amount, currency) : "לא זמין");
   const showBook = (amount: number | undefined, currency: "USD" | "ILS") =>
     ready && amount != null ? money(amount, currency) : "לא זמין";
@@ -786,7 +796,7 @@ export function CashflowControlScreen({
           <button type="button" className="scf-btn scf-btn--work" onClick={openWorkFromBar}>
             מסך עבודה
           </button>
-          <button type="button" className="scf-btn" onClick={() => setHistoryOpen(true)}>
+          <button type="button" className="scf-btn" onClick={() => openHistory("ALL", false)}>
             היסטוריית העברות לטורקיה
           </button>
           <button type="button" className="scf-btn" disabled={!caps.canExport} onClick={() => download("excel")}>
@@ -820,12 +830,19 @@ export function CashflowControlScreen({
         </div>
         <div className="scf-summary__group">
           <h2>יתרות קופה ובנק</h2>
-          <div className="scf-summary__row" aria-label="קופות ויתרות">
+          <div className="scf-summary__row scf-summary__row--books" aria-label="קופות ויתרות">
             <KpiCard tone={bookKpiTone(closingRow?.books.PS_USD.closing, "ps", ready)} title="קופת PS בדולר" value={showBook(closingRow?.books.PS_USD.closing, "USD")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "PS_USD", opening: closingRow.books.PS_USD.opening, expected: closingRow.books.PS_USD.closing }])} />
             <KpiCard tone={bookKpiTone(closingRow?.books.PS_ILS.closing, "ps", ready)} title="קופת PS בשקל" value={showBook(closingRow?.books.PS_ILS.closing, "ILS")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "PS_ILS", opening: closingRow.books.PS_ILS.opening, expected: closingRow.books.PS_ILS.closing }])} />
             <KpiCard tone={bookKpiTone(closingRow?.books.IL_USD.closing, "il", ready)} title="קופת IL בדולר" value={showBook(closingRow?.books.IL_USD.closing, "USD")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "IL_USD", opening: closingRow.books.IL_USD.opening, expected: closingRow.books.IL_USD.closing }])} />
             <KpiCard tone={bookKpiTone(closingRow?.books.IL_ILS.closing, "bank", ready)} title="קופת IL בשקל" value={showBook(closingRow?.books.IL_ILS.closing, "ILS")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "IL_ILS", opening: closingRow.books.IL_ILS.opening, expected: closingRow.books.IL_ILS.closing }])} />
-            <KpiCard tone="bank" title="העברות דולר מ־PS" value={showMoney(psTransferUsd, "USD")} onOpen={() => activityWeeks.length && setDrillStack([{ mode: "detail", kind: "psUsdTransfer", weeks: activityWeeks, expected: psTransferUsd }])} />
+          </div>
+        </div>
+        <div className="scf-summary__group">
+          <h2>העברות לטורקיה</h2>
+          <div className="scf-summary__row scf-summary__row--turkey" aria-label="העברות לטורקיה">
+            <KpiCard tone="ps" title="העברות לטורקיה מ-PS" value={showMoney(turkeyTransfers.psUsd, "USD")} onOpen={() => openHistory("PS", true)} />
+            <KpiCard tone="il" title="העברות לטורקיה מ-IL" value={showMoney(turkeyTransfers.ilUsd, "USD")} onOpen={() => openHistory("IL", true)} />
+            <KpiCard tone="bank" title="סה״כ העברות לטורקיה" value={showMoney(turkeyTransfers.transfersUsd, "USD")} onOpen={() => openHistory("ALL", true)} />
             <KpiCard
               tone={
                 !ready || !closingRow
@@ -836,7 +853,7 @@ export function CashflowControlScreen({
                       ? "turkey-balanced"
                       : "turkey"
               }
-              title="יתרה לטורקיה"
+              title="יתרה להעברה לטורקיה"
               value={!ready || !closingRow ? "לא זמין" : turkeyCardText(closingRow.turkeySettlement)}
               onOpen={() =>
                 closingRow &&
@@ -909,10 +926,14 @@ export function CashflowControlScreen({
         />
       ) : null}
       <TurkeyTransferHistoryModal
+        key={`${historyOpen ? "open" : "closed"}-${historySource}-${historyFromWeek}-${historyToWeek}`}
         open={historyOpen}
         workCountry={workCountry}
         reloadToken={reloadToken}
         canExport={caps.canExport}
+        initialSource={historySource}
+        initialFromWeek={historyFromWeek}
+        initialToWeek={historyToWeek}
         onClose={() => setHistoryOpen(false)}
       />
       {fxBuy && range ? (

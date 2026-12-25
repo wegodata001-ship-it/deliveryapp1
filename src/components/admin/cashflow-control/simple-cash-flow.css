@@ -542,6 +542,11 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
+.scf-summary__row--books,
+.scf-summary__row--turkey {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .scf-kpi {
   background: #fff;
   border: 1px solid #e1e6ec;
@@ -1215,7 +1220,9 @@
 
 @media (max-width: 1200px) {
   .scf-summary__row,
-  .scf-summary__row--receipts {
+  .scf-summary__row--receipts,
+  .scf-summary__row--books,
+  .scf-summary__row--turkey {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
@@ -1229,7 +1236,9 @@
 
 @media (max-width: 760px) {
   .scf-summary__row,
-  .scf-summary__row--receipts {
+  .scf-summary__row--receipts,
+  .scf-summary__row--books,
+  .scf-summary__row--turkey {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
