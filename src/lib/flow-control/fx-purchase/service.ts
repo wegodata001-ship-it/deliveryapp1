@@ -372,6 +372,8 @@ export async function executeFxPurchase(
             createdById: input.updatedById,
             createdByName: input.createdByName ?? undefined,
             createdAt: performedAt,
+            allocationTracked: track === "IL",
+            usdToCash: track === "IL" ? 0 : undefined,
           };
 
           step = Date.now();

@@ -23,6 +23,7 @@ import {
   fxPurchaseIdsFullyConsumed,
   pendingFxUsd,
   planWorkSide,
+  selectedFxToCashUsd,
   selectedFxUsd,
   turkeyAmountMatchesSources,
   turkeyAssignmentParts,
@@ -230,6 +231,8 @@ async function loadWeekFacts(tx: Tx, week: string, workCountry: WorkCountryCode 
       remainderBankIls: Number(row.remainderBankIls) || 0,
       note: row.note ?? null,
       turkeyTransferId: row.turkeyTransferId ?? null,
+      allocationTracked: row.allocationTracked === true,
+      usdToCash: Number(row.usdToCash) || 0,
     })),
     turkey: turkey.map((row) => ({
       id: row.id,
@@ -293,16 +296,61 @@ async function assignFxPurchases(
   });
 }
 
+async function allocateIlFxToCash(
+  tx: Tx,
+  input: { week: string; amount: number; assignedFxUsd: number; userId: string; workCountry: WorkCountryCode | string },
+): Promise<void> {
+  const cashAmount = roundMoney(Math.max(0, input.amount));
+  if (!(cashAmount > 0)) return;
+  const scope = requireExplicitCountryScope(input.workCountry);
+  const flow = await tx.cashWeekFlow.findUnique({
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: input.week } },
+  });
+  if (!flow) throw new Error("לא נמצאה רכישת מט״ח להעברה לקופת IL");
+  const current = parseFxPurchasesJson(flow.fxPurchases ?? null);
+  let turkeyLeft = roundMoney(Math.max(0, input.assignedFxUsd));
+  let cashLeft = cashAmount;
+  const next = current.map((row) => {
+    if (trackOf(row) !== "IL") return row;
+    const usd = roundMoney(
+      Number(row.usdReceived) > 0
+        ? Number(row.usdReceived)
+        : Number(row.rate) > 0
+          ? Number(row.ilsAmount) / Number(row.rate)
+          : 0,
+    );
+    const turkeyTake = roundMoney(Math.min(usd, turkeyLeft));
+    turkeyLeft = roundMoney(Math.max(0, turkeyLeft - turkeyTake));
+    if (!row.allocationTracked || cashLeft <= 0.001) return row;
+    const already = roundMoney(Math.max(0, row.usdToCash ?? 0));
+    const room = roundMoney(Math.max(0, usd - turkeyTake - already));
+    const add = roundMoney(Math.min(room, cashLeft));
+    cashLeft = roundMoney(Math.max(0, cashLeft - add));
+    return { ...row, usdToCash: roundMoney(already + add) };
+  });
+  if (cashLeft > 0.01) throw new Error("לא ניתן להעביר לקופת IL יותר ממט״ח הזמין");
+  const totals = sumFxPurchases(next, "PS");
+  await tx.cashWeekFlow.update({
+    where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: input.week } },
+    data: {
+      fxPurchases: next as unknown as Prisma.InputJsonValue,
+      fxPurchaseIls: moneyDec(totals.ils),
+      fxPurchaseUsd: moneyDec(totals.usd),
+      updatedById: input.userId,
+    },
+  });
+}
+
 async function clearFxAssignments(tx: Tx, week: string, userId: string, workCountry: WorkCountryCode | string): Promise<void> {
   const scope = requireExplicitCountryScope(workCountry);
   const flow = await tx.cashWeekFlow.findUnique({
     where: { countryCode_weekCode: { countryCode: scope.workCountry, weekCode: week } },
   });
   const current = parseFxPurchasesJson(flow?.fxPurchases ?? null);
-  if (!current.some((row) => row.turkeyTransferId)) return;
+  if (!current.some((row) => row.turkeyTransferId || (row.usdToCash ?? 0) > 0)) return;
   const next = current.map((row) => {
     const { turkeyTransferId: _assigned, ...rest } = row;
-    return rest;
+    return { ...rest, usdToCash: row.allocationTracked ? 0 : rest.usdToCash };
   });
   const totals = sumFxPurchases(next, "PS");
   await tx.cashWeekFlow.update({
@@ -513,6 +561,10 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         commissionInTurkey: input.il.commissionInTurkey || work.il.commissionInTurkey,
         fxTransferUsd: roundMoney(input.il.fxTransferUsd),
         fxTransferUsdManual: Boolean(input.il.fxTransferUsdManual),
+        fxToCashUsd: roundMoney(input.il.fxToCashUsd ?? 0),
+        fxTrackedUsd: work.il.fxTrackedUsd,
+        assignedTrackedFxUsd: work.il.assignedTrackedFxUsd,
+        fxSavedToCashUsd: work.il.fxSavedToCashUsd,
         turkeyUsd: roundMoney(input.il.turkeyUsd),
         turkeyUsdManual: Boolean(input.il.turkeyUsdManual),
       };
@@ -545,7 +597,7 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
       if (selectedFxUsd(psDraft, "PS") - pendingFxUsd(psDraft, "PS") > 0.01) {
         throw new Error("לא ניתן להעביר יותר ממט״ח PS הזמין");
       }
-      if (selectedFxUsd(ilDraft, "IL") - pendingFxUsd(ilDraft, "IL") > 0.01) {
+      if (selectedFxUsd(ilDraft, "IL") + selectedFxToCashUsd(ilDraft, "IL") - pendingFxUsd(ilDraft, "IL") > 0.01) {
         throw new Error("לא ניתן להעביר יותר ממט״ח IL הזמין");
       }
       const psAssignedIds = fxPurchaseIdsForAssignedUsd(psUnassigned, psParts.assignedFxUsd);
@@ -602,6 +654,13 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
           workCountry: input.workCountry,
         });
       }
+      await allocateIlFxToCash(tx, {
+        week: input.week,
+        amount: selectedFxToCashUsd(ilDraft, "IL"),
+        assignedFxUsd: roundMoney(work.il.assignedFxUsd + (ilTransferId ? ilParts.assignedFxUsd : 0)),
+        userId: input.userId,
+        workCountry: input.workCountry,
+      });
 
       try {
         await tx.auditLog.create({

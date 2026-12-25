@@ -37,6 +37,8 @@ export type SimpleFx = {
   remainderBankIls: number;
   note?: string | null;
   turkeyTransferId?: string | null;
+  allocationTracked?: boolean;
+  usdToCash?: number;
 };
 
 export type SimpleTurkey = {
@@ -110,11 +112,12 @@ export type IlBookBridge = {
 export function ilBookBridges(
   books: Record<BookId, BookRollup>,
   activity: WeekActivityView,
-  purchasedUsd: number,
+  cashFxUsd: number,
+  cashTurkeyUsd?: number,
 ): { ils: IlBookBridge; usd: IlBookBridge } {
-  const bought = roundMoney(purchasedUsd);
+  const bought = roundMoney(cashFxUsd);
   const fxIls = roundMoney(activity.fxIl.ils);
-  const turkey = roundMoney(activity.turkeyOutUsd.IL);
+  const turkey = roundMoney(cashTurkeyUsd ?? activity.turkeyOutUsd.IL);
   return {
     ils: {
       opening: books.IL_ILS.opening,
@@ -171,20 +174,36 @@ export function ilFxRate(purchasedUsd: number, amountIls: number): number | null
   return Number.isFinite(rate) && rate > 0 ? rate : null;
 }
 
-/** תצוגת חלון רכישת מט״ח: שער, יתרת שקל ויתרת דולר אחרי הרכישה. */
+/** תצוגת חלון רכישת מט״ח: שער, יתרת שקל ויתרת דולר אחרי הרכישה. רכישת IL חדשה אינה מוסיפה דולר לקופה. */
 export function cashFlowFxPurchasePreview(input: {
   availableIls: number;
   availableUsd: number;
   ilsAmount: number;
   usdReceived: number;
+  creditUsdToCash?: boolean;
 }): { rate: number | null; ilsAfter: number; usdAfter: number } {
   const ilsAmount = Number.isFinite(input.ilsAmount) && input.ilsAmount > 0 ? input.ilsAmount : 0;
   const usdReceived = Number.isFinite(input.usdReceived) && input.usdReceived > 0 ? input.usdReceived : 0;
+  const creditCash = input.creditUsdToCash !== false;
   return {
     rate: ilFxRate(usdReceived, ilsAmount),
     ilsAfter: roundMoney(input.availableIls - ilsAmount),
-    usdAfter: roundMoney(input.availableUsd + usdReceived),
+    usdAfter: roundMoney(input.availableUsd + (creditCash ? usdReceived : 0)),
   };
+}
+
+export function ilFxUsdEnteredCash(facts: WeekFacts): number {
+  return roundMoney(
+    uniqueById(facts.fx)
+      .filter((row) => row.track === "IL")
+      .reduce((sum, row) => sum + ilFxUsdInCash(row), 0),
+  );
+}
+
+export function ilTurkeyCashOutUsd(facts: WeekFacts): number {
+  return roundMoney(
+    uniqueById(facts.turkey).reduce((sum, move) => sum - ilTurkeyCashDelta(move, facts.fx), 0),
+  );
 }
 
 /** רכישת מט״ח PS: דולר = שקלים / שער. יתרה שלילית נשמרת. העברה לבנק מוצעת רק מיתרה חיובית. */
@@ -361,6 +380,51 @@ function currencyOf(raw: string): "USD" | "ILS" {
   return raw.trim().toUpperCase() === "USD" ? "USD" : "ILS";
 }
 
+export function fxUsdAmount(fx: Pick<SimpleFx, "usdReceived" | "ilsAmount" | "rate">): number {
+  return Number.isFinite(fx.usdReceived) && fx.usdReceived > 0
+    ? roundMoney(fx.usdReceived)
+    : roundMoney(usdFromIls(fx.ilsAmount, fx.rate) ?? 0);
+}
+
+/** דולר מרכישת IL שנכנס לקופת הדולר. רכישה ישנה נכנסה במלואה. רכישה חדשה נכנסת רק בסכום שהועבר לקופה. */
+export function ilFxUsdInCash(fx: SimpleFx): number {
+  const usd = fxUsdAmount(fx);
+  if (fx.track !== "IL" || !fx.allocationTracked) return usd;
+  return roundMoney(Math.min(usd, Math.max(0, fx.usdToCash ?? 0)));
+}
+
+/** חלק מהמט״ח ששויך להעברה וכבר נמצא בקופת הדולר. מט״ח IL חדש שלא הועבר לקופה אינו מחויב שוב. */
+export function ilAssignedFxAlreadyInCash(purchases: SimpleFx[], assignedFxUsd: number): number {
+  let remaining = roundMoney(Math.max(0, assignedFxUsd));
+  let inCash = 0;
+  for (const fx of purchases) {
+    if (fx.track !== "IL" || remaining <= 0.001) continue;
+    const usd = fxUsdAmount(fx);
+    const take = roundMoney(Math.min(usd, remaining));
+    remaining = roundMoney(Math.max(0, remaining - take));
+    if (!fx.allocationTracked) inCash = roundMoney(inCash + take);
+  }
+  if (remaining > 0.001) inCash = roundMoney(inCash + remaining);
+  return inCash;
+}
+
+export function ilTurkeyCashDelta(move: SimpleTurkey, purchases: SimpleFx[]): number {
+  const type = move.type.trim().toUpperCase();
+  const direction = type === "TRANSFER_TO_TURKEY" ? -1 : type === "TRANSFER_REVERSAL" ? 1 : 0;
+  if (direction === 0) return 0;
+  const amount = roundMoney(Math.abs(move.amount));
+  const source = turkeyBookSource(move.reference);
+  if (source !== "IL" || move.currency === "ILS") return roundMoney(amount * direction);
+  const fromUsd = move.metadata?.fromUsd;
+  const assignedFxUsd = move.metadata?.assignedFxUsd;
+  if (move.metadata?.commissionDeducted !== true || fromUsd == null || assignedFxUsd == null) {
+    return roundMoney(amount * direction);
+  }
+  const cashFx = ilAssignedFxAlreadyInCash(purchases, assignedFxUsd);
+  const cashOut = roundMoney(Math.max(0, fromUsd) + cashFx);
+  return cashOut === 0 ? 0 : roundMoney(cashOut * direction);
+}
+
 function applyDelta(rollups: Record<BookId, BookRollup>, book: BookId, delta: number) {
   if (!Number.isFinite(delta) || delta === 0) return;
   const row = rollups[book];
@@ -421,12 +485,9 @@ export function projectWeek(
     const track = fx.track === "IL" ? "IL" : "PS";
     const ilsBook: BookId = track === "PS" ? "PS_ILS" : "IL_ILS";
     const usdBook: BookId = track === "PS" ? "PS_USD" : "IL_USD";
-    const usd =
-      Number.isFinite(fx.usdReceived) && fx.usdReceived > 0
-        ? fx.usdReceived
-        : (usdFromIls(fx.ilsAmount, fx.rate) ?? 0);
+    const usd = fxUsdAmount(fx);
     applyDelta(books, ilsBook, -fx.ilsAmount);
-    applyDelta(books, usdBook, usd);
+    applyDelta(books, usdBook, track === "IL" ? ilFxUsdInCash(fx) : usd);
     fxPurchasedUsd[track] = roundMoney(fxPurchasedUsd[track] + usd);
     if (fx.commissionIls) applyDelta(books, ilsBook, -fx.commissionIls);
     if (fx.commissionUsd) applyDelta(books, usdBook, -fx.commissionUsd);
@@ -455,7 +516,7 @@ export function projectWeek(
         : move.currency === "ILS"
           ? "IL_ILS"
           : "IL_USD";
-    const amount = roundMoney(Math.abs(move.amount) * direction);
+    const amount = book === "IL_USD" ? ilTurkeyCashDelta(move, facts.fx) : roundMoney(Math.abs(move.amount) * direction);
     applyDelta(books, book, amount);
     turkeyMoved.push({ book, amount });
   }

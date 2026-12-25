@@ -53,6 +53,8 @@ function fxForJson(raw: Prisma.JsonValue | null): SimpleFx[] {
     remainderBankIls: Number(row.remainderBankIls) || 0,
     note: row.note ?? null,
     turkeyTransferId: row.turkeyTransferId ?? null,
+    allocationTracked: row.allocationTracked === true,
+    usdToCash: Number(row.usdToCash) || 0,
   }));
 }
 

@@ -35,6 +35,8 @@ function snapshot(): SimpleCashFlowSnapshot {
     receipts: projected.receipts,
     books: projected.books,
     fxPurchasedUsd: projected.fxPurchasedUsd,
+    fxCashUsd: { PS: projected.fxPurchasedUsd.PS, IL: projected.fxPurchasedUsd.IL },
+    ilTurkeyCashUsd: 0,
     turkeyUnsourced: projected.turkeyUnsourced,
     empty: false,
     revision: "qa",

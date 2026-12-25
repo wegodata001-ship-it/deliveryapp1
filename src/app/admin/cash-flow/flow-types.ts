@@ -69,6 +69,10 @@ export type FxPurchaseRecord = {
   remainderBankAccountId?: string;
   /** העברת טורקיה ששייכה את הדולרים שנרכשו. ריק = עדיין ממתין להעברה. */
   turkeyTransferId?: string;
+  /** רכישת IL חדשה: הדולרים נשארים ברכישות זמינות עד שיועברו לקופה או לטורקיה. */
+  allocationTracked?: boolean;
+  /** דולרים מהרכישה שהועברו בפועל לקופת הדולר. */
+  usdToCash?: number;
 };
 
 export type FxProfitLossHistoryRow = {

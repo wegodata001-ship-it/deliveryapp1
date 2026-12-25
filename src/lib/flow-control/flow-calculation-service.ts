@@ -953,6 +953,8 @@ export function parseFxPurchasesJson(raw: unknown): FxPurchaseRecord[] {
       note: o.note != null ? String(o.note) : undefined,
       createdAt: String(o.createdAt ?? new Date().toISOString()),
       turkeyTransferId: o.turkeyTransferId != null ? String(o.turkeyTransferId) : undefined,
+      allocationTracked: o.allocationTracked === true,
+      usdToCash: Number.isFinite(Number(o.usdToCash)) ? Number(o.usdToCash) : undefined,
     });
   }
   return out;

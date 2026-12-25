@@ -17,6 +17,8 @@ import {
   describeWeekActivity,
   emptyTurkeySettlement,
   ilFxRate,
+  ilFxUsdEnteredCash,
+  ilTurkeyCashOutUsd,
   movementCharge,
   movementWithinBalance,
   movementRevision,
@@ -58,6 +60,8 @@ export type SimpleCashFlowSnapshot = {
   receipts: ReceiptCards;
   books: Record<BookId, BookRollup>;
   fxPurchasedUsd: { PS: number; IL: number };
+  fxCashUsd: { PS: number; IL: number };
+  ilTurkeyCashUsd: number;
   turkeyUnsourced: number;
   empty: boolean;
   revision: string;
@@ -200,6 +204,8 @@ export async function loadSimpleCashFlowRangeAction(
         receipts: current.receipts,
         books: current.books,
         fxPurchasedUsd: current.fxPurchasedUsd,
+        fxCashUsd: { PS: current.fxPurchasedUsd.PS, IL: ilFxUsdEnteredCash(fact) },
+        ilTurkeyCashUsd: ilTurkeyCashOutUsd(fact),
         turkeyUnsourced: current.turkeyUnsourced,
         empty: !weekHasActivity(fact, ordersUsd),
         revision: movementRevision(fact, ordersUsd),

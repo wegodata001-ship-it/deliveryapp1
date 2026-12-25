@@ -39,6 +39,10 @@ export type WorkSideDraft = {
   turkeyUsdManual: boolean;
   fxTransferUsd: number;
   fxTransferUsdManual: boolean;
+  fxToCashUsd: number;
+  fxTrackedUsd?: number;
+  assignedTrackedFxUsd?: number;
+  fxSavedToCashUsd?: number;
   transferUsd: number;
   transferIls: number;
   cashOutUsd: number;
@@ -85,6 +89,7 @@ export function emptyWorkSideDraft(): WorkSideDraft {
     turkeyUsdManual: false,
     fxTransferUsd: 0,
     fxTransferUsdManual: false,
+    fxToCashUsd: 0,
     transferUsd: 0,
     transferIls: 0,
     cashOutUsd: 0,
@@ -144,8 +149,29 @@ export function purchaseRateFromDraft(
   return draft.fxRate > 0 ? parseWorkRate(String(draft.fxRate)) : 0;
 }
 
-export function pendingFxUsd(draft: Pick<WorkSideDraft, "fxUsd" | "fxIls" | "fxRate" | "assignedFxUsd">, side: "PS" | "IL"): number {
+export function pendingFxUsd(
+  draft: Pick<WorkSideDraft, "fxUsd" | "fxIls" | "fxRate" | "assignedFxUsd" | "fxTrackedUsd" | "assignedTrackedFxUsd" | "fxSavedToCashUsd">,
+  side: "PS" | "IL",
+): number {
+  if (side === "IL" && draft.fxTrackedUsd != null) {
+    return roundMoney(
+      Math.max(
+        0,
+        roundMoney(draft.fxTrackedUsd) - roundMoney(draft.assignedTrackedFxUsd ?? 0) - roundMoney(draft.fxSavedToCashUsd ?? 0),
+      ),
+    );
+  }
   return roundMoney(Math.max(0, purchasedUsdFromDraft(draft, side) - roundMoney(draft.assignedFxUsd ?? 0)));
+}
+
+export function selectedFxToCashUsd(
+  draft: Pick<WorkSideDraft, "fxUsd" | "fxIls" | "fxRate" | "assignedFxUsd" | "fxTransferUsd" | "fxTransferUsdManual" | "fxToCashUsd" | "fxTrackedUsd" | "assignedTrackedFxUsd">,
+  side: "PS" | "IL",
+): number {
+  if (side !== "IL" || draft.fxTrackedUsd == null) return 0;
+  const selected = selectedFxUsd(draft, side);
+  const pool = pendingFxUsd(draft, side);
+  return roundMoney(Math.min(Math.max(0, pool - selected), Math.max(0, draft.fxToCashUsd ?? 0)));
 }
 
 export function pendingCommissionUsd(
@@ -350,16 +376,19 @@ export function planWorkSide(
   const autoTurkeyUsd = turkeyTransferUsd(draft.fromUsd, selectedPurchasedUsd, deductedFee, draft.commissionInTurkey);
   const turkeyUsd = draft.turkeyUsdManual ? roundMoney(Math.max(0, draft.turkeyUsd)) : autoTurkeyUsd;
   const feeLeavesCash = draft.commissionInTurkey ? 0 : deductedFee;
-  const usdIn = side === "IL" ? roundMoney(draft.transferUsd) : 0;
-  const usdOut =
-    turkeyUsd + feeLeavesCash + (side === "PS" ? roundMoney(draft.transferUsd + draft.cashOutUsd) : 0);
+  const fxToCash = selectedFxToCashUsd(draft, side);
+  const trackedIl = side === "IL" && draft.fxTrackedUsd != null;
+  const usdIn = side === "IL" ? roundMoney(draft.transferUsd + fxToCash) : 0;
+  const usdOut = trackedIl
+    ? roundMoney(draft.fromUsd + feeLeavesCash)
+    : turkeyUsd + feeLeavesCash + (side === "PS" ? roundMoney(draft.transferUsd + draft.cashOutUsd) : 0);
   const ilsIn =
     (side === "IL" ? roundMoney(draft.transferIls) : 0) + (commissionIls < 0 ? -commissionIls : 0);
   const ilsOut =
     roundMoney(draft.fxIls) +
     (side === "PS" ? roundMoney(draft.transferIls + draft.cashOutIls) : 0) +
     (commissionIls > 0 ? commissionIls : 0);
-  const usdAfter = roundMoney(available.usd + usdIn + pendingPurchasedUsd - usdOut);
+  const usdAfter = roundMoney(available.usd + usdIn + (trackedIl ? 0 : pendingPurchasedUsd) - usdOut);
   const ilsAfter = roundMoney(available.ils + ilsIn - ilsOut);
   return {
     purchasedUsd,
@@ -423,8 +452,9 @@ export function restoreAvailableBeforeSavedWork(
   const transferUsd = incoming?.transferUsd ?? saved.transferUsd;
   const transferIls = incoming?.transferIls ?? saved.transferIls;
   const commissionIls = signedCommissionIls(saved);
+  const trackedIl = saved.fxTrackedUsd != null;
   return {
-    usd: roundMoney(closing.usd - transferUsd - pendingPurchasedUsd + feeRestore),
+    usd: roundMoney(closing.usd - transferUsd - (trackedIl ? 0 : pendingPurchasedUsd) + feeRestore),
     ils: roundMoney(closing.ils - transferIls + saved.fxIls + commissionIls),
   };
 }
@@ -517,8 +547,9 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
   const ilAssignedCommissionUsd = assignedCommissionUsd(facts.turkey, "IL", ilTurkeyUsd, ilCommissionUsd);
   const psAssignedFxUsd = assignedPurchasedUsd(psFx, facts.turkey, "PS", psTurkeyUsd, psAssignedCommissionUsd);
   const ilAssignedFxUsd = assignedPurchasedUsd(ilFx, facts.turkey, "IL", ilTurkeyUsd, ilAssignedCommissionUsd);
+  const ilTracked = ilFxUsage(ilFx, ilAssignedFxUsd);
   const psPendingTurkeyUsd = roundMoney(Math.max(0, psFxUsd - psAssignedFxUsd));
-  const ilPendingTurkeyUsd = roundMoney(Math.max(0, ilFxUsd - ilAssignedFxUsd));
+  const ilPendingTurkeyUsd = ilTracked.trackedPurchased > 0 ? ilTracked.pending : roundMoney(Math.max(0, ilFxUsd - ilAssignedFxUsd));
 
   return {
     weekRate,
@@ -565,6 +596,10 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
       turkeyUsd: ilTurkeyUsd,
       turkeyUsdManual: false,
       fxTransferUsd: ilPendingTurkeyUsd,
+      fxToCashUsd: 0,
+      fxTrackedUsd: ilTracked.trackedPurchased > 0 ? ilTracked.trackedPurchased : undefined,
+      assignedTrackedFxUsd: ilTracked.trackedAssigned,
+      fxSavedToCashUsd: ilTracked.savedToCash,
       fxTransferUsdManual: false,
       commissionInTurkey: ilCommissionInTurkey,
       fxId: firstId(ilFx),
@@ -572,6 +607,32 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
       turkeyId: firstId(ilTurkey),
       savedTurkeyUsd: ilTurkeyUsd,
     },
+  };
+}
+
+export function ilFxUsage(
+  purchases: WeekFacts["fx"],
+  assignedFxUsd: number,
+): { trackedPurchased: number; trackedAssigned: number; savedToCash: number; pending: number } {
+  let remainingAssigned = roundMoney(Math.max(0, assignedFxUsd));
+  let trackedPurchased = 0;
+  let trackedAssigned = 0;
+  let trackedToCash = 0;
+  for (const row of purchases) {
+    if (row.track !== "IL") continue;
+    const usd = fxPurchaseUsd(row);
+    const take = roundMoney(Math.min(usd, remainingAssigned));
+    remainingAssigned = roundMoney(Math.max(0, remainingAssigned - take));
+    if (!row.allocationTracked) continue;
+    trackedPurchased = roundMoney(trackedPurchased + usd);
+    trackedAssigned = roundMoney(trackedAssigned + take);
+    trackedToCash = roundMoney(trackedToCash + Math.min(Math.max(0, row.usdToCash ?? 0), Math.max(0, usd - take)));
+  }
+  return {
+    trackedPurchased,
+    trackedAssigned,
+    savedToCash: trackedToCash,
+    pending: roundMoney(Math.max(0, trackedPurchased - trackedAssigned - trackedToCash)),
   };
 }
 

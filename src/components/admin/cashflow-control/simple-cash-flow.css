@@ -1289,7 +1289,15 @@
   gap: 8px;
 }
 
-.scf-history__kpis > div {
+.scf-history-icon {
+  font-style: normal;
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.scf-history__kpis > div,
+.scf-history__kpis > button {
   min-width: 140px;
   padding: 8px 10px;
   border: 1px solid #e1e6ec;
@@ -1309,6 +1317,19 @@
 .scf-history__kpis strong {
   color: #193451;
   font-size: 16px;
+}
+
+.scf-history__kpis .is-debt,
+.scf-history__table .is-debt { color: #b91c1c; font-weight: 800; }
+.scf-history__kpis .is-credit,
+.scf-history__table .is-credit { color: #15803d; font-weight: 800; }
+.scf-history__kpis .is-balanced,
+.scf-history__table .is-balanced { color: #2563eb; font-weight: 800; }
+
+.scf-history__kpis > button {
+  cursor: pointer;
+  text-align: start;
+  color: inherit;
 }
 
 .scf-history__filters select,

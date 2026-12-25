@@ -698,6 +698,8 @@ describe("work screen plan", () => {
     assert.match(persist, /fxPurchaseIdsFullyConsumed/);
     assert.match(screen, /רכישות מט״ח זמינות בדולר/);
     assert.match(screen, /כמה להעביר מרכישת מט״ח\?/);
+    assert.match(screen, /כמה להעביר לקופת דולר IL\?/);
+    assert.doesNotMatch(screen, /סה״כ שקל IL/);
     assert.match(screen, /סה״כ העברה לטורקיה בדולר/);
     assert.match(screen, /עמלה IL בדולר/);
     assert.match(screen, /saveGate/);

@@ -12,6 +12,8 @@ import {
 import {
   COMMISSION_NOTE,
   TRANSFER_NOTE,
+  ilFxUsdInCash,
+  ilTurkeyCashDelta,
   projectWeek,
   roundMoney,
   turkeyBookSource,
@@ -473,7 +475,7 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
     const track = fx.track === "IL" ? "IL" : "PS";
     const ilsBook: BookId = track === "PS" ? "PS_ILS" : "IL_ILS";
     const usdBook: BookId = track === "PS" ? "PS_USD" : "IL_USD";
-    const usd = fxUsd(fx);
+    const usd = bookId === "IL_USD" ? ilFxUsdInCash(fx) : fxUsd(fx);
     if (bookId === ilsBook) {
       pushMove(lines, {
         id: `${week}:fx-ils:${fx.id}`,
@@ -486,11 +488,11 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
         user: "",
       });
     }
-    if (bookId === usdBook) {
+    if (bookId === usdBook && usd !== 0) {
       pushMove(lines, {
         id: `${week}:fx-usd:${fx.id}`,
         week,
-        label: "דולר מרכישת מט״ח",
+        label: "מט״ח שהועבר לקופה",
         detail: `שער ${fx.rate}`,
         effect: usd,
         currency: "USD",
@@ -552,12 +554,13 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
           ? "IL_ILS"
           : "IL_USD";
     if (book !== bookId) continue;
+    const effect = book === "IL_USD" ? ilTurkeyCashDelta(move, facts.fx) : Math.abs(move.amount) * direction;
     pushMove(lines, {
       id: `${week}:tr:${move.id}`,
       week,
       label: direction < 0 ? "העברה לטורקיה" : "ביטול העברה לטורקיה",
       detail: move.reference ?? source,
-      effect: Math.abs(move.amount) * direction,
+      effect,
       currency: move.currency,
       when: "",
       user: "",
