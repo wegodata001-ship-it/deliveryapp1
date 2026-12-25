@@ -15,7 +15,7 @@ import {
   type SimpleCashFlowRange,
   type SimpleCashFlowSnapshot,
 } from "@/app/admin/cash-flow/simple-cash-flow-action";
-import { cashFlowFxPurchasePreview, ilBankIlsReceipts, ilBookBridges, ilFxRate, ilIlsBankBreakdown, movementWithinBalance, psUsdTransferUsd, roundMoney, turkeySettlementTone, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
+import { cashFlowFxPurchasePreview, ilBankIlsReceipts, ilBookBridges, ilFxRate, ilIlsBankBreakdown, movementWithinBalance, proposedPsBankTransferIls, psFxPurchaseQuote, psUsdTransferUsd, roundMoney, turkeySettlementTone, usdFromIls, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
 import {
   amountText,
   availableBeforeWork,
@@ -99,6 +99,7 @@ export function CashflowControlScreen({
   const [fxBuy, setFxBuy] = useState<{ week: string; side: Side } | null>(null);
   const [fxUsd, setFxUsd] = useState("");
   const [fxIls, setFxIls] = useState("");
+  const [fxRate, setFxRate] = useState("");
   const saveGate = useRef(false);
   const preserveFromUsd = useRef<{ ps?: string; il?: string } | null>(null);
   const [drillStack, setDrillStack] = useState<DrillStackItem[]>([]);
@@ -118,6 +119,9 @@ export function CashflowControlScreen({
     setWorkCancel(false);
     setDrillStack([]);
     setFxBuy(null);
+    setFxUsd("");
+    setFxIls("");
+    setFxRate("");
   }, [workCountry]);
 
   const years = useMemo(() => yearOptions(toWeek), [toWeek]);
@@ -178,7 +182,7 @@ export function CashflowControlScreen({
     if (formKey(workPs, workIl) !== workBaseline) return;
     const row = range.weeks.find((item) => item.week === workWeek);
     if (!row) return;
-    const ps = formFromDraft(row.work.ps);
+    const ps = proposePsBankTransfer(formFromDraft(row.work.ps), row);
     const il = formFromDraft(row.work.il);
     const kept = preserveFromUsd.current;
     if (kept?.ps != null) ps.fromUsd = kept.ps;
@@ -268,7 +272,7 @@ export function CashflowControlScreen({
     rememberPlace();
     setPickOpen(false);
     const row = range?.weeks.find((item) => item.week === week);
-    const ps = row ? formFromDraft(row.work.ps) : EMPTY_FORM;
+    const ps = row ? proposePsBankTransfer(formFromDraft(row.work.ps), row) : EMPTY_FORM;
     const il = row ? formFromDraft(row.work.il) : EMPTY_FORM;
     setWorkWeek(week);
     setWorkPs(ps);
@@ -491,10 +495,16 @@ export function CashflowControlScreen({
     let revision = target.revision;
     let snapshot: SimpleCashFlowSnapshot | undefined;
     const fxIls = positive(form.fxIls);
-    const fxUsd = positive(form.fxUsd);
-    const fxRate = fxUsd != null && fxIls != null ? ilFxRate(fxUsd, fxIls) : null;
-    if ((form.fxIls.trim() || form.fxUsd.trim()) && (fxIls == null || fxUsd == null || fxRate == null)) {
-      setMessage("רכישת מט\"ח דורשת סכום שקלים וסכום דולרים גדולים מאפס");
+    const enteredRate = parseWorkRate(form.fxRate);
+    const fxUsd = side === "PS" ? (fxIls != null && enteredRate > 0 ? usdFromIls(fxIls, enteredRate) : null) : positive(form.fxUsd);
+    const fxRate = side === "PS" ? (enteredRate > 0 ? enteredRate : null) : fxUsd != null && fxIls != null ? ilFxRate(fxUsd, fxIls) : null;
+    const fxStarted = side === "PS" ? form.fxIls.trim() !== "" || form.fxRate.trim() !== "" : form.fxIls.trim() !== "" || form.fxUsd.trim() !== "";
+    if (fxStarted && (fxIls == null || fxUsd == null || fxRate == null)) {
+      setMessage(
+        side === "PS"
+          ? "רכישת מט\"ח דורשת סכום שקלים ושער רכישה גדולים מאפס"
+          : "רכישת מט\"ח דורשת סכום שקלים וסכום דולרים גדולים מאפס",
+      );
       setMessageError(true);
       return false;
     }
@@ -855,24 +865,42 @@ export function CashflowControlScreen({
           side={fxBuy.side}
           usd={fxUsd}
           ils={fxIls}
+          rate={fxRate}
           setUsd={setFxUsd}
           setIls={setFxIls}
+          setRate={setFxRate}
+          turkeyBaseUsd={fxTurkeyBaseUsd(range.weeks.find((item) => item.week === fxBuy.week) ?? null, fxBuy.side, workWeek === fxBuy.week ? workPs : null)}
           saving={saving != null || workSaving}
           error={messageError ? message : ""}
           onClose={() => setFxBuy(null)}
           onSave={() => {
             const row = range.weeks.find((item) => item.week === fxBuy.week);
             if (!row) return;
-            void saveSide(fxBuy.side, row, {
+            const side = fxBuy.side;
+            const quote =
+              side === "PS"
+                ? psFxPurchaseQuote({
+                    availableIls: row.books.PS_ILS.closing,
+                    availableUsd: row.books.PS_USD.closing,
+                    ilsAmount: positive(fxIls) ?? 0,
+                    rate: parseWorkRate(fxRate),
+                  })
+                : null;
+            void saveSide(side, row, {
               ...EMPTY_FORM,
               fxUsd,
               fxIls,
+              fxRate,
             }).then((ok) => {
-              if (ok) {
-                setFxBuy(null);
-                setFxUsd("");
-                setFxIls("");
+              if (!ok) return;
+              if (side === "PS" && quote && workWeek === row.week) {
+                const nextBank = proposedPsBankTransferIls(row.work.ps.transferIls, quote.ilsAfter);
+                setWorkPs((current) => ({ ...current, transferIls: amountText(nextBank) }));
               }
+              setFxBuy(null);
+              setFxUsd("");
+              setFxIls("");
+              setFxRate("");
             });
           }}
         />
@@ -931,6 +959,7 @@ export function CashflowControlScreen({
             setFxBuy({ week: workWeek, side });
             setFxUsd("");
             setFxIls("");
+            setFxRate("");
             setMessage("");
           }}
           ilFxPreview={
@@ -940,7 +969,10 @@ export function CashflowControlScreen({
           }
           psFxPreview={
             fxBuy?.side === "PS" && fxBuy.week === workWeek
-              ? { ils: positive(fxIls) ?? 0, usd: positive(fxUsd) ?? 0 }
+              ? {
+                  ils: positive(fxIls) ?? 0,
+                  usd: usdFromIls(positive(fxIls) ?? 0, parseWorkRate(fxRate)) ?? 0,
+                }
               : null
           }
         />
@@ -954,8 +986,11 @@ function FxPurchaseDialog({
   side,
   usd,
   ils,
+  rate,
   setUsd,
   setIls,
+  setRate,
+  turkeyBaseUsd,
   saving,
   error,
   onClose,
@@ -965,8 +1000,11 @@ function FxPurchaseDialog({
   side: Side;
   usd: string;
   ils: string;
+  rate: string;
   setUsd: (value: string) => void;
   setIls: (value: string) => void;
+  setRate: (value: string) => void;
+  turkeyBaseUsd: number;
   saving: boolean;
   error: string;
   onClose: () => void;
@@ -975,12 +1013,27 @@ function FxPurchaseDialog({
   if (!row) return null;
   const availableIls = side === "IL" ? row.books.IL_ILS.closing : row.books.PS_ILS.closing;
   const availableUsd = side === "IL" ? row.books.IL_USD.closing : row.books.PS_USD.closing;
-  const preview = cashFlowFxPurchasePreview({
-    availableIls,
-    availableUsd,
-    ilsAmount: positive(ils) ?? 0,
-    usdReceived: positive(usd) ?? 0,
-  });
+  const psQuote =
+    side === "PS"
+      ? psFxPurchaseQuote({
+          availableIls,
+          availableUsd,
+          ilsAmount: positive(ils) ?? 0,
+          rate: parseWorkRate(rate),
+        })
+      : null;
+  const ilPreview =
+    side === "IL"
+      ? cashFlowFxPurchasePreview({
+          availableIls,
+          availableUsd,
+          ilsAmount: positive(ils) ?? 0,
+          usdReceived: positive(usd) ?? 0,
+        })
+      : null;
+  const ilsAfter = psQuote?.ilsAfter ?? ilPreview?.ilsAfter ?? availableIls;
+  const purchasedUsd = psQuote?.purchasedUsd ?? positive(usd) ?? 0;
+  const turkeyUsd = roundMoney(turkeyBaseUsd + (side === "PS" ? purchasedUsd : 0));
   return (
     <div
       className="scf-dialog scf-dialog--front"
@@ -1004,18 +1057,32 @@ function FxPurchaseDialog({
           סכום השקלים לרכישה
           <input autoFocus inputMode="decimal" value={ils} onChange={(event) => setIls(event.target.value)} disabled={saving} />
         </label>
-        <label>
-          סכום הדולרים שנרכש בפועל
-          <input inputMode="decimal" value={usd} onChange={(event) => setUsd(event.target.value)} disabled={saving} />
-        </label>
-        <p>שער רכישת דולר: {preview.rate != null ? preview.rate.toFixed(4) : "—"}</p>
-        <p className={preview.ilsAfter < 0 ? "is-debt" : ""}>
-          יתרת שקלים לאחר הרכישה: {money(preview.ilsAfter, "ILS")}
-        </p>
-        {preview.ilsAfter < 0 ? (
-          <p className="scf-fx__note">הרכישה תגדיל את יתרת החובה בקופה</p>
-        ) : null}
-        <p>יתרת דולרים לאחר הרכישה: {money(preview.usdAfter, "USD")}</p>
+        {side === "PS" ? (
+          <label>
+            שער רכישת מט״ח
+            <input inputMode="decimal" value={rate} onChange={(event) => setRate(event.target.value)} disabled={saving} />
+          </label>
+        ) : (
+          <label>
+            סכום הדולרים שנרכש בפועל
+            <input inputMode="decimal" value={usd} onChange={(event) => setUsd(event.target.value)} disabled={saving} />
+          </label>
+        )}
+        {side === "PS" ? (
+          <p>סכום הדולרים שנרכש: {psQuote && psQuote.purchasedUsd > 0 ? money(psQuote.purchasedUsd, "USD") : "—"}</p>
+        ) : (
+          <p>שער רכישת דולר: {ilPreview?.rate != null ? ilPreview.rate.toFixed(4) : "—"}</p>
+        )}
+        <p className={ilsAfter < 0 ? "is-debt" : ""}>יתרת שקלים לאחר הרכישה: {money(ilsAfter, "ILS")}</p>
+        {ilsAfter < 0 ? <p className="scf-fx__note">הרכישה תגדיל את יתרת החובה בקופה</p> : null}
+        {side === "PS" ? (
+          <>
+            <p>העברה מוצעת לטורקיה: {purchasedUsd > 0 ? money(turkeyUsd, "USD") : "—"}</p>
+            <p>העברה מוצעת לבנק: {money(psQuote?.proposedBankIls ?? 0, "ILS")}</p>
+          </>
+        ) : (
+          <p>יתרת דולרים לאחר הרכישה: {money(ilPreview?.usdAfter ?? availableUsd, "USD")}</p>
+        )}
         {error ? <p className="is-debt">{error}</p> : null}
         <div className="scf-fx__actions">
           <button type="submit" className="scf-btn scf-btn--save" disabled={saving}>
@@ -1518,6 +1585,24 @@ function money(n: number, currency: "USD" | "ILS"): string {
 
 function formDirty(form: FormState): boolean {
   return Object.values(form).some((value) => value.trim() !== "");
+}
+
+function proposePsBankTransfer(form: FormState, row: SimpleCashFlowSnapshot): FormState {
+  if (parseWorkAmount(form.transferIls) > 0) return form;
+  if (!(row.work.ps.fxIls > 0) || !(row.books.PS_ILS.closing > 0.005)) return form;
+  return { ...form, transferIls: amountText(row.books.PS_ILS.closing) };
+}
+
+function fxTurkeyBaseUsd(row: SimpleCashFlowSnapshot | null, side: Side, ps: FormState | null): number {
+  if (!row || side !== "PS") return 0;
+  if (!ps) return row.work.ps.pendingTurkeyUsd;
+  const draft = {
+    ...draftFromForm(ps, "PS"),
+    assignedFxUsd: row.work.ps.assignedFxUsd,
+    assignedCommissionUsd: row.work.ps.assignedCommissionUsd,
+    commissionInTurkey: row.work.ps.commissionInTurkey,
+  };
+  return planWorkSide({ usd: 0, ils: 0 }, draft, "PS").turkeyUsd;
 }
 
 function applySavedFxFields(form: FormState, saved: FormState): FormState {

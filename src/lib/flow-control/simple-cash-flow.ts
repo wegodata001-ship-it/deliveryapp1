@@ -185,6 +185,39 @@ export function cashFlowFxPurchasePreview(input: {
   };
 }
 
+/** רכישת מט״ח PS: דולר = שקלים / שער. יתרה שלילית נשמרת. העברה לבנק מוצעת רק מיתרה חיובית. */
+export function psFxPurchaseQuote(input: {
+  availableIls: number;
+  availableUsd: number;
+  ilsAmount: number;
+  rate: number;
+}): {
+  rate: number | null;
+  purchasedUsd: number;
+  ilsAfter: number;
+  usdAfter: number;
+  proposedBankIls: number;
+} {
+  const ilsAmount = Number.isFinite(input.ilsAmount) && input.ilsAmount > 0 ? input.ilsAmount : 0;
+  const rate = Number.isFinite(input.rate) && input.rate > 0 ? Math.round(input.rate * 10000) / 10000 : 0;
+  const purchasedUsd = rate > 0 && ilsAmount > 0 ? roundMoney(ilsAmount / rate) : 0;
+  const ilsAfter = roundMoney(input.availableIls - ilsAmount);
+  return {
+    rate: rate > 0 ? rate : null,
+    purchasedUsd,
+    ilsAfter,
+    usdAfter: roundMoney(input.availableUsd + purchasedUsd),
+    proposedBankIls: ilsAfter > 0.005 ? ilsAfter : 0,
+  };
+}
+
+/** סכום ההעברה לבנק אחרי רכישה: יתרה שלילית לא מוסיפה העברה, והעברה שכבר נשמרה לא נמחקת. */
+export function proposedPsBankTransferIls(savedBankIls: number, ilsAfterPurchase: number): number {
+  const saved = Number.isFinite(savedBankIls) && savedBankIls > 0 ? roundMoney(savedBankIls) : 0;
+  const leftover = Number.isFinite(ilsAfterPurchase) && ilsAfterPurchase > 0.005 ? roundMoney(ilsAfterPurchase) : 0;
+  return roundMoney(saved + leftover);
+}
+
 export type TurkeySettlement = {
   ordersUsd: number;
   psUsd: number;

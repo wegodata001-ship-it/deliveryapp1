@@ -261,15 +261,28 @@ export async function saveSimpleFxAction(input: {
   }
   const wk = input.week.trim();
   if (!getAhWeekRange(wk)) return { ok: false, error: "שבוע לא תקין" };
-  const purchasedUsd = input.purchasedUsd;
   if (!Number.isFinite(input.ilsAmount) || input.ilsAmount <= 0) {
     return { ok: false, error: "יש להזין סכום שקלים לרכישה" };
   }
-  if (purchasedUsd == null || !Number.isFinite(purchasedUsd) || purchasedUsd <= 0) {
-    return { ok: false, error: "יש להזין סכום דולרים שנרכשו בפועל" };
+  let purchasedUsd = input.purchasedUsd;
+  let rate = input.rate;
+  if (input.track === "PS") {
+    if (!Number.isFinite(rate) || rate <= 0) {
+      return { ok: false, error: "יש להזין שער רכישת מט\"ח" };
+    }
+    rate = Math.round(rate * 10000) / 10000;
+    purchasedUsd = roundMoney(input.ilsAmount / rate);
+  } else {
+    if (purchasedUsd == null || !Number.isFinite(purchasedUsd) || purchasedUsd <= 0) {
+      return { ok: false, error: "יש להזין סכום דולרים שנרכשו בפועל" };
+    }
+    const computed = ilFxRate(purchasedUsd, input.ilsAmount);
+    if (computed == null || computed <= 0) return { ok: false, error: "לא ניתן לחשב את שער הרכישה מהסכומים שהוזנו" };
+    rate = computed;
   }
-  const rate = ilFxRate(purchasedUsd, input.ilsAmount);
-  if (rate == null || rate <= 0) return { ok: false, error: "לא ניתן לחשב את שער הרכישה מהסכומים שהוזנו" };
+  if (purchasedUsd == null || !Number.isFinite(purchasedUsd) || purchasedUsd <= 0) {
+    return { ok: false, error: "לא ניתן לחשב את סכום הדולרים שנרכש" };
+  }
   const loaded = await loadSimpleCashFlowRangeAction(wk, wk, input.workCountry);
   const row = loaded.ok ? loaded.data.weeks[0] : null;
   if (!loaded.ok || !row) return { ok: false, error: loaded.ok ? "לא ניתן לחשב את השבוע" : loaded.error };
