@@ -35,4 +35,21 @@ describe("payment method currency rules", () => {
       null,
     );
   });
+
+  it("does not treat a converted shekel credit or check as a dollar payment", () => {
+    assert.equal(
+      firstUsdCreditOrCheckLineError([
+        { paymentMethod: "CREDIT", usdPaymentMethod: "CREDIT", usdAmount: "" },
+        { paymentMethod: "CHECK", usdPaymentMethod: "CHECK", usdAmount: 0 },
+      ]),
+      null,
+    );
+    assert.equal(
+      firstUsdCreditOrCheckLineError([
+        { paymentMethod: "CASH", usdPaymentMethod: "CASH", usdAmount: 1000 },
+        { paymentMethod: "CREDIT", usdPaymentMethod: "CREDIT", usdAmount: "" },
+      ]),
+      null,
+    );
+  });
 });

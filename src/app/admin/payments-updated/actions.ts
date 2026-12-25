@@ -642,6 +642,7 @@ export async function savePaymentUpdatedAction(
       intakeOrdersForPlan = applyIntentOrderChangesToIntakeOrders(
         intakeOrdersResult.orders,
         plan.orderChanges,
+        rateN,
       );
       plannedMethods = buildIntakeBreakdownPlan(intakeOrdersForPlan, form.includedOrderIds);
     }

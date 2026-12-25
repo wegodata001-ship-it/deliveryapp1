@@ -1,5 +1,6 @@
 import { COMPOSITE_PM, paymentMethodBucketKey, PAYMENT_BUCKET_LABELS, type OrderBreakdownLineInput, type PaymentBucketKey } from "@/lib/payment-breakdown-shared";
 import { roundMoney2, type OrderBreakdownMethodRow, type PaymentIntakeOrderRow } from "@/lib/payment-intake";
+import { paymentMethodRequiresIlsOnly } from "@/lib/payment-updated";
 import type { PaymentIntakeCustomerPaymentRow } from "@/lib/payment-intake-customer-kpi";
 import {
   aggregateCapturedPaymentsByMethodCurrency,
@@ -180,10 +181,14 @@ export function buildAdjustedBreakdownForOrder(params: {
   moveUsd: number;
   sourceCurrency?: PaymentBalanceCurrency | null;
   moveNative?: number | null;
+  exchangeRate?: number | null;
+  /** Exact original ILS amount when the target method is shekel-only. */
+  targetNative?: number | null;
 }): OrderBreakdownLineInput[] {
   const fromBucket = paymentMethodBucketKey(params.fromMethod);
   const sourceCurrency = params.sourceCurrency ?? "USD";
-  const rateN = Number((params.order.rate || "").replace(",", "."));
+  const rateFromParam = params.exchangeRate && params.exchangeRate > 0 ? params.exchangeRate : 0;
+  const rateN = rateFromParam || Number((params.order.rate || "").replace(",", ".")) || 0;
   const moveNativeTarget =
     params.moveNative != null && params.moveNative > 0
       ? roundMoney2(params.moveNative)
@@ -228,28 +233,42 @@ export function buildAdjustedBreakdownForOrder(params: {
     throw new Error("לא נמצאה יתרה מספקת להעברה באותו אמצעי תשלום ומטבע");
   }
 
-  const targetCurrency = sourceCurrency;
-  for (const [currency, addNative] of additions) {
-    if (addNative <= EPS) continue;
-    const existingTarget = rows.find((row) => row.paymentMethod === params.toMethod && row.currency === currency);
+  const takenUsd = roundMoney2(params.moveUsd);
+  const takenNative = [...additions.values()].reduce((sum, amount) => roundMoney2(sum + amount), 0);
+  const ilsOnlyTarget = paymentMethodRequiresIlsOnly(params.toMethod);
+  const targetCurrency: "USD" | "ILS" = ilsOnlyTarget ? "ILS" : sourceCurrency;
+  let addNative = takenNative;
+  if (params.targetNative != null && params.targetNative > 0) {
+    addNative = roundMoney2(params.targetNative);
+  } else if (targetCurrency !== sourceCurrency) {
+    if (!(rateN > 0)) {
+      throw new Error("נדרש שער דולר להמרת אשראי או צ׳ק לשקלים");
+    }
+    addNative =
+      sourceCurrency === "USD" && targetCurrency === "ILS"
+        ? roundMoney2(takenUsd * rateN)
+        : roundMoney2(takenNative / rateN);
+  }
+  if (addNative > EPS) {
+    const existingTarget = rows.find(
+      (row) =>
+        paymentMethodBucketKey(row.paymentMethod) === paymentMethodBucketKey(params.toMethod) &&
+        row.currency === targetCurrency,
+    );
     if (existingTarget) {
       existingTarget.plannedNative = roundMoney2(existingTarget.plannedNative + addNative);
       existingTarget.remainingNative = roundMoney2(existingTarget.remainingNative + addNative);
-      if (currency === "ILS" && rateN > 0) {
-        existingTarget.remainingUsd = roundMoney2(existingTarget.remainingUsd + addNative / rateN);
-      } else {
-        existingTarget.remainingUsd = roundMoney2(existingTarget.remainingUsd + addNative);
-      }
-      continue;
+      existingTarget.remainingUsd = roundMoney2(existingTarget.remainingUsd + takenUsd);
+    } else {
+      rows.push({
+        paymentMethod: params.toMethod,
+        currency: targetCurrency,
+        plannedNative: addNative,
+        paidNative: 0,
+        remainingNative: addNative,
+        remainingUsd: takenUsd,
+      });
     }
-    rows.push({
-      paymentMethod: params.toMethod,
-      currency: targetCurrency,
-      plannedNative: addNative,
-      paidNative: 0,
-      remainingNative: addNative,
-      remainingUsd: currency === "ILS" && rateN > 0 ? roundMoney2(addNative / rateN) : addNative,
-    });
   }
 
   return rows
@@ -375,6 +394,14 @@ export function buildPaymentMethodAutoAdjustmentPreview(params: {
         moveUsd,
         sourceCurrency: currency,
         moveNative,
+        exchangeRate: rateN,
+        targetNative: paymentMethodRequiresIlsOnly(toMethod)
+          ? currency === "ILS"
+            ? moveNative
+            : rateN
+              ? roundMoney2(moveUsd * rateN)
+              : null
+          : null,
       }),
     });
     leftNative = roundMoney2(leftNative - moveNative);

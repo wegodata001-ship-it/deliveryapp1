@@ -21,6 +21,7 @@ import {
   type AutoAdjustMethodKey,
 } from "@/lib/payment-method-auto-adjust-seed";
 import { paymentMethodRequiresIlsOnly } from "@/lib/payment-updated";
+import { USD_CREDIT_OR_CHECK_ERROR } from "@/lib/payment-method-currency-rules";
 import {
   formatCustomerNetBalanceUsd,
   projectCustomerNetBalanceUsd,
@@ -245,7 +246,20 @@ export function PaymentMethodAutoAdjustModal({
     setErr(null);
   }
 
+  function originalCurrencyError(): string | null {
+    if (parseAmount(drafts.CREDIT.usd) > 0 || parseAmount(drafts.CHECK.usd) > 0) {
+      return USD_CREDIT_OR_CHECK_ERROR;
+    }
+    return null;
+  }
+
   async function runCompute() {
+    const currencyError = originalCurrencyError();
+    if (currencyError) {
+      setPreview(null);
+      setErr(currencyError);
+      return;
+    }
     setBusy("preview");
     setErr(null);
     const intents = autoAdjustDraftsToIntents(drafts);
@@ -309,6 +323,11 @@ export function PaymentMethodAutoAdjustModal({
     }
     if (preview.hasOverpayment && !excessConfirmed) {
       setErr("יש לאשר במפורש את העברת העודף");
+      return;
+    }
+    const currencyError = originalCurrencyError();
+    if (currencyError) {
+      setErr(currencyError);
       return;
     }
     applyingRef.current = true;
@@ -542,6 +561,31 @@ export function PaymentMethodAutoAdjustModal({
                       <p>המערכת חישבה לפי FIFO אילו הזמנות לעדכן. עדיין לא נשמר שינוי — רק לאחר אישור.</p>
                     </div>
                   )}
+
+                  {preview.moves.length > 0 ? (
+                    <div className="pm-paynow-table-wrap">
+                      <table className="pm-paynow-table">
+                        <thead>
+                          <tr>
+                            <th>אמצעי נוכחי</th>
+                            <th>אמצעי חדש</th>
+                            <th>סכום להתאמה</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.moves.map((row) => (
+                            <tr key={`${row.fromMethod}-${row.toMethod}-${row.currency}`}>
+                              <td>{row.fromLabel}</td>
+                              <td>{row.toLabel}</td>
+                              <td dir="ltr" className="pm-paynow-table__move">
+                                {fmtUsd(row.amountUsd)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
 
                   {preview.orderChanges.length > 0 ? (
                     <div className="pm-paynow-table-wrap">

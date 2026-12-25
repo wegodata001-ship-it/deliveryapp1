@@ -11,6 +11,8 @@ import { PAYMENT_METHOD_KPI_META } from "@/lib/payment-intake-customer-kpi";
 import { calculatePaymentIntentDeduction } from "@/lib/payment-intent-vat";
 import { computePaymentOverpayment, type PaymentOverpaymentPreview } from "@/lib/payment-overpayment";
 import { detectSameCurrencyOverpayment } from "@/lib/payment-intake-same-currency";
+import { firstPaymentMethodCurrencyError, USD_CREDIT_OR_CHECK_ERROR } from "@/lib/payment-method-currency-rules";
+import { paymentMethodRequiresIlsOnly } from "@/lib/payment-updated";
 
 const EPS = 0.02;
 
@@ -150,19 +152,32 @@ function toEditableBreakdownLines(rows: OrderBreakdownMethodRow[]): OrderBreakdo
   }));
 }
 
-function breakdownLinesToOrderRows(lines: OrderBreakdownLineInput[]): OrderBreakdownMethodRow[] {
+function breakdownLineUsdAmount(amount: number, currency: PaymentBalanceCurrency, rate: number | null): number {
+  if (currency === "ILS") {
+    if (!(rate && rate > 0)) return amount;
+    return roundMoney2(amount / rate);
+  }
+  return amount;
+}
+
+function breakdownLinesToOrderRows(
+  lines: OrderBreakdownLineInput[],
+  rate: number | null = null,
+): OrderBreakdownMethodRow[] {
   return lines.map((line) => {
     const amount = roundMoney2(Number(line.amount) || 0);
+    const currency: PaymentBalanceCurrency = line.currency === "ILS" ? "ILS" : "USD";
+    const amountUsd = breakdownLineUsdAmount(amount, currency, rate);
     return {
       method: line.paymentMethod,
       label: methodLabel(line.paymentMethod),
-      currency: line.currency === "ILS" ? "ILS" : "USD",
+      currency,
       planned: amount,
-      plannedUsd: amount,
+      plannedUsd: amountUsd,
       paid: 0,
       paidUsd: 0,
       remaining: amount,
-      remainingUsd: amount,
+      remainingUsd: amountUsd,
     };
   });
 }
@@ -212,14 +227,17 @@ export function allocatePaymentIntentsAgainstDebt(
 }
 
 export function applyIntentOrderChangesToIntakeOrders<
-  T extends { id: string; breakdown: PaymentIntakeOrderRow["breakdown"] },
->(orders: T[], changes: PaymentIntentOrderChange[]): T[] {
+  T extends { id: string; breakdown: PaymentIntakeOrderRow["breakdown"]; rate?: string | null },
+>(orders: T[], changes: PaymentIntentOrderChange[], exchangeRate?: number | null): T[] {
   if (changes.length === 0) return orders;
   const byId = new Map(changes.map((change) => [change.orderId, change]));
   return orders.map((order) => {
     const change = byId.get(order.id);
     if (!change) return order;
-    return { ...order, breakdown: breakdownLinesToOrderRows(change.afterBreakdown) };
+    const orderRate = Number(String(order.rate ?? "").replace(",", "."));
+    const rate =
+      exchangeRate && exchangeRate > 0 ? exchangeRate : Number.isFinite(orderRate) && orderRate > 0 ? orderRate : null;
+    return { ...order, breakdown: breakdownLinesToOrderRows(change.afterBreakdown, rate) };
   });
 }
 
@@ -251,6 +269,9 @@ export function planPaymentIntentAdjustments(params: {
     if (!(amountNative > EPS)) continue;
     const method = intent.method.trim();
     if (!method) return { ok: false, error: "יש לבחור אמצעי תשלום לכל סכום" };
+    if (paymentMethodRequiresIlsOnly(method) && intent.currency !== "ILS") {
+      return { ok: false, error: USD_CREDIT_OR_CHECK_ERROR };
+    }
     const usd = intentToUsd(amountNative, intent.currency, rate, method);
     if (!usd.ok) return usd;
     if (!(usd.amountUsd > EPS)) continue;
@@ -296,13 +317,26 @@ export function planPaymentIntentAdjustments(params: {
   }
 
   const plannedByMethod = new Map<string, number>();
+  const plannedNativeIlsByMethod = new Map<string, number>();
   for (const order of sortedOrders) {
     for (const row of order.breakdown) {
-      const rem = roundMoney2(Math.max(0, row.remainingUsd));
-      if (!(rem > EPS)) continue;
+      const remUsd = roundMoney2(Math.max(0, row.remainingUsd));
+      if (!(remUsd > EPS)) continue;
       const key = paymentMethodBucketKey(row.method);
-      plannedByMethod.set(key, roundMoney2((plannedByMethod.get(key) ?? 0) + rem));
+      plannedByMethod.set(key, roundMoney2((plannedByMethod.get(key) ?? 0) + remUsd));
+      if (!paymentMethodRequiresIlsOnly(key)) continue;
+      const remNative = roundMoney2(Math.max(0, typeof row.remaining === "number" ? row.remaining : remUsd));
+      const nativeIls =
+        row.currency === "ILS" ? remNative : rate && rate > 0 ? roundMoney2(remUsd * rate) : remNative;
+      plannedNativeIlsByMethod.set(key, roundMoney2((plannedNativeIlsByMethod.get(key) ?? 0) + nativeIls));
     }
+  }
+
+  const nativeNeedByTo = new Map<string, number>();
+  for (const row of normalized) {
+    const key = paymentMethodBucketKey(row.method);
+    if (!paymentMethodRequiresIlsOnly(key) || row.currency !== "ILS") continue;
+    nativeNeedByTo.set(key, roundMoney2((nativeNeedByTo.get(key) ?? 0) + row.amountNative));
   }
 
   const convertNeedByTo = new Map<string, number>();
@@ -342,6 +376,9 @@ export function planPaymentIntentAdjustments(params: {
 
   for (const toKey of toKeys) {
     let left = convertNeedByTo.get(toKey) ?? 0;
+    let leftNativeTarget = paymentMethodRequiresIlsOnly(toKey)
+      ? roundMoney2(Math.max(0, (nativeNeedByTo.get(toKey) ?? 0) - (plannedNativeIlsByMethod.get(toKey) ?? 0)))
+      : 0;
 
     for (const order of sortedOrders) {
       if (left <= EPS) break;
@@ -373,6 +410,14 @@ export function planPaymentIntentAdjustments(params: {
 
         primaryFrom = primaryFrom ?? fromKey;
         try {
+          const lastTakeForTarget = left - take <= EPS;
+          const targetNative = paymentMethodRequiresIlsOnly(toKey)
+            ? lastTakeForTarget
+              ? leftNativeTarget
+              : rate && rate > 0
+                ? roundMoney2(take * rate)
+                : null
+            : null;
           const after = buildAdjustedBreakdownForOrder({
             order,
             fromMethod: fromKey,
@@ -380,8 +425,13 @@ export function planPaymentIntentAdjustments(params: {
             moveUsd: take,
             sourceCurrency: "USD",
             moveNative: take,
+            exchangeRate: rate,
+            targetNative,
           });
-          order.breakdown = breakdownLinesToOrderRows(after);
+          if (paymentMethodRequiresIlsOnly(toKey) && targetNative != null) {
+            leftNativeTarget = roundMoney2(Math.max(0, leftNativeTarget - targetNative));
+          }
+          order.breakdown = breakdownLinesToOrderRows(after, rate);
         } catch (e) {
           return { ok: false, error: e instanceof Error ? e.message : "חישוב התאמה נכשל" };
         }
@@ -417,6 +467,12 @@ export function planPaymentIntentAdjustments(params: {
           existing.partial = availableBefore - existing.moveUsd > EPS;
           existing.toMethod = toKey;
           existing.toLabel = methodLabel(toKey);
+          const afterMethods = [
+            ...new Set(afterBreakdown.map((line) => paymentMethodBucketKey(line.paymentMethod))),
+          ];
+          if (afterMethods.length > 1) {
+            existing.toLabel = afterMethods.map((method) => methodLabel(method)).join(" · ");
+          }
         } else {
           orderChangeMap.set(order.id, {
             orderId: order.id,
@@ -455,6 +511,11 @@ export function planPaymentIntentAdjustments(params: {
   const orderChanges = [...orderChangeMap.values()].sort(
     (a, b) => a.dateYmd.localeCompare(b.dateYmd) || a.orderNumber.localeCompare(b.orderNumber),
   );
+
+  for (const change of orderChanges) {
+    const currencyError = firstPaymentMethodCurrencyError(change.afterBreakdown);
+    if (currencyError) return { ok: false, error: currencyError };
+  }
 
   return {
     ok: true,
