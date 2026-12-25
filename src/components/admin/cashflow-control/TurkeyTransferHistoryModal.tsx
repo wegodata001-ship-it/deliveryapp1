@@ -266,7 +266,10 @@ export function TurkeyTransferHistoryModal({
               <ul>
                 <li>דולר מהקופה: {money(selected.components.fromUsd)}</li>
                 <li>דולר מרכישת מט״ח: {money(selected.components.assignedFxUsd)}</li>
-                <li>עמלה שנכללה: {money(selected.components.assignedCommissionUsd)}</li>
+                <li>
+                  {selected.components.commissionDeducted ? "עמלה שנוכתה" : "עמלה שנכללה"}:{" "}
+                  {money(selected.components.assignedCommissionUsd)}
+                </li>
                 <li>סה״כ שהועבר: {money(selected.totalUsd)}</li>
                 <li>משתמש: {selected.createdByName}</li>
                 <li>הערות: {selected.notes || "—"}</li>

@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { accumulateTurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
 import {
   buildTurkeyTransferHistory,
+  turkeyHistoryComponents,
   type TurkeyHistoryMovement,
 } from "@/lib/flow-control/turkey-transfer-history";
 
@@ -172,5 +173,21 @@ describe("turkey transfer history", () => {
     assert.equal(settlement?.ilUsd, 1000);
     assert.equal(settlement?.transfersUsd, 5686.33);
     assert.equal(settlement?.balanceUsd, 7724.22);
+  });
+
+  it("reconstructs cash from a deducted commission without rewriting historical included commission", () => {
+    const deducted = turkeyHistoryComponents(1500, {
+      assignedFxUsd: 600,
+      assignedCommissionUsd: 100,
+      commissionDeducted: true,
+    });
+    assert.equal(deducted.fromUsd, 1000);
+    assert.equal(deducted.commissionDeducted, true);
+    const historical = turkeyHistoryComponents(160, {
+      assignedFxUsd: 100,
+      assignedCommissionUsd: 10,
+    });
+    assert.equal(historical.fromUsd, 50);
+    assert.equal(historical.commissionDeducted, false);
   });
 });

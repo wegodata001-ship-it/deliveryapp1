@@ -50,6 +50,7 @@ export type SimpleTurkey = {
     assignedFxUsd?: number;
     assignedCommissionUsd?: number;
     fromUsd?: number;
+    commissionDeducted?: boolean;
     reversedMovementId?: string;
   } | null;
 };

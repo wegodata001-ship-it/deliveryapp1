@@ -134,9 +134,9 @@ describe("QA: PS FX purchase by rate", () => {
       il: emptyWorkSideDraft(),
     });
     assert.equal(plan.ps.purchasedUsd, 1000);
-    assert.equal(plan.ps.turkeyUsd, 1060);
-    assert.equal(plan.ps.usdAfter, 140);
-    assert.equal(plan.turkeyPs, 1060);
+    assert.equal(plan.ps.turkeyUsd, 1040);
+    assert.equal(plan.ps.usdAfter, 150);
+    assert.equal(plan.turkeyPs, 1040);
   });
 
   it("keeps several PS purchases in the same week and assigns them once to Turkey", () => {

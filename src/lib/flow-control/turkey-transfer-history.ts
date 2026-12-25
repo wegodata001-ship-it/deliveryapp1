@@ -45,6 +45,7 @@ export type TurkeyHistoryComponents = {
   assignedFxUsd: number;
   assignedCommissionUsd: number;
   assignedFxIds: string[];
+  commissionDeducted: boolean;
 };
 
 export type TurkeyHistoryRow = {
@@ -99,11 +100,17 @@ export function turkeyHistoryComponents(amount: number, metadata: unknown): Turk
   const meta = asRecord(metadata);
   const assignedFxUsd = money(meta?.assignedFxUsd);
   const assignedCommissionUsd = money(meta?.assignedCommissionUsd);
-  const fromUsd = meta && "fromUsd" in meta ? money(meta.fromUsd) : roundMoney(Math.max(0, amount - assignedFxUsd - assignedCommissionUsd));
+  const commissionDeducted = meta?.commissionDeducted === true;
+  const fromUsd =
+    meta && "fromUsd" in meta
+      ? money(meta.fromUsd)
+      : commissionDeducted
+        ? roundMoney(Math.max(0, amount - assignedFxUsd + assignedCommissionUsd))
+        : roundMoney(Math.max(0, amount - assignedFxUsd - assignedCommissionUsd));
   const assignedFxIds = Array.isArray(meta?.assignedFxIds)
     ? meta.assignedFxIds.filter((id): id is string => typeof id === "string" && id.trim() !== "")
     : [];
-  return { fromUsd, assignedFxUsd, assignedCommissionUsd, assignedFxIds };
+  return { fromUsd, assignedFxUsd, assignedCommissionUsd, assignedFxIds, commissionDeducted };
 }
 
 function reversedIds(movements: TurkeyHistoryMovement[]): Set<string> {
@@ -245,7 +252,7 @@ export function buildTurkeyTransferHistory(input: {
       createdByName: "—",
       notes: "נשמר כסיכום שבועי בלבד, בלי רשומת העברה בודדת",
       reference: "PS",
-      components: { fromUsd: usd, assignedFxUsd: 0, assignedCommissionUsd: 0, assignedFxIds: [] },
+      components: { fromUsd: usd, assignedFxUsd: 0, assignedCommissionUsd: 0, assignedFxIds: [], commissionDeducted: false },
     });
   }
 

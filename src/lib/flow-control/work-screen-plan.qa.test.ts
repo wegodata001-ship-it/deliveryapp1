@@ -10,9 +10,15 @@ import {
   purchaseRateFromAmounts,
   purchasedUsdFromIls,
   reconstructFromUsd,
+  fxPurchaseIdsForAssignedUsd,
+  fxPurchaseIdsFullyConsumed,
+  reconstructFromUsdDeducted,
   restoreAvailableBeforeSavedWork,
   splitTurkeyAssignment,
+  unassignedFxPurchases,
   suggestedTurkeyUsd,
+  turkeyAmountMatchesSources,
+  turkeyAssignmentParts,
 } from "@/lib/flow-control/work-screen-plan";
 
 describe("work screen plan", () => {
@@ -101,17 +107,17 @@ describe("work screen plan", () => {
     assert.equal(plan.ps.usdAfter, 200);
   });
 
-  it("adds purchased dollars and commission into the PS Turkey transfer once", () => {
+  it("deducts the PS commission from the Turkey transfer once", () => {
     const plan = planWorkScreen({
       psAvailable: { usd: 400, ils: 720 },
       ilAvailable: { usd: 80, ils: 360 },
       ps: { ...emptyWorkSideDraft(), fromUsd: 50, fxIls: 360, fxRate: 3.6, commissionUsd: 10 },
       il: { ...emptyWorkSideDraft(), fromUsd: 20, fxUsd: 50, fxIls: 180, fxRate: 3.6, commissionIls: 18 },
     });
-    assert.equal(plan.ps.turkeyUsd, 160);
+    assert.equal(plan.ps.turkeyUsd, 140);
     assert.equal(plan.il.turkeyUsd, 70);
-    assert.equal(plan.turkeyTotal, 230);
-    assert.equal(plan.ps.usdAfter, 340);
+    assert.equal(plan.turkeyTotal, 210);
+    assert.equal(plan.ps.usdAfter, 350);
     assert.equal(plan.il.usdAfter, 60);
     assert.equal(plan.ps.ilsAfter, 360);
     assert.equal(plan.il.ilsAfter, 162);
@@ -165,8 +171,8 @@ describe("work screen plan", () => {
       ps: emptyWorkSideDraft(),
       il: { ...emptyWorkSideDraft(), fromUsd: 20, fxUsd: 50, fxIls: 180, commissionIls: 36, commissionUsd: 10 },
     });
-    assert.equal(plan.il.turkeyUsd, 70);
-    assert.equal(plan.il.commissionUsd, 0);
+    assert.equal(plan.il.turkeyUsd, 60);
+    assert.equal(plan.il.commissionUsd, 10);
     assert.equal(plan.il.usdAfter, 180);
   });
 
@@ -185,7 +191,18 @@ describe("work screen plan", () => {
     assert.equal(plan.ps.ilsAfter + plan.il.ilsAfter, 1000);
   });
 
-  it("adds an IL dollar commission intended for Turkey once", () => {
+  it("deducts an IL dollar commission from the Turkey transfer once", () => {
+    const plan = planWorkScreen({
+      psAvailable: { usd: 0, ils: 0 },
+      ilAvailable: { usd: 200, ils: 0 },
+      ps: emptyWorkSideDraft(),
+      il: { ...emptyWorkSideDraft(), fromUsd: 20, fxUsd: 50, commissionUsd: 10 },
+    });
+    assert.equal(plan.il.turkeyUsd, 60);
+    assert.equal(plan.il.usdAfter, 180);
+  });
+
+  it("keeps a historical IL commission that was already included in Turkey", () => {
     const plan = planWorkScreen({
       psAvailable: { usd: 0, ils: 0 },
       ilAvailable: { usd: 200, ils: 0 },
@@ -261,6 +278,7 @@ describe("work screen plan", () => {
     assert.equal(restored.usd, 340);
     assert.equal(restored.ils, 720);
     assert.equal(reconstructFromUsd(160, 100, 10), 50);
+    assert.equal(reconstructFromUsdDeducted(140, 100, 10), 50);
   });
 
   it("reopens a saved week from stored movements without recreating them", () => {
@@ -379,7 +397,7 @@ describe("work screen plan", () => {
     const manual = planWorkScreen({
       psAvailable: { usd: 1000, ils: 0 },
       ilAvailable: { usd: 0, ils: 0 },
-      ps: { ...emptyWorkSideDraft(), fromUsd: 1000, turkeyUsd: 800, turkeyUsdManual: true },
+      ps: { ...emptyWorkSideDraft(), fromUsd: 800, turkeyUsd: 800, turkeyUsdManual: true },
       il: emptyWorkSideDraft(),
     });
     assert.equal(manual.ps.turkeyUsd, 800);
@@ -391,8 +409,8 @@ describe("work screen plan", () => {
     const plan = planWorkScreen({
       psAvailable: { usd: 1000, ils: 0 },
       ilAvailable: { usd: 1000, ils: 0 },
-      ps: { ...emptyWorkSideDraft(), fromUsd: 1000, turkeyUsd: 1200, turkeyUsdManual: true },
-      il: { ...emptyWorkSideDraft(), fromUsd: 1000, turkeyUsd: 1200, turkeyUsdManual: true },
+      ps: { ...emptyWorkSideDraft(), fromUsd: 1200, turkeyUsd: 1200, turkeyUsdManual: true },
+      il: { ...emptyWorkSideDraft(), fromUsd: 1200, turkeyUsd: 1200, turkeyUsdManual: true },
     });
     assert.equal(plan.ps.turkeyUsd, 1200);
     assert.equal(plan.ps.usdAfter, -200);
@@ -403,8 +421,8 @@ describe("work screen plan", () => {
   });
 
   it("does not let the automatic formula overwrite a manual Turkey amount", () => {
-    const draft = { ...emptyWorkSideDraft(), fromUsd: 1000, turkeyUsd: 800, turkeyUsdManual: true };
-    assert.equal(suggestedTurkeyUsd(draft, "PS"), 1000);
+    const draft = { ...emptyWorkSideDraft(), fromUsd: 800, turkeyUsd: 800, turkeyUsdManual: true };
+    assert.equal(suggestedTurkeyUsd({ ...draft, fromUsd: 1000, turkeyUsdManual: false }, "PS"), 1000);
     const plan = planWorkScreen({
       psAvailable: { usd: 1000, ils: 0 },
       ilAvailable: { usd: 0, ils: 0 },
@@ -412,6 +430,11 @@ describe("work screen plan", () => {
       il: emptyWorkSideDraft(),
     });
     assert.equal(plan.ps.turkeyUsd, 800);
+    assert.equal(turkeyAmountMatchesSources(draft, "PS"), true);
+    assert.equal(
+      turkeyAmountMatchesSources({ ...emptyWorkSideDraft(), fromUsd: 1000, turkeyUsd: 800, turkeyUsdManual: true }, "PS"),
+      false,
+    );
   });
 
   it("assigns only the transferred share of pending FX so a later transfer can use the rest", () => {
@@ -496,5 +519,187 @@ describe("work screen plan", () => {
     assert.equal(plan.ps.purchasedUsd, 100);
     assert.equal(plan.ps.turkeyUsd, 0);
     assert.equal(plan.ps.usdAfter, 300);
+  });
+
+  it("keeps purchased dollars available and transfers only the selected FX amount", () => {
+    const work = buildWeekWorkState(
+      {
+        week: "AH-155",
+        intake: {},
+        expenses: [],
+        fx: [{ id: "fx-ps-1", track: "PS", ilsAmount: 3000, usdReceived: 1000, rate: 3, commissionUsd: 0, commissionIls: 0, remainderBankIls: 0 }],
+        turkey: [],
+      },
+      3,
+    );
+    assert.equal(work.ps.pendingTurkeyUsd, 1000);
+    const plan = planWorkScreen({
+      psAvailable: { usd: 0, ils: 0 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: {
+        ...work.ps,
+        fromUsd: 0,
+        fxTransferUsd: 600,
+        fxTransferUsdManual: true,
+      },
+      il: work.il,
+    });
+    assert.equal(plan.ps.turkeyUsd, 600);
+    assert.equal(plan.ps.usdAfter, 400);
+    assert.deepEqual(turkeyAssignmentParts({ ...work.ps, fxTransferUsd: 600, fxTransferUsdManual: true }, "PS"), {
+      assignedFxUsd: 600,
+      assignedCommissionUsd: 0,
+      fromUsd: 0,
+      turkeyUsd: 600,
+    });
+  });
+
+  it("supports three partial transfers from the same FX purchase", () => {
+    const purchase = {
+      id: "fx-ps-1",
+      track: "PS" as const,
+      ilsAmount: 3000,
+      usdReceived: 1000,
+      rate: 3,
+      commissionUsd: 0,
+      commissionIls: 0,
+      remainderBankIls: 0,
+    };
+    const afterFirst = buildWeekWorkState(
+      {
+        week: "AH-155",
+        intake: {},
+        expenses: [],
+        fx: [purchase],
+        turkey: [{ id: "tr-1", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 400, reference: "PS", metadata: { assignedFxUsd: 400, assignedCommissionUsd: 0, fromUsd: 0, commissionDeducted: true } }],
+      },
+      3,
+    );
+    assert.equal(afterFirst.ps.pendingTurkeyUsd, 600);
+    const afterSecond = buildWeekWorkState(
+      {
+        week: "AH-155",
+        intake: {},
+        expenses: [],
+        fx: [purchase],
+        turkey: [
+          { id: "tr-1", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 400, reference: "PS", metadata: { assignedFxUsd: 400, assignedCommissionUsd: 0, fromUsd: 0, commissionDeducted: true } },
+          { id: "tr-2", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 300, reference: "PS", metadata: { assignedFxUsd: 300, assignedCommissionUsd: 0, fromUsd: 0, commissionDeducted: true } },
+        ],
+      },
+      3,
+    );
+    assert.equal(afterSecond.ps.pendingTurkeyUsd, 300);
+    const afterThird = buildWeekWorkState(
+      {
+        week: "AH-155",
+        intake: {},
+        expenses: [],
+        fx: [purchase],
+        turkey: [
+          { id: "tr-1", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 400, reference: "PS", metadata: { assignedFxUsd: 400, assignedCommissionUsd: 0, fromUsd: 0, commissionDeducted: true } },
+          { id: "tr-2", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 300, reference: "PS", metadata: { assignedFxUsd: 300, assignedCommissionUsd: 0, fromUsd: 0, commissionDeducted: true } },
+          { id: "tr-3", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 300, reference: "PS", metadata: { assignedFxUsd: 300, assignedCommissionUsd: 0, fromUsd: 0, commissionDeducted: true } },
+        ],
+      },
+      3,
+    );
+    assert.equal(afterThird.ps.fxUsd, 1000);
+    assert.equal(afterThird.ps.assignedFxUsd, 1000);
+    assert.equal(afterThird.ps.pendingTurkeyUsd, 0);
+    assert.equal(afterThird.ps.savedTurkeyUsd, 1000);
+    const leftover = unassignedFxPurchases(
+      [purchase],
+      [{ id: "tr-1", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 400, reference: "PS", metadata: { assignedFxUsd: 400, assignedCommissionUsd: 0, fromUsd: 0, commissionDeducted: true } }],
+      "PS",
+      400,
+      0,
+    );
+    assert.equal(leftover[0]?.usdReceived, 600);
+    assert.deepEqual(fxPurchaseIdsForAssignedUsd(leftover, 300), ["fx-ps-1"]);
+    assert.deepEqual(fxPurchaseIdsFullyConsumed(leftover, 300), []);
+    assert.deepEqual(fxPurchaseIdsFullyConsumed(leftover, 600), ["fx-ps-1"]);
+  });
+
+  it("calculates cash plus selected FX minus commission for PS and IL", () => {
+    const ps = planWorkScreen({
+      psAvailable: { usd: 1000, ils: 0 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: {
+        ...emptyWorkSideDraft(),
+        fromUsd: 1000,
+        fxUsd: 1000,
+        fxIls: 3000,
+        fxRate: 3,
+        fxTransferUsd: 600,
+        fxTransferUsdManual: true,
+        commissionUsd: 100,
+      },
+      il: emptyWorkSideDraft(),
+    });
+    assert.equal(ps.ps.turkeyUsd, 1500);
+    assert.equal(ps.ps.usdAfter, 400);
+    const il = planWorkScreen({
+      psAvailable: { usd: 0, ils: 0 },
+      ilAvailable: { usd: 1000, ils: 0 },
+      ps: emptyWorkSideDraft(),
+      il: {
+        ...emptyWorkSideDraft(),
+        fromUsd: 1000,
+        fxUsd: 1000,
+        fxIls: 3000,
+        fxTransferUsd: 600,
+        fxTransferUsdManual: true,
+        commissionUsd: 100,
+      },
+    });
+    assert.equal(il.il.turkeyUsd, 1500);
+    assert.equal(il.il.usdAfter, 400);
+  });
+
+  it("does not deduct an already assigned commission on a later transfer", () => {
+    const work = buildWeekWorkState(
+      {
+        week: "AH-155",
+        intake: {},
+        expenses: [{ id: "fee", amount: 100, currency: "USD", paymentMethod: "CASH", notes: "SCF|COMMISSION" }],
+        fx: [],
+        turkey: [
+          {
+            id: "tr-1",
+            type: "TRANSFER_TO_TURKEY",
+            currency: "USD",
+            amount: 900,
+            reference: "PS",
+            metadata: { assignedFxUsd: 0, assignedCommissionUsd: 100, fromUsd: 1000, commissionDeducted: true },
+          },
+        ],
+      },
+      3,
+    );
+    assert.equal(work.ps.assignedCommissionUsd, 100);
+    const plan = planWorkScreen({
+      psAvailable: { usd: 200, ils: 0 },
+      ilAvailable: { usd: 0, ils: 0 },
+      ps: { ...work.ps, fromUsd: 100 },
+      il: work.il,
+    });
+    assert.equal(plan.ps.turkeyUsd, 100);
+    assert.equal(plan.ps.usdAfter, 100);
+  });
+
+  it("saves a new commission as a cash deduction and keeps historical Turkey commission notes", () => {
+    const persist = readFileSync("src/lib/flow-control/work-screen-persist.ts", "utf8");
+    const screen = readFileSync("src/components/admin/cashflow-control/CashflowControlScreen.tsx", "utf8");
+    assert.match(persist, /notes: WORK_COMMISSION_NOTE/);
+    assert.match(persist, /WORK_COMMISSION_IN_TURKEY_NOTE/);
+    assert.match(persist, /commissionDeducted: !psDraft.commissionInTurkey/);
+    assert.match(persist, /turkeyAmountMatchesSources/);
+    assert.match(persist, /fxPurchaseIdsFullyConsumed/);
+    assert.match(screen, /רכישות מט״ח זמינות בדולר/);
+    assert.match(screen, /כמה להעביר מרכישת מט״ח\?/);
+    assert.match(screen, /סה״כ העברה לטורקיה בדולר/);
+    assert.match(screen, /עמלה IL בדולר/);
+    assert.match(screen, /saveGate/);
   });
 });

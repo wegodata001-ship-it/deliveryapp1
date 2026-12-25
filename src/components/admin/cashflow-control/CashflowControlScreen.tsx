@@ -23,11 +23,14 @@ import {
   hasSavedWork,
   parseWorkAmount,
   parseWorkRate,
+  pendingCommissionUsd,
+  pendingFxUsd,
   planWorkScreen,
-  planWorkSide,
   purchaseRateFromAmounts,
   purchasedUsdFromIls,
+  selectedFxUsd,
   suggestedTurkeyUsd,
+  alignTurkeySources,
   type WorkSideDraft,
 } from "@/lib/flow-control/work-screen-plan";
 import { cancelSimpleWorkAction, saveSimpleWorkAction } from "@/app/admin/cash-flow/work-screen-action";
@@ -51,6 +54,7 @@ type FormState = {
   commissionIls: string;
   commissionDirection: "IN" | "OUT";
   turkeyUsd: string;
+  fxTransferUsd: string;
   transferUsd: string;
   transferIls: string;
   cashOutUsd: string;
@@ -66,6 +70,7 @@ const EMPTY_FORM: FormState = {
   commissionIls: "",
   commissionDirection: "OUT",
   turkeyUsd: "",
+  fxTransferUsd: "",
   transferUsd: "",
   transferIls: "",
   cashOutUsd: "",
@@ -98,6 +103,8 @@ export function CashflowControlScreen({
   const [workCancel, setWorkCancel] = useState(false);
   const [psTurkeyEdited, setPsTurkeyEdited] = useState(false);
   const [ilTurkeyEdited, setIlTurkeyEdited] = useState(false);
+  const [psFxEdited, setPsFxEdited] = useState(false);
+  const [ilFxEdited, setIlFxEdited] = useState(false);
   const [pickOpen, setPickOpen] = useState(false);
   const [pickedWeek, setPickedWeek] = useState(initialWeek);
   const [fxBuy, setFxBuy] = useState<{ week: string; side: Side; country: WorkCountryCode } | null>(null);
@@ -299,6 +306,8 @@ export function CashflowControlScreen({
     setWorkCancel(false);
     setPsTurkeyEdited(false);
     setIlTurkeyEdited(false);
+    setPsFxEdited(false);
+    setIlFxEdited(false);
     setMessage("");
   }
 
@@ -328,6 +337,8 @@ export function CashflowControlScreen({
     setWorkCancel(false);
     setPsTurkeyEdited(false);
     setIlTurkeyEdited(false);
+    setPsFxEdited(false);
+    setIlFxEdited(false);
     restorePlace();
   }
 
@@ -374,11 +385,13 @@ export function CashflowControlScreen({
       setMessage("התנועות נשמרו");
       setMessageError(false);
       setWorkConfirm(false);
-      const resetPs = { ...workPs, fromUsd: "", turkeyUsd: "" };
-      const resetIl = { ...workIl, fromUsd: "", turkeyUsd: "" };
+      const resetPs = { ...workPs, fromUsd: "", fxTransferUsd: "", turkeyUsd: "" };
+      const resetIl = { ...workIl, fromUsd: "", fxTransferUsd: "", turkeyUsd: "" };
       preserveFromUsd.current = null;
       setPsTurkeyEdited(false);
       setIlTurkeyEdited(false);
+      setPsFxEdited(false);
+      setIlFxEdited(false);
       workSyncHold.current = true;
       setWorkPs(resetPs);
       setWorkIl(resetIl);
@@ -931,7 +944,7 @@ export function CashflowControlScreen({
           setUsd={setFxUsd}
           setIls={setFxIls}
           setRate={setFxRate}
-          turkeyBaseUsd={fxTurkeyBaseUsd(range.weeks.find((item) => item.week === fxBuy.week) ?? null, fxBuy.side, workWeek === fxBuy.week ? workPs : null)}
+          availableFxUsd={fxAvailableUsd(range.weeks.find((item) => item.week === fxBuy.week) ?? null, fxBuy.side)}
           saving={saving != null || workSaving}
           error={messageError ? message : ""}
           onClose={() => setFxBuy(null)}
@@ -1009,8 +1022,12 @@ export function CashflowControlScreen({
           setIl={setWorkIl}
           psTurkeyEdited={psTurkeyEdited}
           ilTurkeyEdited={ilTurkeyEdited}
+          psFxEdited={psFxEdited}
+          ilFxEdited={ilFxEdited}
           setPsTurkeyEdited={setPsTurkeyEdited}
           setIlTurkeyEdited={setIlTurkeyEdited}
+          setPsFxEdited={setPsFxEdited}
+          setIlFxEdited={setIlFxEdited}
           turkeySyncHold={workSyncHold.current}
           saving={saving != null || workSaving}
           confirm={workConfirm}
@@ -1064,7 +1081,7 @@ function FxPurchaseDialog({
   setUsd,
   setIls,
   setRate,
-  turkeyBaseUsd,
+  availableFxUsd,
   saving,
   error,
   onClose,
@@ -1079,7 +1096,7 @@ function FxPurchaseDialog({
   setUsd: (value: string) => void;
   setIls: (value: string) => void;
   setRate: (value: string) => void;
-  turkeyBaseUsd: number;
+  availableFxUsd: number;
   saving: boolean;
   error: string;
   onClose: () => void;
@@ -1108,7 +1125,7 @@ function FxPurchaseDialog({
       : null;
   const ilsAfter = psQuote?.ilsAfter ?? ilPreview?.ilsAfter ?? availableIls;
   const purchasedUsd = psQuote?.purchasedUsd ?? positive(usd) ?? 0;
-  const turkeyUsd = roundMoney(turkeyBaseUsd + (side === "PS" ? purchasedUsd : 0));
+  const nextAvailableFxUsd = roundMoney(availableFxUsd + purchasedUsd);
   return (
     <div
       className="scf-dialog scf-dialog--front"
@@ -1151,11 +1168,9 @@ function FxPurchaseDialog({
         )}
         <p className={ilsAfter < 0 ? "is-debt" : ""}>יתרת שקלים לאחר הרכישה: {money(ilsAfter, "ILS")}</p>
         {ilsAfter < 0 ? <p className="scf-fx__note">הרכישה תגדיל את יתרת החובה בקופה</p> : null}
+        <p>רכישות מט״ח זמינות בדולר: {money(nextAvailableFxUsd, "USD")}</p>
         {side === "PS" ? (
-          <>
-            <p>העברה מוצעת לטורקיה: {purchasedUsd > 0 ? money(turkeyUsd, "USD") : "—"}</p>
-            <p>העברה מוצעת לבנק: {money(psQuote?.proposedBankIls ?? 0, "ILS")}</p>
-          </>
+          <p>העברה מוצעת לבנק: {money(psQuote?.proposedBankIls ?? 0, "ILS")}</p>
         ) : (
           <p>יתרת דולרים לאחר הרכישה: {money(ilPreview?.usdAfter ?? availableUsd, "USD")}</p>
         )}
@@ -1182,8 +1197,12 @@ function WorkDialog({
   setIl,
   psTurkeyEdited,
   ilTurkeyEdited,
+  psFxEdited,
+  ilFxEdited,
   setPsTurkeyEdited,
   setIlTurkeyEdited,
+  setPsFxEdited,
+  setIlFxEdited,
   turkeySyncHold,
   saving,
   confirm,
@@ -1204,8 +1223,12 @@ function WorkDialog({
   setIl: (next: FormState) => void;
   psTurkeyEdited: boolean;
   ilTurkeyEdited: boolean;
+  psFxEdited: boolean;
+  ilFxEdited: boolean;
   setPsTurkeyEdited: (next: boolean) => void;
   setIlTurkeyEdited: (next: boolean) => void;
+  setPsFxEdited: (next: boolean) => void;
+  setIlFxEdited: (next: boolean) => void;
   turkeySyncHold: boolean;
   saving: boolean;
   confirm: boolean;
@@ -1239,14 +1262,25 @@ function WorkDialog({
           fxUsd: roundMoney(psDraft.fxUsd + psFxPreview.usd),
         }
       : psDraft;
+  const psAssigned = {
+    assignedFxUsd: row?.work.ps.assignedFxUsd ?? 0,
+    assignedCommissionUsd: row?.work.ps.assignedCommissionUsd ?? 0,
+    commissionInTurkey: row?.work.ps.commissionInTurkey ?? false,
+  };
+  const ilAssigned = {
+    assignedFxUsd: row?.work.il.assignedFxUsd ?? 0,
+    assignedCommissionUsd: row?.work.il.assignedCommissionUsd ?? 0,
+    commissionInTurkey: row?.work.il.commissionInTurkey ?? false,
+  };
+  const psPendingFx = row ? pendingFxUsd({ ...previewPs, assignedFxUsd: psAssigned.assignedFxUsd }, "PS") : 0;
+  const ilPendingFx = row ? pendingFxUsd({ ...previewIl, assignedFxUsd: ilAssigned.assignedFxUsd }, "IL") : 0;
   const psAutoTurkey = row
     ? suggestedTurkeyUsd(
         {
           ...previewPs,
           turkeyUsdManual: false,
-          assignedFxUsd: row.work.ps.assignedFxUsd,
-          assignedCommissionUsd: row.work.ps.assignedCommissionUsd,
-          commissionInTurkey: row.work.ps.commissionInTurkey,
+          fxTransferUsdManual: psFxEdited,
+          ...psAssigned,
         },
         "PS",
       )
@@ -1256,24 +1290,40 @@ function WorkDialog({
         {
           ...previewIl,
           turkeyUsdManual: false,
-          assignedFxUsd: row.work.il.assignedFxUsd,
-          assignedCommissionUsd: row.work.il.assignedCommissionUsd,
-          commissionInTurkey: row.work.il.commissionInTurkey,
+          fxTransferUsdManual: ilFxEdited,
+          ...ilAssigned,
         },
         "IL",
       )
     : 0;
   useEffect(() => {
     if (!row || turkeySyncHold) return;
-    if (!psTurkeyEdited) {
-      const next = amountText(psAutoTurkey);
-      if (ps.turkeyUsd !== next) setPs({ ...ps, turkeyUsd: next });
+    const nextPsFx = psFxEdited ? ps.fxTransferUsd : amountText(psPendingFx);
+    const nextPsTurkey = psTurkeyEdited ? ps.turkeyUsd : amountText(psAutoTurkey);
+    if (ps.fxTransferUsd !== nextPsFx || ps.turkeyUsd !== nextPsTurkey) {
+      setPs({ ...ps, fxTransferUsd: nextPsFx, turkeyUsd: nextPsTurkey });
     }
-    if (!ilTurkeyEdited) {
-      const next = amountText(ilAutoTurkey);
-      if (il.turkeyUsd !== next) setIl({ ...il, turkeyUsd: next });
+    const nextIlFx = ilFxEdited ? il.fxTransferUsd : amountText(ilPendingFx);
+    const nextIlTurkey = ilTurkeyEdited ? il.turkeyUsd : amountText(ilAutoTurkey);
+    if (il.fxTransferUsd !== nextIlFx || il.turkeyUsd !== nextIlTurkey) {
+      setIl({ ...il, fxTransferUsd: nextIlFx, turkeyUsd: nextIlTurkey });
     }
-  }, [row, turkeySyncHold, psTurkeyEdited, ilTurkeyEdited, psAutoTurkey, ilAutoTurkey, ps, il, setPs, setIl]);
+  }, [
+    row,
+    turkeySyncHold,
+    psTurkeyEdited,
+    ilTurkeyEdited,
+    psFxEdited,
+    ilFxEdited,
+    psAutoTurkey,
+    ilAutoTurkey,
+    psPendingFx,
+    ilPendingFx,
+    ps,
+    il,
+    setPs,
+    setIl,
+  ]);
   const plan =
     available &&
     planWorkScreen({
@@ -1281,15 +1331,13 @@ function WorkDialog({
       ilAvailable: available.il,
       ps: {
         ...previewPs,
-        assignedFxUsd: row?.work.ps.assignedFxUsd ?? 0,
-        assignedCommissionUsd: row?.work.ps.assignedCommissionUsd ?? 0,
-        commissionInTurkey: row?.work.ps.commissionInTurkey ?? false,
+        fxTransferUsdManual: psFxEdited || previewPs.fxTransferUsdManual,
+        ...psAssigned,
       },
       il: {
         ...previewIl,
-        assignedFxUsd: row?.work.il.assignedFxUsd ?? 0,
-        assignedCommissionUsd: row?.work.il.assignedCommissionUsd ?? 0,
-        commissionInTurkey: row?.work.il.commissionInTurkey ?? false,
+        fxTransferUsdManual: ilFxEdited || previewIl.fxTransferUsdManual,
+        ...ilAssigned,
       },
     });
   const psToIlRemainder = row ? roundMoney(Math.max(0, row.activity.bankIls - row.work.ps.transferIls)) : 0;
@@ -1322,8 +1370,6 @@ function WorkDialog({
               <WorkSide
                 title="PS"
                 tone="ps"
-                disabled={saving}
-                onFx={() => onFx("PS")}
                 balances={[
                   ["psUsdBook", "יתרת דולר זמינה", money(row.books.PS_USD.closing, "USD"), row.books.PS_USD.closing < 0],
                   ["psIlsBook", "יתרת שקל זמינה", money(available.ps.ils, "ILS"), available.ps.ils < 0],
@@ -1339,15 +1385,41 @@ function WorkDialog({
                 {row.books.PS_USD.opening !== 0 ? <CalcRow label="יתרת פתיחה בדולר" value={money(row.books.PS_USD.opening, "USD")} debt={row.books.PS_USD.opening < 0} /> : null}
                 {row.books.PS_ILS.opening !== 0 ? <CalcRow label="יתרת פתיחה בשקל" value={money(row.books.PS_ILS.opening, "ILS")} debt={row.books.PS_ILS.opening < 0} /> : null}
                 <Field label="דולר שיצא מקופת PS" value={ps.fromUsd} disabled={saving} onChange={(v) => setPs({ ...ps, fromUsd: v })} onOpen={() => onOpen("PS", "cashUsd")} />
+                <button type="button" className="scf-btn scf-fx-btn" disabled={saving} onClick={() => onFx("PS")}>
+                  רכישת מט״ח PS
+                </button>
+                <CalcRow label="רכישות מט״ח זמינות בדולר" value={money(psPendingFx, "USD")} />
+                <Field
+                  label="כמה להעביר מרכישת מט״ח?"
+                  value={ps.fxTransferUsd}
+                  disabled={saving}
+                  onChange={(v) => {
+                    setPsFxEdited(true);
+                    setPs({ ...ps, fxTransferUsd: v });
+                  }}
+                />
                 <Field label="עמלה PS בדולר" value={ps.commissionUsd} disabled={saving} onChange={(v) => setPs({ ...ps, commissionUsd: v })} onOpen={() => onOpen("PS", "commission")} />
                 <Field label="העברה לבנק בשקלים" value={ps.transferIls} disabled={saving} onChange={(v) => setPs({ ...ps, transferIls: v })} onOpen={() => onOpen("PS", "bank")} />
                 <Field
-                  label="העברה לטורקיה בדולר"
+                  label="סה״כ העברה לטורקיה בדולר"
                   value={ps.turkeyUsd}
                   disabled={saving}
                   onChange={(v) => {
                     setPsTurkeyEdited(true);
-                    setPs({ ...ps, turkeyUsd: v });
+                    const aligned = alignTurkeySources(
+                      parseWorkAmount(v),
+                      selectedFxUsd({ ...previewPs, ...psAssigned, fxTransferUsd: parseWorkAmount(ps.fxTransferUsd), fxTransferUsdManual: true }, "PS"),
+                      psPendingFx,
+                      pendingCommissionUsd({ ...previewPs, ...psAssigned }, "PS"),
+                      psAssigned.commissionInTurkey,
+                    );
+                    setPs({
+                      ...ps,
+                      turkeyUsd: v,
+                      fromUsd: amountText(aligned.fromUsd),
+                      fxTransferUsd: amountText(aligned.fxTransferUsd),
+                    });
+                    if (aligned.fxTransferUsd !== parseWorkAmount(ps.fxTransferUsd)) setPsFxEdited(true);
                   }}
                   onOpen={() => onOpen("PS", "turkey")}
                 />
@@ -1355,9 +1427,6 @@ function WorkDialog({
               <WorkSide
                 title="IL"
                 tone="il"
-                disabled={saving}
-                onFx={() => onFx("IL")}
-                purchased={money(plan.il.purchasedUsd, "USD")}
                 balances={[
                   ["ilUsdBook", "יתרת דולר זמינה", money(row.books.IL_USD.closing, "USD"), row.books.IL_USD.closing < 0],
                   ["ilIlsBook", "יתרת שקל זמינה", money(available.il.ils, "ILS"), available.il.ils < 0],
@@ -1381,13 +1450,40 @@ function WorkDialog({
                 {row.books.IL_USD.opening !== 0 ? <CalcRow label="יתרת פתיחה בדולר" value={money(row.books.IL_USD.opening, "USD")} debt={row.books.IL_USD.opening < 0} /> : null}
                 {row.books.IL_ILS.opening !== 0 ? <CalcRow label="יתרת פתיחה בשקל" value={money(row.books.IL_ILS.opening, "ILS")} debt={row.books.IL_ILS.opening < 0} /> : null}
                 <Field label="דולר שיצא מקופת IL" value={il.fromUsd} disabled={saving} onChange={(v) => setIl({ ...il, fromUsd: v })} onOpen={() => onOpen("IL", "turkey")} />
+                <button type="button" className="scf-btn scf-fx-btn" disabled={saving} onClick={() => onFx("IL")}>
+                  רכישת מט״ח IL
+                </button>
+                <CalcRow label="רכישות מט״ח זמינות בדולר" value={money(ilPendingFx, "USD")} />
                 <Field
-                  label="העברה לטורקיה בדולר"
+                  label="כמה להעביר מרכישת מט״ח?"
+                  value={il.fxTransferUsd}
+                  disabled={saving}
+                  onChange={(v) => {
+                    setIlFxEdited(true);
+                    setIl({ ...il, fxTransferUsd: v });
+                  }}
+                />
+                <Field label="עמלה IL בדולר" value={il.commissionUsd} disabled={saving} onChange={(v) => setIl({ ...il, commissionUsd: v })} onOpen={() => onOpen("IL", "commission")} />
+                <Field
+                  label="סה״כ העברה לטורקיה בדולר"
                   value={il.turkeyUsd}
                   disabled={saving}
                   onChange={(v) => {
                     setIlTurkeyEdited(true);
-                    setIl({ ...il, turkeyUsd: v });
+                    const aligned = alignTurkeySources(
+                      parseWorkAmount(v),
+                      selectedFxUsd({ ...previewIl, ...ilAssigned, fxTransferUsd: parseWorkAmount(il.fxTransferUsd), fxTransferUsdManual: true }, "IL"),
+                      ilPendingFx,
+                      pendingCommissionUsd({ ...previewIl, ...ilAssigned }, "IL"),
+                      ilAssigned.commissionInTurkey,
+                    );
+                    setIl({
+                      ...il,
+                      turkeyUsd: v,
+                      fromUsd: amountText(aligned.fromUsd),
+                      fxTransferUsd: amountText(aligned.fxTransferUsd),
+                    });
+                    if (aligned.fxTransferUsd !== parseWorkAmount(il.fxTransferUsd)) setIlFxEdited(true);
                   }}
                   onOpen={() => onOpen("IL", "turkey")}
                 />
@@ -1402,7 +1498,7 @@ function WorkDialog({
                 psTurkeyUsd={row.work.ps.savedTurkeyUsd}
                 ilFromUsd={parseWorkAmount(il.fromUsd)}
                 ilPurchasedUsd={row.work.il.fxUsd}
-                ilCommissionUsd={row.work.il.commissionInTurkey ? row.work.il.commissionUsd : 0}
+                ilCommissionUsd={row.work.il.commissionUsd}
                 ilTurkeyUsd={row.work.il.savedTurkeyUsd}
                 turkeyTotal={roundMoney(row.work.ps.savedTurkeyUsd + row.work.il.savedTurkeyUsd)}
                 remaining={turkeyRemaining}
@@ -1427,7 +1523,7 @@ function WorkDialog({
                   psTurkeyUsd={plan.turkeyPs}
                   ilFromUsd={parseWorkAmount(il.fromUsd)}
                   ilPurchasedUsd={plan.il.purchasedUsd}
-                  ilCommissionUsd={row?.work.il.commissionInTurkey ? plan.il.commissionUsd : 0}
+                  ilCommissionUsd={plan.il.commissionUsd}
                   ilTurkeyUsd={plan.turkeyIl}
                   turkeyTotal={plan.turkeyTotal}
                   remaining={turkeyRemaining}
@@ -1468,8 +1564,6 @@ function WorkDialog({
 function WorkSide({
   title,
   tone,
-  disabled,
-  onFx,
   purchased,
   balances,
   finals,
@@ -1478,8 +1572,6 @@ function WorkSide({
 }: {
   title: string;
   tone: "ps" | "il";
-  disabled: boolean;
-  onFx: () => void;
   purchased?: string;
   balances: Array<[string, string, string, boolean]>;
   finals: Array<[string, string, boolean]>;
@@ -1498,9 +1590,6 @@ function WorkSide({
         ))}
       </div>
       <div className="scf-work__fields">{children}</div>
-      <button type="button" className="scf-btn scf-fx-btn" disabled={disabled} onClick={onFx}>
-        רכישת מט״ח {title}
-      </button>
       {purchased ? <CalcRow label="דולר שנרכש השבוע" value={purchased} /> : null}
       <div className="scf-work__balances">
         {finals.map(([label, value, debt]) => (
@@ -1725,22 +1814,14 @@ function proposePsBankTransfer(form: FormState, row: SimpleCashFlowSnapshot): Fo
   return { ...form, transferIls: amountText(row.books.PS_ILS.closing) };
 }
 
-function fxTurkeyBaseUsd(row: SimpleCashFlowSnapshot | null, side: Side, ps: FormState | null): number {
-  if (!row || side !== "PS") return 0;
-  if (!ps) return row.work.ps.pendingTurkeyUsd;
-  const draft = {
-    ...draftFromForm(ps, "PS"),
-    assignedFxUsd: row.work.ps.assignedFxUsd,
-    assignedCommissionUsd: row.work.ps.assignedCommissionUsd,
-    commissionInTurkey: row.work.ps.commissionInTurkey,
-    turkeyUsdManual: false,
-  };
-  return planWorkSide({ usd: 0, ils: 0 }, draft, "PS").turkeyUsd;
+function fxAvailableUsd(row: SimpleCashFlowSnapshot | null, side: Side): number {
+  if (!row) return 0;
+  return side === "PS" ? row.work.ps.pendingTurkeyUsd : row.work.il.pendingTurkeyUsd;
 }
 
 function applySavedFxFields(form: FormState, saved: FormState): FormState {
   if (form.fxUsd === saved.fxUsd && form.fxIls === saved.fxIls && form.fxRate === saved.fxRate) return form;
-  return { ...form, fxUsd: saved.fxUsd, fxIls: saved.fxIls, fxRate: saved.fxRate };
+  return { ...form, fxUsd: saved.fxUsd, fxIls: saved.fxIls, fxRate: saved.fxRate, fxTransferUsd: saved.fxTransferUsd };
 }
 
 function applySavedFxToBaseline(baseline: string, savedPs: FormState, savedIl: FormState): string {
@@ -1766,6 +1847,7 @@ function formFromDraft(draft: WorkSideDraft, side: Side): FormState {
     commissionIls: amountText(draft.commissionIls),
     commissionDirection: draft.commissionDirection === "IN" ? "IN" : "OUT",
     turkeyUsd: amountText(suggestedTurkeyUsd({ ...draft, fromUsd: 0, turkeyUsdManual: false }, side)),
+    fxTransferUsd: amountText(pendingFxUsd(draft, side)),
     transferUsd: amountText(draft.transferUsd),
     transferIls: amountText(draft.transferIls),
     cashOutUsd: amountText(draft.cashOutUsd),
@@ -1793,6 +1875,8 @@ function draftFromForm(form: FormState, side: Side = "IL"): WorkSideDraft {
     commissionDirection: form.commissionDirection === "IN" ? "IN" : "OUT",
     turkeyUsd: parseWorkAmount(form.turkeyUsd),
     turkeyUsdManual: true,
+    fxTransferUsd: parseWorkAmount(form.fxTransferUsd),
+    fxTransferUsdManual: true,
     transferUsd: parseWorkAmount(form.transferUsd),
     transferIls: parseWorkAmount(form.transferIls),
     cashOutUsd: parseWorkAmount(form.cashOutUsd),
