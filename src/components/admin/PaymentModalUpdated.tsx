@@ -232,6 +232,12 @@ import {
 } from "@/lib/payment-intake-dollar-rate";
 import { buildPaymentIntakeFxDetail } from "@/lib/payment-intake-fx-detail";
 import { PaymentIntakeFxDetailControl } from "@/components/admin/PaymentIntakeFxDetailControl";
+import { PaymentRateReconciliationModal } from "@/components/admin/PaymentRateReconciliationModal";
+import {
+  applyPaymentRateReconciliation,
+  previewPaymentRateReconciliation,
+  type PaymentRateReconciliationAudit,
+} from "@/lib/payment-intake-rate-reconciliation";
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
 import {
   cancelCustomerSearch,
@@ -735,6 +741,9 @@ export function PaymentModalUpdated({
   const [intakeDevAutoFixBusy, setIntakeDevAutoFixBusy] = useState(false);
   const [methodControlOpen, setMethodControlOpen] = useState(false);
   const [autoAdjustOpen, setAutoAdjustOpen] = useState(false);
+  const [rateReconcileOpen, setRateReconcileOpen] = useState(false);
+  const [rateReconcileOrderId, setRateReconcileOrderId] = useState<string | null>(null);
+  const [rateReconciliationAudit, setRateReconciliationAudit] = useState<PaymentRateReconciliationAudit | null>(null);
   const [paymentCardOpenIds, setPaymentCardOpenIds] = useState<Record<string, boolean>>({});
   /** רענון מקור ההזמנות המשותף (טבלה ראשית + חלון מתוכננים) */
   const [sharedOrdersRefreshing, setSharedOrdersRefreshing] = useState(false);
@@ -1483,6 +1492,37 @@ export function PaymentModalUpdated({
     displayCreditBalanceUsd,
   ]);
 
+  const rateReconcilePreview = useMemo(
+    () =>
+      previewPaymentRateReconciliation({
+        orders,
+        includedIds,
+        allocatedOrderIds: isExistingPayment
+          ? (loadedPayment.orderAllocations ?? []).map((row) => row.orderId)
+          : null,
+        lines: payments,
+        intakeRate: rateN,
+        selectedOrderId: rateReconcileOrderId,
+        openDebtUsd: customerBalanceResetPending ? 0 : Number(customerOpenDebtSignedUsd) || 0,
+        availableCreditUsd: displayCreditBalanceUsd,
+        isExistingPayment,
+        savedBaselineTotalUsd: savedBaselinePaymentTotalUsd,
+      }),
+    [
+      orders,
+      includedIds,
+      isExistingPayment,
+      loadedPayment.orderAllocations,
+      payments,
+      rateN,
+      rateReconcileOrderId,
+      customerBalanceResetPending,
+      customerOpenDebtSignedUsd,
+      displayCreditBalanceUsd,
+      savedBaselinePaymentTotalUsd,
+    ],
+  );
+
   const customerNetBalanceToneValue = customerNetBalanceTone(customerNetBalanceUsd);
   const customerNetBalanceUsdText = formatCustomerNetBalanceUsd(customerNetBalanceUsd);
   const customerNetBalanceIls = convertDebtUsdToIlsIncludingVat(Math.abs(customerNetBalanceUsd), rateN);
@@ -1996,6 +2036,7 @@ export function PaymentModalUpdated({
         dollarRateTouchedRef.current = true;
         setDollarRate(snap.dollarRate.trim());
       }
+      setRateReconciliationAudit(null);
       setCommissionPercentStr(
         snap.commissionPercent?.trim() ? snap.commissionPercent.trim() : systemCommissionPercentStr,
       );
@@ -2047,6 +2088,7 @@ export function PaymentModalUpdated({
         dollarRateTouchedRef.current = true;
         setDollarRate(snap.dollarRate.trim());
       }
+      setRateReconciliationAudit(null);
       setCommissionPercentStr(
         snap.commissionPercent?.trim() ? snap.commissionPercent.trim() : systemCommissionPercentStr,
       );
@@ -2253,6 +2295,7 @@ export function PaymentModalUpdated({
         dollarRateTouchedRef.current = true;
         setDollarRate(snap.dollarRate);
       }
+      setRateReconciliationAudit(null);
       setCommissionPercentStr(snap.commissionPercentStr);
       setPayments(
         snap.payments.length > 0
@@ -2659,6 +2702,9 @@ export function PaymentModalUpdated({
     dollarRateTouchedRef.current = false;
     commissionPercentTouchedRef.current = false;
     setDollarRate(defaultRate.toFixed(4));
+    setRateReconciliationAudit(null);
+    setRateReconcileOpen(false);
+    setRateReconcileOrderId(null);
     setCommissionPercentStr(systemCommissionPercentStr);
     const defWeek = defaultPaymentIntakeWeekCode(globalWeek);
     setWeekDraft(defWeek);
@@ -3277,6 +3323,7 @@ export function PaymentModalUpdated({
         ((customerOpenDebtDisplayUsd ?? 0) <= 0.02 ? "credit" : null),
       autoAdjustIntents: options?.autoAdjustIntents ?? null,
       existingPaymentId: isExistingPayment ? savedCapturePaymentId : null,
+      rateReconciliation: rateReconciliationAudit,
     });
     } catch (error) {
       saveLockRef.current = false;
@@ -3291,6 +3338,7 @@ export function PaymentModalUpdated({
       setSaveErr(res.error);
       return { ok: false };
     }
+    setRateReconciliationAudit(null);
     const primaryPaymentCode = res.saved.primaryPaymentCode?.trim() ?? "";
     if (!primaryPaymentCode) {
       saveLockRef.current = false;
@@ -3459,6 +3507,7 @@ export function PaymentModalUpdated({
     const cid = customer?.id;
     if (!cid) return;
     setPayments([createDefaultLine()]);
+    setRateReconciliationAudit(null);
     setPaymentTimeHm(formatLocalHm(new Date()));
     setIncludedIds(null);
     setCustomerBalanceResetPending(false);
@@ -4083,6 +4132,20 @@ export function PaymentModalUpdated({
                     ⚙ התאמה אוטומטית
                   </button>
                 ) : null}
+                {canEditOrders && rateReconcilePreview.canReconcile ? (
+                  <button
+                    type="button"
+                    className="payment-upd-rate-reconcile-btn"
+                    onClick={() => {
+                      setRateReconcileOrderId(null);
+                      setRateReconcileOpen(true);
+                    }}
+                    disabled={!customer || captureReadOnly}
+                    title="התאמת שער דולר"
+                  >
+                    התאמת שער דולר
+                  </button>
+                ) : null}
                 <span className="payment-modal-rate-strip-lead">תאריך ביצוע קליטת תשלום:</span>
                 <input
                   type="date"
@@ -4105,7 +4168,11 @@ export function PaymentModalUpdated({
                   dir="ltr"
                   className="payment-modal-rate-strip-inp"
                   value={dollarRate.trim() ? dollarRate : defaultRate > 0 ? defaultRate.toFixed(4) : dollarRate}
-                  onChange={(e) => { dollarRateTouchedRef.current = true; setDollarRate(sanitizePaymentIntakeRateInput(e.target.value)); }}
+                  onChange={(e) => {
+                    dollarRateTouchedRef.current = true;
+                    setDollarRate(sanitizePaymentIntakeRateInput(e.target.value));
+                    setRateReconciliationAudit(null);
+                  }}
                   aria-label="שער דולר"
                   readOnly={captureReadOnly}
                 />
@@ -5272,6 +5339,29 @@ export function PaymentModalUpdated({
                     }}
                   />
                 ) : null}
+                <PaymentRateReconciliationModal
+                  open={rateReconcileOpen}
+                  preview={rateReconcilePreview}
+                  onSelectOrder={setRateReconcileOrderId}
+                  onCancel={() => setRateReconcileOpen(false)}
+                  onConfirm={() => {
+                    const applied = applyPaymentRateReconciliation({
+                      preview: rateReconcilePreview,
+                      lines: payments,
+                      previousAudit: rateReconciliationAudit,
+                      countryCode: captureWorkCountry,
+                    });
+                    if (!applied.applied) {
+                      setRateReconcileOpen(false);
+                      return;
+                    }
+                    dollarRateTouchedRef.current = true;
+                    setDollarRate(applied.dollarRate);
+                    setRateReconciliationAudit(applied.audit);
+                    setRateReconcileOpen(false);
+                    onToast("שער קליטת התשלום הותאם לשער ההזמנה");
+                  }}
+                />
 
                 <div
                   ref={paymentLinesContainerRef}

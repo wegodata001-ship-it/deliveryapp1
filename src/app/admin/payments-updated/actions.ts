@@ -105,6 +105,10 @@ import { VAT_RATE } from "@/lib/vat";
 import { prismaVatRatePercent } from "@/lib/vat-prisma";
 import { recordActivityAudit } from "@/lib/activity-audit";
 import {
+  PAYMENT_RATE_RECONCILIATION_ACTION,
+  paymentRateReconciliationAuditForSave,
+} from "@/lib/payment-intake-rate-reconciliation";
+import {
   activePaidPaymentWhere,
   ensurePaymentRecordStatusColumns,
   PAYMENT_RECORD_STATUS_ACTIVE,
@@ -304,6 +308,8 @@ export type PaymentUpdatedSaveInput = {
   }> | null;
   /** עריכת קליטה קיימת — מחליפים את אותה קליטה בלי ליצור קוד חדש */
   existingPaymentId?: string | null;
+  /** התאמת שער קליטה לשער הזמנה — נשמרת ביומן רק יחד עם שמירת התשלום */
+  rateReconciliation?: import("@/lib/payment-intake-rate-reconciliation").PaymentRateReconciliationAudit | null;
 };
 
 const ALLOC_EPS = 0.02;
@@ -2119,6 +2125,35 @@ export async function savePaymentUpdatedAction(
           },
         });
         balanceResetAudits = resetResult.auditEntries;
+      }
+
+      const rateAudit = paymentRateReconciliationAuditForSave({
+        audit: form.rateReconciliation,
+        savedRate: rateN,
+        savedPaymentUsd: totals.totalUsd,
+      });
+      if (rateAudit && primaryPaymentId) {
+        pendingAudits.push({
+          userId: me.id,
+          actionType: PAYMENT_RATE_RECONCILIATION_ACTION,
+          entityType: "Payment",
+          entityId: primaryPaymentId,
+          oldValue: {
+            intakeRate: rateAudit.originalIntakeRate,
+            paymentUsd: rateAudit.originalPaymentUsd,
+          } satisfies Prisma.InputJsonValue,
+          newValue: {
+            intakeRate: rateAudit.adjustedIntakeRate,
+            paymentUsd: rateAudit.adjustedPaymentUsd,
+          } satisfies Prisma.InputJsonValue,
+          metadata: {
+            ...rateAudit,
+            customerId: cid,
+            paymentCaptureCode: primaryCode,
+            workCountry: payWorkCountry,
+            at: new Date().toISOString(),
+          } satisfies Prisma.InputJsonValue,
+        });
       }
 
       const auditBatch = [...pendingAudits, ...balanceResetAudits];

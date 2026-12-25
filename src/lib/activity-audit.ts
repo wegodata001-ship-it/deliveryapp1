@@ -57,6 +57,8 @@ export function activityActionLabelHe(actionType: string): string {
       return "העודף הועבר לעמלה";
     case "PAYMENT_METHOD_AUTO_ADJUSTED":
       return "התאמה אוטומטית של אמצעי תשלום";
+    case "PAYMENT_RATE_RECONCILED":
+      return "התאמת שער דולר";
     case "ORDER_PAYMENT_METHOD_ADJUSTED":
       return "עודכנה חלוקת אמצעי תשלום";
     case "PAYMENT_RECEIVED":
