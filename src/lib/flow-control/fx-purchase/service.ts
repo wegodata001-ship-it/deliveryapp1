@@ -349,14 +349,15 @@ export async function executeFxPurchase(
             return { ok: false as const, error };
           }
 
+          const purchasedUsd =
+            input.usdReceived != null && Number.isFinite(input.usdReceived) && input.usdReceived > 0
+              ? round2(input.usdReceived)
+              : computeFxUsdReceived(input.ilsAmount, input.rate);
           const record: FxPurchaseRecord = {
             id: auditId,
             track,
             ilsAmount: input.ilsAmount,
-            usdReceived:
-              input.usdReceived != null && Number.isFinite(input.usdReceived) && input.usdReceived > 0
-                ? round2(input.usdReceived)
-                : computeFxUsdReceived(input.ilsAmount, input.rate),
+            usdReceived: purchasedUsd,
             rate: input.rate,
             remainderCashIls: input.remainderCashIls,
             remainderBankIls: input.remainderBankIls,
@@ -373,7 +374,7 @@ export async function executeFxPurchase(
             createdByName: input.createdByName ?? undefined,
             createdAt: performedAt,
             allocationTracked: track === "IL",
-            usdToCash: track === "IL" ? 0 : undefined,
+            usdToCash: track === "IL" ? purchasedUsd : undefined,
           };
 
           step = Date.now();

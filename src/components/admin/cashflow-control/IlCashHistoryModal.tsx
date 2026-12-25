@@ -177,7 +177,7 @@ export function IlCashHistoryModal({
             <div className="scf-history__kpis" aria-label="סיכום קופת דולר">
               <div><span>יתרת פתיחה</span><strong className={tone(summary?.opening ?? 0)}>{money(summary?.opening ?? 0, "USD")}</strong></div>
               <div><span>התקבל בבנק בדולר</span><strong>{money(summary?.bankUsd ?? 0, "USD")}</strong></div>
-              <div><span>מט״ח שהועבר לקופת IL</span><strong>{money(summary?.fxToCash ?? 0, "USD")}</strong></div>
+              <div><span>רכישת מט״ח שנכנסה לקופה</span><strong>{money(summary?.fxToCash ?? 0, "USD")}</strong></div>
               <div><span>סה״כ כניסות</span><strong>{money(summary?.incoming ?? 0, "USD")}</strong></div>
               <div><span>סה״כ יציאות</span><strong>{money(summary?.outgoing ?? 0, "USD")}</strong></div>
               <div><span>יתרת דולר סופית</span><strong className={tone(summary?.closing ?? 0)}>{money(summary?.closing ?? 0, "USD")}</strong></div>

@@ -462,7 +462,7 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
     pushMove(lines, {
       id: `${week}:e:${expense.id}`,
       week,
-      label: commission ? "עמלה" : "תנועה ידנית",
+      label: commission ? (bookId === "IL_ILS" ? "עמלת בנק" : "עמלה") : "תנועה ידנית",
       detail: expense.notes ?? expense.paymentMethod,
       effect: -expense.amount,
       currency,
@@ -492,7 +492,7 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
       pushMove(lines, {
         id: `${week}:fx-usd:${fx.id}`,
         week,
-        label: "מט״ח שהועבר לקופה",
+        label: bookId === "IL_USD" ? "רכישת מט״ח" : "מט״ח שהועבר לקופה",
         detail: `שער ${fx.rate}`,
         effect: usd,
         currency: "USD",

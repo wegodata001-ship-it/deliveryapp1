@@ -17,7 +17,6 @@ import {
 } from "@/lib/flow-control/il-cash-history";
 import {
   emptyWorkSideDraft,
-  pendingFxUsd,
   planWorkScreen,
 } from "@/lib/flow-control/work-screen-plan";
 import { requireExplicitCountryScope } from "@/lib/country-data-scope";
@@ -26,7 +25,7 @@ function week(partial: Partial<WeekFacts> & { week: string }): WeekFacts {
   return { intake: {}, expenses: [], fx: [], turkey: [], ...partial };
 }
 
-function trackedIl(usd: number, ils: number, usdToCash = 0) {
+function ilFx(usd: number, ils: number) {
   return {
     id: "il-fx",
     track: "IL" as const,
@@ -37,7 +36,7 @@ function trackedIl(usd: number, ils: number, usdToCash = 0) {
     commissionIls: 0,
     remainderBankIls: 0,
     allocationTracked: true,
-    usdToCash,
+    usdToCash: usd,
   };
 }
 
@@ -66,19 +65,28 @@ describe("IL cash balances and history", () => {
     assert.equal(result.receipts.checks.ils, 200);
   });
 
-  it("TEST 04: an IL FX purchase spends shekels and keeps dollars in available FX", () => {
-    const facts = week({ week: "AH-1", fx: [trackedIl(1000, 3000)] });
+  it("TEST 04: an IL FX purchase spends shekels and credits all bought dollars to IL USD cash", () => {
+    const facts = week({ week: "AH-1", fx: [ilFx(1000, 3000)] });
     const result = projectWeek(facts, { ...emptyBooks(), IL_ILS: 3000 });
     assert.equal(result.books.IL_ILS.closing, 0);
-    assert.equal(result.books.IL_USD.closing, 0);
+    assert.equal(result.books.IL_USD.closing, 1000);
     assert.equal(result.fxPurchasedUsd.IL, 1000);
-    assert.equal(ilFxUsdInCash(facts.fx[0]!), 0);
+    assert.equal(ilFxUsdInCash(facts.fx[0]!), 1000);
+    const plan = planWorkScreen({
+      psAvailable: { usd: 0, ils: 0 },
+      ilAvailable: { usd: 300, ils: 2830 },
+      ps: emptyWorkSideDraft(),
+      il: { ...emptyWorkSideDraft(), fxIls: 2000, fxRate: 4 },
+    });
+    assert.equal(plan.il.purchasedUsd, 500);
+    assert.equal(plan.il.ilsAfter, 830);
+    assert.equal(plan.il.usdAfter, 800);
   });
 
-  it("TEST 05: part of the FX purchase can go to Turkey without entering IL USD cash", () => {
+  it("TEST 05: an IL Turkey transfer leaves IL USD cash and does not add the FX purchase again", () => {
     const facts = week({
       week: "AH-1",
-      fx: [trackedIl(1000, 3000)],
+      fx: [ilFx(1000, 3000)],
       turkey: [
         {
           id: "tr",
@@ -86,47 +94,41 @@ describe("IL cash balances and history", () => {
           currency: "USD",
           amount: 600,
           reference: "IL",
-          metadata: { commissionDeducted: true, fromUsd: 0, assignedFxUsd: 600 },
+          metadata: { commissionDeducted: true, fromUsd: 600, assignedFxUsd: 0 },
         },
       ],
     });
     const result = projectWeek(facts, { ...emptyBooks(), IL_ILS: 3000 });
-    assert.equal(result.books.IL_USD.closing, 0);
-    assert.equal(ilTurkeyCashDelta(facts.turkey[0]!, facts.fx), 0);
+    assert.equal(result.books.IL_USD.closing, 400);
+    assert.equal(ilTurkeyCashDelta(facts.turkey[0]!, facts.fx), -600);
     const plan = planWorkScreen({
       psAvailable: { usd: 0, ils: 0 },
-      ilAvailable: { usd: 0, ils: 0 },
+      ilAvailable: { usd: 0, ils: 3000 },
       ps: emptyWorkSideDraft(),
       il: {
         ...emptyWorkSideDraft(),
         fxUsd: 1000,
         fxIls: 3000,
-        fxTrackedUsd: 1000,
-        assignedTrackedFxUsd: 0,
-        fxSavedToCashUsd: 0,
-        fxTransferUsd: 600,
-        fxTransferUsdManual: true,
-        turkeyUsd: 600,
-        turkeyUsdManual: true,
+        fromUsd: 600,
       },
     });
     assert.equal(plan.il.turkeyUsd, 600);
-    assert.equal(plan.il.usdAfter, 0);
-    assert.equal(pendingFxUsd({ ...emptyWorkSideDraft(), fxTrackedUsd: 1000, assignedTrackedFxUsd: 600, fxSavedToCashUsd: 0 }, "IL"), 400);
+    assert.equal(plan.il.usdAfter, 400);
+    assert.equal(plan.il.ilsAfter, 0);
   });
 
-  it("TEST 06: the unused FX remainder can be saved into IL USD cash", () => {
-    const facts = week({ week: "AH-1", fx: [trackedIl(1000, 3000, 400)] });
+  it("TEST 06: unused purchased dollars stay in IL USD cash", () => {
+    const facts = week({ week: "AH-1", fx: [ilFx(1000, 3000)] });
     const result = projectWeek(facts, { ...emptyBooks(), IL_ILS: 3000 });
-    assert.equal(result.books.IL_USD.closing, 400);
-    assert.equal(ilFxUsdInCash(facts.fx[0]!), 400);
+    assert.equal(result.books.IL_USD.closing, 1000);
+    assert.equal(ilFxUsdInCash(facts.fx[0]!), 1000);
   });
 
   it("TEST 07: FX dollars are not counted twice in IL USD cash", () => {
     const facts = week({
       week: "AH-1",
       intake: { BANK_TRANSFER_USD: 300 },
-      fx: [trackedIl(1000, 3000, 400)],
+      fx: [ilFx(1000, 3000)],
       turkey: [
         {
           id: "tr",
@@ -134,7 +136,7 @@ describe("IL cash balances and history", () => {
           currency: "USD",
           amount: 600,
           reference: "IL",
-          metadata: { commissionDeducted: true, fromUsd: 0, assignedFxUsd: 600 },
+          metadata: { commissionDeducted: true, fromUsd: 600, assignedFxUsd: 0 },
         },
       ],
     });
@@ -166,17 +168,35 @@ describe("IL cash balances and history", () => {
     assert.equal(history.rows.some((row) => row.source === "העברות מ-PS"), true);
   });
 
-  it("TEST 09: commission is deducted from both PS and IL Turkey transfers", () => {
+  it("TEST 09: PS commission is deducted from Turkey in dollars and IL commission leaves the shekel bank", () => {
     const plan = planWorkScreen({
       psAvailable: { usd: 400, ils: 0 },
-      ilAvailable: { usd: 400, ils: 0 },
+      ilAvailable: { usd: 400, ils: 830 },
       ps: { ...emptyWorkSideDraft(), fromUsd: 200, commissionUsd: 20 },
-      il: { ...emptyWorkSideDraft(), fromUsd: 200, commissionUsd: 20 },
+      il: { ...emptyWorkSideDraft(), fromUsd: 200, commissionIls: 100 },
     });
     assert.equal(plan.ps.turkeyUsd, 180);
-    assert.equal(plan.il.turkeyUsd, 180);
+    assert.equal(plan.il.turkeyUsd, 200);
     assert.equal(plan.ps.usdAfter, 200);
     assert.equal(plan.il.usdAfter, 200);
+    assert.equal(plan.il.ilsAfter, 730);
+    const facts = week({
+      week: "AH-1",
+      expenses: [
+        {
+          id: "fee",
+          amount: 100,
+          currency: "ILS",
+          paymentMethod: "BANK_TRANSFER",
+          notes: "SCF|COMMISSION",
+        },
+      ],
+    });
+    const result = projectWeek(facts, { ...emptyBooks(), IL_ILS: 830, IL_USD: 800 });
+    assert.equal(result.books.IL_ILS.closing, 730);
+    assert.equal(result.books.IL_USD.closing, 800);
+    const history = buildIlCashHistory({ countryCode: "TR", currency: "ILS", facts: [facts] });
+    assert.equal(history.rows.some((row) => row.type === "עמלת בנק" && row.outgoing === 100), true);
   });
 
   it("TEST 10: IL USD cash may be negative", () => {
@@ -189,9 +209,10 @@ describe("IL cash balances and history", () => {
   });
 
   it("TEST 11: IL ILS cash may be negative", () => {
-    const facts = week({ week: "AH-1", fx: [trackedIl(1000, 3000)] });
+    const facts = week({ week: "AH-1", fx: [ilFx(1000, 3000)] });
     const result = projectWeek(facts, emptyBooks());
     assert.equal(result.books.IL_ILS.closing, -3000);
+    assert.equal(result.books.IL_USD.closing, 1000);
   });
 
   it("TEST 12: a later receipt reduces the minus in the same cash box", () => {
@@ -202,7 +223,7 @@ describe("IL cash balances and history", () => {
           turkey: [{ id: "tr", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 300, reference: "IL" }],
         }),
         week({ week: "AH-2", intake: { BANK_TRANSFER_USD: 500, BANK_TRANSFER_ILS: 200 } }),
-        week({ week: "AH-3", fx: [trackedIl(100, 300)] }),
+        week({ week: "AH-3", fx: [ilFx(100, 300)] }),
       ],
       emptyBooks(),
     );
@@ -210,6 +231,7 @@ describe("IL cash balances and history", () => {
     assert.equal(chained["AH-2"]?.books.IL_USD.closing, 200);
     assert.equal(chained["AH-2"]?.books.IL_ILS.closing, 200);
     assert.equal(chained["AH-3"]?.books.IL_ILS.closing, -100);
+    assert.equal(chained["AH-3"]?.books.IL_USD.closing, 300);
   });
 
   it("TEST 13: movement history ends on the same balance as the cash box", () => {
@@ -218,7 +240,7 @@ describe("IL cash balances and history", () => {
       week({
         week: "AH-2",
         expenses: [{ id: "mv", amount: 650, currency: "ILS", paymentMethod: "CASH", notes: "SCF|TRANSFER|PS_TO_IL|ILS" }],
-        fx: [trackedIl(1000, 2000, 400)],
+        fx: [ilFx(1000, 2000)],
         turkey: [
           {
             id: "tr",
@@ -239,7 +261,7 @@ describe("IL cash balances and history", () => {
     assert.equal(usd.rows.at(-1)?.balance, usd.summary.closing);
     assert.equal(ils.rows.at(-1)?.balance, ils.summary.closing);
     assert.equal(usd.summary.bankUsd, 300);
-    assert.equal(usd.summary.fxToCash, 400);
+    assert.equal(usd.summary.fxToCash, 1000);
     assert.equal(ils.summary.bankIls, 2380);
     assert.equal(ils.summary.fromPs, 650);
     assert.equal(ils.summary.fxPurchases, 2000);
@@ -306,12 +328,42 @@ describe("IL cash balances and history", () => {
     assert.equal(result.books.PS_ILS.closing, 300);
   });
 
-  it("keeps a legacy IL purchase in cash so historical books do not jump", () => {
+  it("credits every IL purchase to cash, including a tracked purchase that was not allocated", () => {
     const facts = week({
       week: "AH-1",
-      fx: [{ id: "legacy", track: "IL", ilsAmount: 30000, usdReceived: 10000, rate: 3, commissionUsd: 0, commissionIls: 0, remainderBankIls: 0 }],
+      fx: [{ id: "tracked", track: "IL", ilsAmount: 3000, usdReceived: 1000, rate: 3, commissionUsd: 0, commissionIls: 0, remainderBankIls: 0, allocationTracked: true, usdToCash: 0 }],
     });
-    const result = projectWeek(facts, { ...emptyBooks(), IL_ILS: 30000 });
-    assert.equal(result.books.IL_USD.closing, 10000);
+    const result = projectWeek(facts, { ...emptyBooks(), IL_ILS: 3000 });
+    assert.equal(result.books.IL_USD.closing, 1000);
+  });
+
+  it("follows the complete IL example: purchase, shekel commission, then cash transfer", () => {
+    const afterPurchase = projectWeek(
+      week({ week: "AH-1", fx: [ilFx(500, 2000)] }),
+      { ...emptyBooks(), IL_ILS: 2830, IL_USD: 300 },
+    );
+    assert.equal(afterPurchase.books.IL_ILS.closing, 830);
+    assert.equal(afterPurchase.books.IL_USD.closing, 800);
+    const afterFee = projectWeek(
+      week({
+        week: "AH-1",
+        fx: [ilFx(500, 2000)],
+        expenses: [{ id: "fee", amount: 100, currency: "ILS", paymentMethod: "BANK_TRANSFER", notes: "SCF|COMMISSION" }],
+      }),
+      { ...emptyBooks(), IL_ILS: 2830, IL_USD: 300 },
+    );
+    assert.equal(afterFee.books.IL_ILS.closing, 730);
+    assert.equal(afterFee.books.IL_USD.closing, 800);
+    const afterTransfer = projectWeek(
+      week({
+        week: "AH-1",
+        fx: [ilFx(500, 2000)],
+        expenses: [{ id: "fee", amount: 100, currency: "ILS", paymentMethod: "BANK_TRANSFER", notes: "SCF|COMMISSION" }],
+        turkey: [{ id: "tr", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 600, reference: "IL", metadata: { commissionDeducted: true, fromUsd: 600, assignedFxUsd: 0 } }],
+      }),
+      { ...emptyBooks(), IL_ILS: 2830, IL_USD: 300 },
+    );
+    assert.equal(afterTransfer.books.IL_ILS.closing, 730);
+    assert.equal(afterTransfer.books.IL_USD.closing, 200);
   });
 });

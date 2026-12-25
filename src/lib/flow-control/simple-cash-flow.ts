@@ -174,7 +174,7 @@ export function ilFxRate(purchasedUsd: number, amountIls: number): number | null
   return Number.isFinite(rate) && rate > 0 ? rate : null;
 }
 
-/** תצוגת חלון רכישת מט״ח: שער, יתרת שקל ויתרת דולר אחרי הרכישה. רכישת IL חדשה אינה מוסיפה דולר לקופה. */
+/** תצוגת חלון רכישת מט״ח: שער, יתרת שקל ויתרת דולר אחרי הרכישה. רכישת IL מוסיפה את כל הדולר לקופה. */
 export function cashFlowFxPurchasePreview(input: {
   availableIls: number;
   availableUsd: number;
@@ -386,26 +386,17 @@ export function fxUsdAmount(fx: Pick<SimpleFx, "usdReceived" | "ilsAmount" | "ra
     : roundMoney(usdFromIls(fx.ilsAmount, fx.rate) ?? 0);
 }
 
-/** דולר מרכישת IL שנכנס לקופת הדולר. רכישה ישנה נכנסה במלואה. רכישה חדשה נכנסת רק בסכום שהועבר לקופה. */
+/** דולר מרכישת IL שנכנס לקופת הדולר. כל רכישת IL נכנסת במלואה. */
 export function ilFxUsdInCash(fx: SimpleFx): number {
-  const usd = fxUsdAmount(fx);
-  if (fx.track !== "IL" || !fx.allocationTracked) return usd;
-  return roundMoney(Math.min(usd, Math.max(0, fx.usdToCash ?? 0)));
+  return fxUsdAmount(fx);
 }
 
-/** חלק מהמט״ח ששויך להעברה וכבר נמצא בקופת הדולר. מט״ח IL חדש שלא הועבר לקופה אינו מחויב שוב. */
+/** כל מט״ח IL ששויך להעברה כבר נמצא בקופת הדולר. */
 export function ilAssignedFxAlreadyInCash(purchases: SimpleFx[], assignedFxUsd: number): number {
-  let remaining = roundMoney(Math.max(0, assignedFxUsd));
-  let inCash = 0;
-  for (const fx of purchases) {
-    if (fx.track !== "IL" || remaining <= 0.001) continue;
-    const usd = fxUsdAmount(fx);
-    const take = roundMoney(Math.min(usd, remaining));
-    remaining = roundMoney(Math.max(0, remaining - take));
-    if (!fx.allocationTracked) inCash = roundMoney(inCash + take);
-  }
-  if (remaining > 0.001) inCash = roundMoney(inCash + remaining);
-  return inCash;
+  const purchased = roundMoney(
+    purchases.filter((fx) => fx.track === "IL").reduce((sum, fx) => sum + fxUsdAmount(fx), 0),
+  );
+  return roundMoney(Math.min(purchased, Math.max(0, assignedFxUsd)));
 }
 
 export function ilTurkeyCashDelta(move: SimpleTurkey, purchases: SimpleFx[]): number {

@@ -273,19 +273,17 @@ export async function saveSimpleFxAction(input: {
   }
   let purchasedUsd = input.purchasedUsd;
   let rate = input.rate;
-  if (input.track === "PS") {
-    if (!Number.isFinite(rate) || rate <= 0) {
+  if (!Number.isFinite(rate) || rate <= 0) {
+    if (input.track === "IL" && purchasedUsd != null && Number.isFinite(purchasedUsd) && purchasedUsd > 0) {
+      const computed = ilFxRate(purchasedUsd, input.ilsAmount);
+      if (computed == null || computed <= 0) return { ok: false, error: "לא ניתן לחשב את שער הרכישה מהסכומים שהוזנו" };
+      rate = computed;
+    } else {
       return { ok: false, error: "יש להזין שער רכישת מט\"ח" };
     }
+  } else {
     rate = Math.round(rate * 10000) / 10000;
     purchasedUsd = roundMoney(input.ilsAmount / rate);
-  } else {
-    if (purchasedUsd == null || !Number.isFinite(purchasedUsd) || purchasedUsd <= 0) {
-      return { ok: false, error: "יש להזין סכום דולרים שנרכשו בפועל" };
-    }
-    const computed = ilFxRate(purchasedUsd, input.ilsAmount);
-    if (computed == null || computed <= 0) return { ok: false, error: "לא ניתן לחשב את שער הרכישה מהסכומים שהוזנו" };
-    rate = computed;
   }
   if (purchasedUsd == null || !Number.isFinite(purchasedUsd) || purchasedUsd <= 0) {
     return { ok: false, error: "לא ניתן לחשב את סכום הדולרים שנרכש" };

@@ -23,7 +23,6 @@ import {
   fxPurchaseIdsFullyConsumed,
   pendingFxUsd,
   planWorkSide,
-  selectedFxToCashUsd,
   selectedFxUsd,
   turkeyAmountMatchesSources,
   turkeyAssignmentParts,
@@ -447,6 +446,7 @@ async function loadWeekExpenses(tx: Tx, week: string, workCountry: WorkCountryCo
 export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
   await prisma.$transaction(
     async (tx) => {
+      await reverseOpenTurkeyTransfers(tx, input.week, input.userId, input.workCountry);
       const facts = await loadWeekFacts(tx, input.week, input.workCountry);
       const work = buildWeekWorkState(facts, 0);
       const expenses = await loadWeekExpenses(tx, input.week, input.workCountry);
@@ -473,7 +473,7 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         weekStartYmd: input.weekStartYmd,
         expenses,
         cash: false,
-        amount: input.il.commissionUsd,
+        amount: 0,
         userId: input.userId,
         workCountry: input.workCountry,
       });
@@ -555,29 +555,25 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
       const ilDraft: WorkSideDraft = {
         ...work.il,
         fromUsd: roundMoney(input.il.fromUsd),
-        commissionUsd: roundMoney(input.il.commissionUsd),
+        commissionUsd: 0,
         commissionIls: roundMoney(input.il.commissionIls),
         commissionDirection: input.il.commissionDirection,
-        commissionInTurkey: input.il.commissionInTurkey || work.il.commissionInTurkey,
-        fxTransferUsd: roundMoney(input.il.fxTransferUsd),
-        fxTransferUsdManual: Boolean(input.il.fxTransferUsdManual),
-        fxToCashUsd: roundMoney(input.il.fxToCashUsd ?? 0),
-        fxTrackedUsd: work.il.fxTrackedUsd,
-        assignedTrackedFxUsd: work.il.assignedTrackedFxUsd,
-        fxSavedToCashUsd: work.il.fxSavedToCashUsd,
-        turkeyUsd: roundMoney(input.il.turkeyUsd),
-        turkeyUsdManual: Boolean(input.il.turkeyUsdManual),
+        commissionInTurkey: false,
+        fxTransferUsd: 0,
+        fxTransferUsdManual: false,
+        fxToCashUsd: 0,
+        turkeyUsd: roundMoney(Math.max(0, input.il.fromUsd)),
+        turkeyUsdManual: false,
       };
       if (psDraft.turkeyUsdManual && psDraft.turkeyUsd > 0 && !turkeyAmountMatchesSources(psDraft, "PS")) {
         throw new Error("סכום ההעברה לטורקיה ב-PS אינו תואם לדולר מהקופה, למט״ח שנבחר ולעמלה שנוכתה");
       }
-      if (ilDraft.turkeyUsdManual && ilDraft.turkeyUsd > 0 && !turkeyAmountMatchesSources(ilDraft, "IL")) {
-        throw new Error("סכום ההעברה לטורקיה ב-IL אינו תואם לדולר מהקופה, למט״ח שנבחר ולעמלה שנוכתה");
+      if (ilDraft.turkeyUsd > 0 && Math.abs(ilDraft.turkeyUsd - ilDraft.fromUsd) > 0.01) {
+        throw new Error("סכום ההעברה לטורקיה ב-IL חייב להיות שווה לדולר שיצא מקופת IL");
       }
       const psPlan = planWorkSide({ usd: 0, ils: 0 }, psDraft, "PS");
       const ilPlan = planWorkSide({ usd: 0, ils: 0 }, ilDraft, "IL");
       const psFx = facts.fx.filter((row) => row.track !== "IL");
-      const ilFx = facts.fx.filter((row) => row.track === "IL");
       const psUnassigned = unassignedFxPurchases(
         psFx,
         facts.turkey,
@@ -585,25 +581,13 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         work.ps.savedTurkeyUsd,
         work.ps.assignedCommissionUsd,
       );
-      const ilUnassigned = unassignedFxPurchases(
-        ilFx,
-        facts.turkey,
-        "IL",
-        work.il.savedTurkeyUsd,
-        work.il.assignedCommissionUsd,
-      );
       const psParts = turkeyAssignmentParts(psDraft, "PS");
       const ilParts = turkeyAssignmentParts(ilDraft, "IL");
       if (selectedFxUsd(psDraft, "PS") - pendingFxUsd(psDraft, "PS") > 0.01) {
         throw new Error("לא ניתן להעביר יותר ממט״ח PS הזמין");
       }
-      if (selectedFxUsd(ilDraft, "IL") + selectedFxToCashUsd(ilDraft, "IL") - pendingFxUsd(ilDraft, "IL") > 0.01) {
-        throw new Error("לא ניתן להעביר יותר ממט״ח IL הזמין");
-      }
       const psAssignedIds = fxPurchaseIdsForAssignedUsd(psUnassigned, psParts.assignedFxUsd);
-      const ilAssignedIds = fxPurchaseIdsForAssignedUsd(ilUnassigned, ilParts.assignedFxUsd);
       const psConsumedIds = fxPurchaseIdsFullyConsumed(psUnassigned, psParts.assignedFxUsd);
-      const ilConsumedIds = fxPurchaseIdsFullyConsumed(ilUnassigned, ilParts.assignedFxUsd);
       const psTransferId = await appendTurkeyTransfer(tx, {
         week: input.week,
         weekStartYmd: input.weekStartYmd,
@@ -619,18 +603,18 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
         },
         workCountry: input.workCountry,
       });
-      const ilTransferId = await appendTurkeyTransfer(tx, {
+      await appendTurkeyTransfer(tx, {
         week: input.week,
         weekStartYmd: input.weekStartYmd,
         source: "IL",
         amount: ilPlan.turkeyUsd,
         userId: input.userId,
         metadata: {
-          assignedFxIds: ilAssignedIds,
-          assignedFxUsd: ilParts.assignedFxUsd,
-          assignedCommissionUsd: ilParts.assignedCommissionUsd,
+          assignedFxIds: [],
+          assignedFxUsd: 0,
+          assignedCommissionUsd: 0,
           fromUsd: ilParts.fromUsd,
-          commissionDeducted: !ilDraft.commissionInTurkey,
+          commissionDeducted: true,
         },
         workCountry: input.workCountry,
       });
@@ -644,24 +628,6 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
           workCountry: input.workCountry,
         });
       }
-      if (ilTransferId) {
-        await assignFxPurchases(tx, {
-          week: input.week,
-          track: "IL",
-          purchaseIds: ilConsumedIds,
-          transferId: ilTransferId,
-          userId: input.userId,
-          workCountry: input.workCountry,
-        });
-      }
-      await allocateIlFxToCash(tx, {
-        week: input.week,
-        amount: selectedFxToCashUsd(ilDraft, "IL"),
-        assignedFxUsd: roundMoney(work.il.assignedFxUsd + (ilTransferId ? ilParts.assignedFxUsd : 0)),
-        userId: input.userId,
-        workCountry: input.workCountry,
-      });
-
       try {
         await tx.auditLog.create({
           data: {
@@ -711,10 +677,24 @@ export async function cancelWorkScreen(input: {
         userId: input.userId,
         workCountry: input.workCountry,
       });
+      await saveUsdCommission(tx, {
+        week: input.week,
+        weekStartYmd: input.weekStartYmd,
+        expenses,
+        cash: false,
+        amount: 0,
+        userId: input.userId,
+        workCountry: input.workCountry,
+      });
       await upsertExpense(tx, {
         week: input.week,
         weekStartYmd: input.weekStartYmd,
-        existingIds: ids((row) => isWorkCommissionNote(row.notes) && row.paymentMethod.trim().toUpperCase() !== "CASH"),
+        existingIds: ids(
+          (row) =>
+            isWorkCommissionNote(row.notes) &&
+            row.paymentMethod.trim().toUpperCase() !== "CASH" &&
+            row.currency !== "USD",
+        ),
         amount: 0,
         currency: "ILS",
         paymentMethod: "BANK_TRANSFER",

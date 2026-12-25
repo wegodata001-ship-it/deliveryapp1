@@ -15,7 +15,7 @@ import {
   type SimpleCashFlowRange,
   type SimpleCashFlowSnapshot,
 } from "@/app/admin/cash-flow/simple-cash-flow-action";
-import { cashFlowFxPurchasePreview, ilBankIlsReceipts, ilBookBridges, ilFxRate, ilIlsBankBreakdown, movementWithinBalance, proposedPsBankTransferIls, psFxPurchaseQuote, psUsdTransferUsd, roundMoney, turkeySettlement, turkeySettlementTone, usdFromIls, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
+import { ilBankIlsReceipts, ilBookBridges, ilFxRate, ilIlsBankBreakdown, movementWithinBalance, proposedPsBankTransferIls, psFxPurchaseQuote, psUsdTransferUsd, roundMoney, turkeySettlement, turkeySettlementTone, usdFromIls, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
 import type { TurkeyHistorySourceFilter } from "@/lib/flow-control/turkey-transfer-history";
 import {
   amountText,
@@ -120,7 +120,6 @@ export function CashflowControlScreen({
   const [ilHistoryCurrency, setIlHistoryCurrency] = useState<IlCashCurrency>("USD");
   const [ilHistoryToWeek, setIlHistoryToWeek] = useState("");
   const [ilHistorySource, setIlHistorySource] = useState("");
-  const [fxUsd, setFxUsd] = useState("");
   const [fxIls, setFxIls] = useState("");
   const [fxRate, setFxRate] = useState("");
   const saveGate = useRef(false);
@@ -144,7 +143,6 @@ export function CashflowControlScreen({
     setWorkCancel(false);
     setDrillStack([]);
     setFxBuy(null);
-    setFxUsd("");
     setFxIls("");
     setFxRate("");
     fxCountryRef.current = null;
@@ -381,12 +379,12 @@ export function CashflowControlScreen({
       };
       const ilDraft = {
         ...draftFromForm(workIl, "IL"),
-        assignedFxUsd: row.work.il.assignedFxUsd,
-        assignedCommissionUsd: row.work.il.assignedCommissionUsd,
-        commissionInTurkey: row.work.il.commissionInTurkey,
-        fxTrackedUsd: row.work.il.fxTrackedUsd,
-        assignedTrackedFxUsd: row.work.il.assignedTrackedFxUsd,
-        fxSavedToCashUsd: row.work.il.fxSavedToCashUsd,
+        assignedFxUsd: 0,
+        assignedCommissionUsd: 0,
+        commissionInTurkey: false,
+        commissionUsd: 0,
+        turkeyUsd: parseWorkAmount(workIl.fromUsd),
+        turkeyUsdManual: false,
       };
       const saved = await saveSimpleWorkAction({
         week: row.week,
@@ -404,7 +402,7 @@ export function CashflowControlScreen({
       setMessageError(false);
       setWorkConfirm(false);
       const resetPs = { ...workPs, fromUsd: "", fxTransferUsd: "", turkeyUsd: "" };
-      const resetIl = { ...workIl, fromUsd: "", fxTransferUsd: "", fxToCashUsd: "", turkeyUsd: "" };
+      const resetIl = { ...workIl, fromUsd: "", fxTransferUsd: "", fxToCashUsd: "", turkeyUsd: "", commissionUsd: "" };
       preserveFromUsd.current = null;
       setPsTurkeyEdited(false);
       setIlTurkeyEdited(false);
@@ -525,6 +523,10 @@ export function CashflowControlScreen({
       openIlHistory("ILS", target.week, "העברות מ-PS");
       return;
     }
+    if (field === "transfer" && side === "IL") {
+      openIlHistory("USD", target.week, "העברות בנקאיות");
+      return;
+    }
     if (field === "psUsdBook" || field === "psIlsBook") {
       const bookId = field === "psUsdBook" ? "PS_USD" : "PS_ILS";
       request = { kind: "book", weeks, bookId, opening: target.books[bookId].opening, expected: target.books[bookId].closing };
@@ -581,15 +583,11 @@ export function CashflowControlScreen({
     let snapshot: SimpleCashFlowSnapshot | undefined;
     const fxIls = positive(form.fxIls);
     const enteredRate = parseWorkRate(form.fxRate);
-    const fxUsd = side === "PS" ? (fxIls != null && enteredRate > 0 ? usdFromIls(fxIls, enteredRate) : null) : positive(form.fxUsd);
-    const fxRate = side === "PS" ? (enteredRate > 0 ? enteredRate : null) : fxUsd != null && fxIls != null ? ilFxRate(fxUsd, fxIls) : null;
-    const fxStarted = side === "PS" ? form.fxIls.trim() !== "" || form.fxRate.trim() !== "" : form.fxIls.trim() !== "" || form.fxUsd.trim() !== "";
+    const fxUsd = fxIls != null && enteredRate > 0 ? usdFromIls(fxIls, enteredRate) : side === "IL" ? positive(form.fxUsd) : null;
+    const fxRate = enteredRate > 0 ? enteredRate : side === "IL" && fxUsd != null && fxIls != null ? ilFxRate(fxUsd, fxIls) : null;
+    const fxStarted = form.fxIls.trim() !== "" || form.fxRate.trim() !== "" || (side === "IL" && form.fxUsd.trim() !== "");
     if (fxStarted && (fxIls == null || fxUsd == null || fxRate == null)) {
-      setMessage(
-        side === "PS"
-          ? "רכישת מט\"ח דורשת סכום שקלים ושער רכישה גדולים מאפס"
-          : "רכישת מט\"ח דורשת סכום שקלים וסכום דולרים גדולים מאפס",
-      );
+      setMessage("רכישת מט\"ח דורשת סכום שקלים ושער רכישה גדולים מאפס");
       setMessageError(true);
       return false;
     }
@@ -940,7 +938,6 @@ export function CashflowControlScreen({
                 }
                 fxCountryRef.current = workCountry;
                 setFxBuy({ week, side, country: workCountry });
-                setFxUsd("");
                 setFxIls("");
                 setMessage("");
               }}
@@ -993,10 +990,8 @@ export function CashflowControlScreen({
           row={range.weeks.find((item) => item.week === fxBuy.week) ?? null}
           side={fxBuy.side}
           country={fxBuy.country}
-          usd={fxUsd}
           ils={fxIls}
           rate={fxRate}
-          setUsd={setFxUsd}
           setIls={setFxIls}
           setRate={setFxRate}
           availableFxUsd={fxAvailableUsd(range.weeks.find((item) => item.week === fxBuy.week) ?? null, fxBuy.side)}
@@ -1018,7 +1013,6 @@ export function CashflowControlScreen({
                 : null;
             void saveSide(side, row, {
               ...EMPTY_FORM,
-              fxUsd,
               fxIls,
               fxRate,
             }).then((ok) => {
@@ -1028,7 +1022,6 @@ export function CashflowControlScreen({
                 setWorkPs((current) => ({ ...current, transferIls: amountText(nextBank) }));
               }
               setFxBuy(null);
-              setFxUsd("");
               setFxIls("");
               setFxRate("");
             });
@@ -1102,14 +1095,16 @@ export function CashflowControlScreen({
             }
             fxCountryRef.current = workCountry;
             setFxBuy({ week: workWeek, side, country: workCountry });
-            setFxUsd("");
             setFxIls("");
             setFxRate("");
             setMessage("");
           }}
           ilFxPreview={
             fxBuy?.side === "IL" && fxBuy.week === workWeek
-              ? { ils: positive(fxIls) ?? 0, usd: positive(fxUsd) ?? 0 }
+              ? {
+                  ils: positive(fxIls) ?? 0,
+                  usd: usdFromIls(positive(fxIls) ?? 0, parseWorkRate(fxRate)) ?? 0,
+                }
               : null
           }
           psFxPreview={
@@ -1130,10 +1125,8 @@ function FxPurchaseDialog({
   row,
   side,
   country,
-  usd,
   ils,
   rate,
-  setUsd,
   setIls,
   setRate,
   availableFxUsd,
@@ -1145,10 +1138,8 @@ function FxPurchaseDialog({
   row: SimpleCashFlowSnapshot | null;
   side: Side;
   country: WorkCountryCode;
-  usd: string;
   ils: string;
   rate: string;
-  setUsd: (value: string) => void;
   setIls: (value: string) => void;
   setRate: (value: string) => void;
   availableFxUsd: number;
@@ -1169,18 +1160,17 @@ function FxPurchaseDialog({
           rate: parseWorkRate(rate),
         })
       : null;
-  const ilPreview =
+  const ilQuote =
     side === "IL"
-      ? cashFlowFxPurchasePreview({
+      ? psFxPurchaseQuote({
           availableIls,
           availableUsd,
           ilsAmount: positive(ils) ?? 0,
-          usdReceived: positive(usd) ?? 0,
-          creditUsdToCash: false,
+          rate: parseWorkRate(rate),
         })
       : null;
-  const ilsAfter = psQuote?.ilsAfter ?? ilPreview?.ilsAfter ?? availableIls;
-  const purchasedUsd = psQuote?.purchasedUsd ?? positive(usd) ?? 0;
+  const ilsAfter = psQuote?.ilsAfter ?? ilQuote?.ilsAfter ?? availableIls;
+  const purchasedUsd = psQuote?.purchasedUsd ?? ilQuote?.purchasedUsd ?? 0;
   const nextAvailableFxUsd = roundMoney(availableFxUsd + purchasedUsd);
   return (
     <div
@@ -1206,29 +1196,18 @@ function FxPurchaseDialog({
           סכום השקלים לרכישה
           <input autoFocus inputMode="decimal" value={ils} onChange={(event) => setIls(event.target.value)} disabled={saving} />
         </label>
-        {side === "PS" ? (
-          <label>
-            שער רכישת מט״ח
-            <input inputMode="decimal" value={rate} onChange={(event) => setRate(event.target.value)} disabled={saving} />
-          </label>
-        ) : (
-          <label>
-            סכום הדולרים שנרכש בפועל
-            <input inputMode="decimal" value={usd} onChange={(event) => setUsd(event.target.value)} disabled={saving} />
-          </label>
-        )}
-        {side === "PS" ? (
-          <p>סכום הדולרים שנרכש: {psQuote && psQuote.purchasedUsd > 0 ? money(psQuote.purchasedUsd, "USD") : "—"}</p>
-        ) : (
-          <p>שער רכישת דולר: {ilPreview?.rate != null ? ilPreview.rate.toFixed(4) : "—"}</p>
-        )}
+        <label>
+          שער רכישת מט״ח
+          <input inputMode="decimal" value={rate} onChange={(event) => setRate(event.target.value)} disabled={saving} />
+        </label>
+        <p>סכום הדולרים שנרכש: {purchasedUsd > 0 ? money(purchasedUsd, "USD") : "—"}</p>
         <p className={ilsAfter < 0 ? "is-debt" : ""}>יתרת שקלים לאחר הרכישה: {money(ilsAfter, "ILS")}</p>
         {ilsAfter < 0 ? <p className="scf-fx__note">הרכישה תגדיל את יתרת החובה בקופה</p> : null}
-        <p>רכישות מט״ח זמינות בדולר: {money(nextAvailableFxUsd, "USD")}</p>
+        {side === "PS" ? <p>רכישות מט״ח זמינות בדולר: {money(nextAvailableFxUsd, "USD")}</p> : null}
         {side === "PS" ? (
           <p>העברה מוצעת לבנק: {money(psQuote?.proposedBankIls ?? 0, "ILS")}</p>
         ) : (
-          <p>יתרת דולר בקופה לאחר הרכישה: {money(ilPreview?.usdAfter ?? availableUsd, "USD")}</p>
+          <p>יתרת דולר בקופה לאחר הרכישה: {money(ilQuote?.usdAfter ?? availableUsd, "USD")}</p>
         )}
         {error ? <p className="is-debt">{error}</p> : null}
         <div className="scf-fx__actions">
@@ -1334,7 +1313,6 @@ function WorkDialog({
     commissionInTurkey: row?.work.il.commissionInTurkey ?? false,
   };
   const psPendingFx = row ? pendingFxUsd({ ...previewPs, assignedFxUsd: psAssigned.assignedFxUsd }, "PS") : 0;
-  const ilPendingFx = row ? pendingFxUsd({ ...previewIl, assignedFxUsd: ilAssigned.assignedFxUsd }, "IL") : 0;
   const psAutoTurkey = row
     ? suggestedTurkeyUsd(
         {
@@ -1346,17 +1324,6 @@ function WorkDialog({
         "PS",
       )
     : 0;
-  const ilAutoTurkey = row
-    ? suggestedTurkeyUsd(
-        {
-          ...previewIl,
-          turkeyUsdManual: false,
-          fxTransferUsdManual: ilFxEdited,
-          ...ilAssigned,
-        },
-        "IL",
-      )
-    : 0;
   useEffect(() => {
     if (!row || turkeySyncHold) return;
     const nextPsFx = psFxEdited ? ps.fxTransferUsd : amountText(psPendingFx);
@@ -1364,22 +1331,17 @@ function WorkDialog({
     if (ps.fxTransferUsd !== nextPsFx || ps.turkeyUsd !== nextPsTurkey) {
       setPs({ ...ps, fxTransferUsd: nextPsFx, turkeyUsd: nextPsTurkey });
     }
-    const nextIlFx = ilFxEdited ? il.fxTransferUsd : amountText(ilPendingFx);
-    const nextIlTurkey = ilTurkeyEdited ? il.turkeyUsd : amountText(ilAutoTurkey);
-    if (il.fxTransferUsd !== nextIlFx || il.turkeyUsd !== nextIlTurkey) {
-      setIl({ ...il, fxTransferUsd: nextIlFx, turkeyUsd: nextIlTurkey });
+    const nextIlTurkey = amountText(parseWorkAmount(il.fromUsd));
+    if (il.turkeyUsd !== nextIlTurkey) {
+      setIl({ ...il, turkeyUsd: nextIlTurkey });
     }
   }, [
     row,
     turkeySyncHold,
     psTurkeyEdited,
-    ilTurkeyEdited,
     psFxEdited,
-    ilFxEdited,
     psAutoTurkey,
-    ilAutoTurkey,
     psPendingFx,
-    ilPendingFx,
     ps,
     il,
     setPs,
@@ -1432,12 +1394,8 @@ function WorkDialog({
                 title="PS"
                 tone="ps"
                 balances={[
-                  ["psUsdBook", "יתרת דולר זמינה", money(row.books.PS_USD.closing, "USD"), row.books.PS_USD.closing],
-                  ["psIlsBook", "יתרת שקל זמינה", money(available.ps.ils, "ILS"), available.ps.ils],
-                ]}
-                finals={[
-                  ["יתרת PS בדולר", money(plan.ps.usdAfter, "USD"), plan.ps.usdAfter],
-                  ["יתרת PS בשקל", money(plan.ps.ilsAfter, "ILS"), plan.ps.ilsAfter],
+                  ["psUsdBook", "יתרת דולר זמינה", money(plan.ps.usdAfter, "USD"), plan.ps.usdAfter, plan.ps.usdAfter !== row.books.PS_USD.closing],
+                  ["psIlsBook", "יתרת שקל זמינה", money(plan.ps.ilsAfter, "ILS"), plan.ps.ilsAfter, plan.ps.ilsAfter !== row.books.PS_ILS.closing],
                 ]}
                 onBalance={(field) => onOpen("PS", field)}
               >
@@ -1489,70 +1447,41 @@ function WorkDialog({
                 title="IL"
                 tone="il"
                 balances={[
-                  ["ilUsdBook", "יתרת דולר זמינה", money(row.books.IL_USD.closing, "USD"), row.books.IL_USD.closing],
-                  ["ilIlsBook", "יתרת שקל זמינה", money(available.il.ils, "ILS"), available.il.ils],
-                ]}
-                finals={[
-                  ["יתרת IL בדולר", money(plan.il.usdAfter, "USD"), plan.il.usdAfter],
-                  ["יתרת IL בשקל", money(plan.il.ilsAfter, "ILS"), plan.il.ilsAfter],
+                  ["ilUsdBook", "יתרת דולר זמינה", money(plan.il.usdAfter, "USD"), plan.il.usdAfter, plan.il.usdAfter !== row.books.IL_USD.closing],
+                  ["ilIlsBook", "יתרת שקל זמינה", money(plan.il.ilsAfter, "ILS"), plan.il.ilsAfter, plan.il.ilsAfter !== row.books.IL_ILS.closing],
                 ]}
                 onBalance={(field) => onOpen("IL", field)}
               >
+                <CalcRow label="העברות בנקאיות בדולר" value={money(row.receipts.transfer.usd, "USD")} onOpen={() => onOpen("IL", "transfer")} />
                 {ilBreakdown ? (
                   <>
-                    <CalcRow label="העברות בנקאיות בשקלים" value={money(ilBreakdown.bankIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsBank")} />
-                    <CalcRow label="אשראי בשקלים" value={money(ilBreakdown.creditIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsCredit")} />
-                    <CalcRow label="צ'קים בשקלים" value={money(ilBreakdown.checksIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsChecks")} />
+                    <CalcRow label="העברות בנקאיות בשקל" value={money(ilBreakdown.bankIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsBank")} />
+                    <CalcRow label="אשראי בשקל" value={money(ilBreakdown.creditIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsCredit")} />
+                    <CalcRow label="צ'קים בשקל" value={money(ilBreakdown.checksIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsChecks")} />
                     <CalcRow label="שקלים שהועברו מ-PS ל-IL" value={money(ilBreakdown.psToIlIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsPs")} />
                   </>
                 ) : null}
                 {row.activity.psToIlUsd !== 0 ? <CalcRow label="דולרים שהועברו מ-PS ל-IL" value={money(row.activity.psToIlUsd, "USD")} /> : null}
                 {row.books.IL_USD.opening !== 0 ? <CalcRow label="יתרת פתיחה בדולר" value={money(row.books.IL_USD.opening, "USD")} debt={row.books.IL_USD.opening < 0} /> : null}
                 {row.books.IL_ILS.opening !== 0 ? <CalcRow label="יתרת פתיחה בשקל" value={money(row.books.IL_ILS.opening, "ILS")} debt={row.books.IL_ILS.opening < 0} /> : null}
-                <Field label="דולר שיצא מקופת IL" value={il.fromUsd} disabled={saving} onChange={(v) => setIl({ ...il, fromUsd: v })} onOpen={() => onOpen("IL", "turkey")} />
                 <button type="button" className="scf-btn scf-fx-btn" disabled={saving} onClick={() => onFx("IL")}>
                   רכישת מט״ח IL
                 </button>
-                <CalcRow label="רכישות מט״ח זמינות בדולר" value={money(ilPendingFx, "USD")} />
                 <Field
-                  label="כמה להעביר מרכישת מט״ח?"
-                  value={il.fxTransferUsd}
+                  label="עמלת בנק IL בשקלים (₪)"
+                  value={il.commissionIls}
                   disabled={saving}
-                  onChange={(v) => {
-                    setIlFxEdited(true);
-                    setIl({ ...il, fxTransferUsd: v });
-                  }}
+                  onChange={(v) => setIl({ ...il, commissionIls: v, commissionDirection: "OUT" })}
+                  onOpen={() => onOpen("IL", "commission")}
                 />
                 <Field
-                  label="כמה להעביר לקופת דולר IL?"
-                  value={il.fxToCashUsd}
+                  label="דולר שיצא מקופת IL"
+                  value={il.fromUsd}
                   disabled={saving}
-                  onChange={(v) => setIl({ ...il, fxToCashUsd: v })}
-                />
-                <Field label="עמלה IL בדולר" value={il.commissionUsd} disabled={saving} onChange={(v) => setIl({ ...il, commissionUsd: v })} onOpen={() => onOpen("IL", "commission")} />
-                <Field
-                  label="סה״כ העברה לטורקיה בדולר"
-                  value={il.turkeyUsd}
-                  disabled={saving}
-                  onChange={(v) => {
-                    setIlTurkeyEdited(true);
-                    const aligned = alignTurkeySources(
-                      parseWorkAmount(v),
-                      selectedFxUsd({ ...previewIl, ...ilAssigned, fxTransferUsd: parseWorkAmount(il.fxTransferUsd), fxTransferUsdManual: true }, "IL"),
-                      ilPendingFx,
-                      pendingCommissionUsd({ ...previewIl, ...ilAssigned }, "IL"),
-                      ilAssigned.commissionInTurkey,
-                    );
-                    setIl({
-                      ...il,
-                      turkeyUsd: v,
-                      fromUsd: amountText(aligned.fromUsd),
-                      fxTransferUsd: amountText(aligned.fxTransferUsd),
-                    });
-                    if (aligned.fxTransferUsd !== parseWorkAmount(il.fxTransferUsd)) setIlFxEdited(true);
-                  }}
+                  onChange={(v) => setIl({ ...il, fromUsd: v, turkeyUsd: v })}
                   onOpen={() => onOpen("IL", "turkey")}
                 />
+                <CalcRow label="העברה לטורקיה IL בדולר" value={money(parseWorkAmount(il.fromUsd), "USD")} onOpen={() => onOpen("IL", "turkey")} />
               </WorkSide>
             </div>
             <div className="scf-work__turkey">
@@ -1564,8 +1493,8 @@ function WorkDialog({
                 psTurkeyUsd={row.work.ps.savedTurkeyUsd}
                 ilFromUsd={parseWorkAmount(il.fromUsd)}
                 ilPurchasedUsd={row.work.il.fxUsd}
-                ilCommissionUsd={row.work.il.commissionUsd}
-                ilTurkeyUsd={row.work.il.savedTurkeyUsd}
+                ilCommissionUsd={0}
+                ilTurkeyUsd={parseWorkAmount(il.fromUsd)}
                 turkeyTotal={roundMoney(row.work.ps.savedTurkeyUsd + row.work.il.savedTurkeyUsd)}
                 remaining={turkeyRemaining}
                 remainingTone={turkeyRemainingTone}
@@ -1580,7 +1509,7 @@ function WorkDialog({
                 <CalcRow label="יתרת IL בשקל לפני" value={money(available.il.ils, "ILS")} debt={available.il.ils < 0} />
                 <CalcRow label="רכישת מט״ח PS בשקלים" value={money(parseWorkAmount(ps.fxIls), "ILS")} />
                 <CalcRow label="רכישת מט״ח IL בשקלים" value={money(parseWorkAmount(il.fxIls), "ILS")} />
-                <CalcRow label="עמלת IL בשקל" value={money(plan.il.commissionIls, "ILS")} />
+                <CalcRow label="עמלת בנק IL בשקלים (₪)" value={money(plan.il.commissionIls, "ILS")} />
                 <TurkeyExplainRows
                   ordersUsd={turkeyRemaining?.ordersUsd ?? row?.ordersUsd ?? 0}
                   psFromUsd={parseWorkAmount(ps.fromUsd)}
@@ -1589,7 +1518,7 @@ function WorkDialog({
                   psTurkeyUsd={plan.turkeyPs}
                   ilFromUsd={parseWorkAmount(il.fromUsd)}
                   ilPurchasedUsd={plan.il.purchasedUsd}
-                  ilCommissionUsd={plan.il.commissionUsd}
+                  ilCommissionUsd={0}
                   ilTurkeyUsd={plan.turkeyIl}
                   turkeyTotal={plan.turkeyTotal}
                   remaining={turkeyRemaining}
@@ -1632,15 +1561,13 @@ function WorkSide({
   tone,
   purchased,
   balances,
-  finals,
   onBalance,
   children,
 }: {
   title: string;
   tone: "ps" | "il";
   purchased?: string;
-  balances: Array<[string, string, string, number]>;
-  finals: Array<[string, string, number]>;
+  balances: Array<[string, string, string, number, boolean?]>;
   onBalance: (field: string) => void;
   children: ReactNode;
 }) {
@@ -1648,10 +1575,11 @@ function WorkSide({
     <article className={`scf-card scf-card--${tone}${tone === "ps" ? " scf-card--ps-compact" : ""}`}>
       <h2>{title}</h2>
       <div className="scf-work__balances">
-        {balances.map(([field, label, value, amount]) => (
-          <button key={field} type="button" onClick={() => onBalance(field)}>
+        {balances.map(([field, label, value, amount, expected]) => (
+          <button key={field} type="button" className={expected ? "is-expected" : undefined} onClick={() => onBalance(field)}>
             <span>
               {label}
+              {expected ? " · צפוי לפני שמירה" : ""}
               {field.startsWith("il") ? <i className="scf-history-icon" aria-hidden="true"> היסטוריה</i> : null}
             </span>
             <strong className={balanceClass(amount)}>{value}</strong>
@@ -1660,14 +1588,6 @@ function WorkSide({
       </div>
       <div className="scf-work__fields">{children}</div>
       {purchased ? <CalcRow label="דולר שנרכש השבוע" value={purchased} /> : null}
-      <div className="scf-work__balances">
-        {finals.map(([label, value, amount]) => (
-          <div key={label} className="scf-work__final">
-            <span>{label}</span>
-            <strong className={balanceClass(amount)}>{value}</strong>
-          </div>
-        ))}
-      </div>
     </article>
   );
 }
@@ -1926,7 +1846,10 @@ function formFromDraft(draft: WorkSideDraft, side: Side): FormState {
     commissionUsd: amountText(draft.commissionUsd),
     commissionIls: amountText(draft.commissionIls),
     commissionDirection: draft.commissionDirection === "IN" ? "IN" : "OUT",
-    turkeyUsd: amountText(suggestedTurkeyUsd({ ...draft, fromUsd: 0, turkeyUsdManual: false }, side)),
+    turkeyUsd:
+      side === "IL"
+        ? amountText(draft.fromUsd)
+        : amountText(suggestedTurkeyUsd({ ...draft, fromUsd: 0, turkeyUsdManual: false }, side)),
     fxTransferUsd: amountText(pendingFxUsd(draft, side)),
     fxToCashUsd: "",
     transferUsd: amountText(draft.transferUsd),
@@ -1941,21 +1864,19 @@ function draftFromForm(form: FormState, side: Side = "IL"): WorkSideDraft {
   const enteredUsd = parseWorkAmount(form.fxUsd);
   const enteredRate = parseWorkRate(form.fxRate);
   const fxUsd =
-    side === "PS"
-      ? enteredUsd > 0
-        ? enteredUsd
-        : purchasedUsdFromIls(fxIls, enteredRate)
-      : enteredUsd;
+    enteredUsd > 0
+      ? enteredUsd
+      : purchasedUsdFromIls(fxIls, enteredRate);
   return {
     fromUsd: parseWorkAmount(form.fromUsd),
     fxUsd,
     fxIls,
-    fxRate: side === "PS" ? enteredRate : fxUsd > 0 && fxIls > 0 ? purchaseRateFromAmounts(fxUsd, fxIls) : enteredRate,
-    commissionUsd: parseWorkAmount(form.commissionUsd),
+    fxRate: enteredRate > 0 ? enteredRate : fxUsd > 0 && fxIls > 0 ? purchaseRateFromAmounts(fxUsd, fxIls) : enteredRate,
+    commissionUsd: side === "IL" ? 0 : parseWorkAmount(form.commissionUsd),
     commissionIls: parseWorkAmount(form.commissionIls),
     commissionDirection: form.commissionDirection === "IN" ? "IN" : "OUT",
-    turkeyUsd: parseWorkAmount(form.turkeyUsd),
-    turkeyUsdManual: true,
+    turkeyUsd: side === "IL" ? parseWorkAmount(form.fromUsd) : parseWorkAmount(form.turkeyUsd),
+    turkeyUsdManual: side !== "IL",
     fxTransferUsd: parseWorkAmount(form.fxTransferUsd),
     fxTransferUsdManual: true,
     fxToCashUsd: parseWorkAmount(form.fxToCashUsd),

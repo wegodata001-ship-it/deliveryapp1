@@ -1,17 +1,19 @@
 /**
  * תוכנית מסך העבודה השבועי.
- * דולר שנרכש ב-PS = שקלים / שער. ב-IL נשאר סכום הדולר שהוזן, או שקלים / שער.
- * שער רכישה ב-PS הוא השער שהוזן. ב-IL שער רכישה = שקלים / דולרים.
- * רכישת מט״ח נשמרת כיתרה זמינה. המשתמש בוחר כמה ממנה להעביר.
- * העברה לטורקיה = דולר מהקופה + דולר שנבחר מרכישות מט״ח − עמלה.
+ * דולר שנרכש = שקלים / שער, ב-PS וב-IL.
+ * שער רכישה הוא השער שהוזן. ברכישת IL היסטורית בלי שער, השער מחושב משקלים / דולרים.
+ * רכישת מט״ח PS נשמרת כיתרה זמינה. המשתמש בוחר כמה ממנה להעביר.
+ * רכישת מט״ח IL נכנסת במלואה לקופת הדולר IL.
+ * העברה לטורקיה PS = דולר מהקופה + דולר שנבחר מרכישות מט״ח − עמלת PS בדולר.
+ * העברה לטורקיה IL = דולר שיצא מקופת IL. עמלת IL בשקלים יורדת מהבנק ואינה משנה את ההעברה.
  * עמלה היסטורית שנשמרה כ-SCF|COMMISSION|TURKEY נשארת בחישוב הישן ולא משתנה רטרואקטיבית.
- * הסכום המחושב הוא ברירת המחדל. סכום ידני חייב להתאים למקורות: קופה + מט״ח שנבחר − עמלה.
+ * הסכום המחושב הוא ברירת המחדל. סכום ידני ב-PS חייב להתאים למקורות: קופה + מט״ח שנבחר − עמלה.
  * יתרה שלילית בקופה מותרת ואינה חוסמת שמירה.
- * עמלת IL בשקלים נשארת בשקלים ואינה נכנסת לנוסחת הדולר.
  */
 
 import {
   ilFxRate,
+  ilTurkeyCashDelta,
   roundMoney,
   TRANSFER_NOTE,
   usdFromIls,
@@ -153,14 +155,7 @@ export function pendingFxUsd(
   draft: Pick<WorkSideDraft, "fxUsd" | "fxIls" | "fxRate" | "assignedFxUsd" | "fxTrackedUsd" | "assignedTrackedFxUsd" | "fxSavedToCashUsd">,
   side: "PS" | "IL",
 ): number {
-  if (side === "IL" && draft.fxTrackedUsd != null) {
-    return roundMoney(
-      Math.max(
-        0,
-        roundMoney(draft.fxTrackedUsd) - roundMoney(draft.assignedTrackedFxUsd ?? 0) - roundMoney(draft.fxSavedToCashUsd ?? 0),
-      ),
-    );
-  }
+  if (side === "IL") return 0;
   return roundMoney(Math.max(0, purchasedUsdFromDraft(draft, side) - roundMoney(draft.assignedFxUsd ?? 0)));
 }
 
@@ -168,10 +163,9 @@ export function selectedFxToCashUsd(
   draft: Pick<WorkSideDraft, "fxUsd" | "fxIls" | "fxRate" | "assignedFxUsd" | "fxTransferUsd" | "fxTransferUsdManual" | "fxToCashUsd" | "fxTrackedUsd" | "assignedTrackedFxUsd">,
   side: "PS" | "IL",
 ): number {
-  if (side !== "IL" || draft.fxTrackedUsd == null) return 0;
-  const selected = selectedFxUsd(draft, side);
-  const pool = pendingFxUsd(draft, side);
-  return roundMoney(Math.min(Math.max(0, pool - selected), Math.max(0, draft.fxToCashUsd ?? 0)));
+  void draft;
+  void side;
+  return 0;
 }
 
 export function pendingCommissionUsd(
@@ -195,6 +189,7 @@ export function deductedCommissionUsd(
   selectedFx: number,
   side: "PS" | "IL",
 ): number {
+  if (side === "IL") return 0;
   const pending = pendingCommissionUsd(draft, side);
   if (draft.commissionInTurkey) return pending;
   return roundMoney(Math.min(pending, roundMoney(Math.max(0, draft.fromUsd) + Math.max(0, selectedFx))));
@@ -225,9 +220,8 @@ export function ilTurkeyUsd(
   >,
   purchasedUsd?: number,
 ): number {
-  const selected = purchasedUsd == null ? selectedFxUsd(draft, "IL") : roundMoney(Math.max(0, purchasedUsd));
-  const fee = deductedCommissionUsd(draft, selected, "IL");
-  return turkeyTransferUsd(draft.fromUsd, selected, fee, draft.commissionInTurkey);
+  void purchasedUsd;
+  return roundMoney(Math.max(0, draft.fromUsd));
 }
 
 export function suggestedTurkeyUsd(draft: WorkSideDraft, side: "PS" | "IL"): number {
@@ -238,9 +232,12 @@ export function turkeyAssignmentParts(
   draft: WorkSideDraft,
   side: "PS" | "IL",
 ): { assignedFxUsd: number; assignedCommissionUsd: number; fromUsd: number; turkeyUsd: number } {
+  const fromUsd = roundMoney(Math.max(0, draft.fromUsd));
+  if (side === "IL") {
+    return { assignedFxUsd: 0, assignedCommissionUsd: 0, fromUsd, turkeyUsd: fromUsd };
+  }
   const assignedFxUsd = selectedFxUsd(draft, side);
   const assignedCommissionUsd = deductedCommissionUsd(draft, assignedFxUsd, side);
-  const fromUsd = roundMoney(Math.max(0, draft.fromUsd));
   return {
     assignedFxUsd,
     assignedCommissionUsd,
@@ -370,25 +367,27 @@ export function planWorkSide(
   const purchasedUsd = purchasedUsdFromDraft(draft, side);
   const pendingPurchasedUsd = pendingFxUsd(draft, side);
   const selectedPurchasedUsd = selectedFxUsd(draft, side);
-  const commissionUsd = roundMoney(draft.commissionUsd);
+  const commissionUsd = side === "IL" ? 0 : roundMoney(draft.commissionUsd);
   const commissionIls = side === "IL" ? signedCommissionIls(draft) : 0;
   const deductedFee = deductedCommissionUsd(draft, selectedPurchasedUsd, side);
-  const autoTurkeyUsd = turkeyTransferUsd(draft.fromUsd, selectedPurchasedUsd, deductedFee, draft.commissionInTurkey);
-  const turkeyUsd = draft.turkeyUsdManual ? roundMoney(Math.max(0, draft.turkeyUsd)) : autoTurkeyUsd;
-  const feeLeavesCash = draft.commissionInTurkey ? 0 : deductedFee;
-  const fxToCash = selectedFxToCashUsd(draft, side);
-  const trackedIl = side === "IL" && draft.fxTrackedUsd != null;
-  const usdIn = side === "IL" ? roundMoney(draft.transferUsd + fxToCash) : 0;
-  const usdOut = trackedIl
-    ? roundMoney(draft.fromUsd + feeLeavesCash)
-    : turkeyUsd + feeLeavesCash + (side === "PS" ? roundMoney(draft.transferUsd + draft.cashOutUsd) : 0);
+  const autoTurkeyUsd =
+    side === "IL"
+      ? roundMoney(Math.max(0, draft.fromUsd))
+      : turkeyTransferUsd(draft.fromUsd, selectedPurchasedUsd, deductedFee, draft.commissionInTurkey);
+  const turkeyUsd = side === "IL" ? autoTurkeyUsd : draft.turkeyUsdManual ? roundMoney(Math.max(0, draft.turkeyUsd)) : autoTurkeyUsd;
+  const feeLeavesCash = side === "IL" || draft.commissionInTurkey ? 0 : deductedFee;
+  const usdIn = side === "IL" ? roundMoney(draft.transferUsd + purchasedUsd) : 0;
+  const usdOut =
+    side === "IL"
+      ? roundMoney(Math.max(0, draft.fromUsd))
+      : turkeyUsd + feeLeavesCash + roundMoney(draft.transferUsd + draft.cashOutUsd);
   const ilsIn =
     (side === "IL" ? roundMoney(draft.transferIls) : 0) + (commissionIls < 0 ? -commissionIls : 0);
   const ilsOut =
     roundMoney(draft.fxIls) +
     (side === "PS" ? roundMoney(draft.transferIls + draft.cashOutIls) : 0) +
     (commissionIls > 0 ? commissionIls : 0);
-  const usdAfter = roundMoney(available.usd + usdIn + (trackedIl ? 0 : pendingPurchasedUsd) - usdOut);
+  const usdAfter = roundMoney(available.usd + usdIn + (side === "IL" ? 0 : pendingPurchasedUsd) - usdOut);
   const ilsAfter = roundMoney(available.ils + ilsIn - ilsOut);
   return {
     purchasedUsd,
@@ -452,9 +451,10 @@ export function restoreAvailableBeforeSavedWork(
   const transferUsd = incoming?.transferUsd ?? saved.transferUsd;
   const transferIls = incoming?.transferIls ?? saved.transferIls;
   const commissionIls = signedCommissionIls(saved);
-  const trackedIl = saved.fxTrackedUsd != null;
+  const purchasedUsd = purchasedUsdFromDraft(saved, "IL");
+  const savedCashOut = roundMoney(Math.max(0, saved.fromUsd) || Math.max(0, saved.savedTurkeyUsd ?? 0));
   return {
-    usd: roundMoney(closing.usd - transferUsd - (trackedIl ? 0 : pendingPurchasedUsd) + feeRestore),
+    usd: roundMoney(closing.usd - transferUsd - purchasedUsd + savedCashOut + feeRestore),
     ils: roundMoney(closing.ils - transferIls + saved.fxIls + commissionIls),
   };
 }
@@ -547,9 +547,9 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
   const ilAssignedCommissionUsd = assignedCommissionUsd(facts.turkey, "IL", ilTurkeyUsd, ilCommissionUsd);
   const psAssignedFxUsd = assignedPurchasedUsd(psFx, facts.turkey, "PS", psTurkeyUsd, psAssignedCommissionUsd);
   const ilAssignedFxUsd = assignedPurchasedUsd(ilFx, facts.turkey, "IL", ilTurkeyUsd, ilAssignedCommissionUsd);
-  const ilTracked = ilFxUsage(ilFx, ilAssignedFxUsd);
+  const ilSavedCashOut = ilSavedCashOutUsd(facts);
   const psPendingTurkeyUsd = roundMoney(Math.max(0, psFxUsd - psAssignedFxUsd));
-  const ilPendingTurkeyUsd = ilTracked.trackedPurchased > 0 ? ilTracked.pending : roundMoney(Math.max(0, ilFxUsd - ilAssignedFxUsd));
+  const ilPendingTurkeyUsd = 0;
 
   return {
     weekRate,
@@ -583,7 +583,7 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
     },
     il: {
       ...emptyWorkSideDraft(),
-      fromUsd: 0,
+      fromUsd: ilSavedCashOut,
       fxUsd: ilFxUsd,
       fxIls: ilFxIls,
       fxRate: ilFxIls > 0 ? ilRate : 0,
@@ -595,11 +595,8 @@ export function buildWeekWorkState(facts: WeekFacts, weekRate: number): WeekWork
       pendingTurkeyUsd: ilPendingTurkeyUsd,
       turkeyUsd: ilTurkeyUsd,
       turkeyUsdManual: false,
-      fxTransferUsd: ilPendingTurkeyUsd,
+      fxTransferUsd: 0,
       fxToCashUsd: 0,
-      fxTrackedUsd: ilTracked.trackedPurchased > 0 ? ilTracked.trackedPurchased : undefined,
-      assignedTrackedFxUsd: ilTracked.trackedAssigned,
-      fxSavedToCashUsd: ilTracked.savedToCash,
       fxTransferUsdManual: false,
       commissionInTurkey: ilCommissionInTurkey,
       fxId: firstId(ilFx),
@@ -717,6 +714,15 @@ function assignedCommissionUsd(
 
 export function workTransferNote(notes: string | null | undefined): boolean {
   return TRANSFER_NOTE.test((notes ?? "").trim());
+}
+
+function ilSavedCashOutUsd(facts: WeekFacts): number {
+  let total = 0;
+  for (const row of facts.turkey) {
+    if (row.reference !== "IL" || row.currency === "ILS") continue;
+    total -= ilTurkeyCashDelta(row, facts.fx);
+  }
+  return roundMoney(Math.max(0, total));
 }
 
 function netTurkeyUsd(facts: WeekFacts, source: "PS" | "IL"): number {

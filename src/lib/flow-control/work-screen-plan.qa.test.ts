@@ -115,10 +115,10 @@ describe("work screen plan", () => {
       il: { ...emptyWorkSideDraft(), fromUsd: 20, fxUsd: 50, fxIls: 180, fxRate: 3.6, commissionIls: 18 },
     });
     assert.equal(plan.ps.turkeyUsd, 140);
-    assert.equal(plan.il.turkeyUsd, 70);
-    assert.equal(plan.turkeyTotal, 210);
+    assert.equal(plan.il.turkeyUsd, 20);
+    assert.equal(plan.turkeyTotal, 160);
     assert.equal(plan.ps.usdAfter, 350);
-    assert.equal(plan.il.usdAfter, 60);
+    assert.equal(plan.il.usdAfter, 110);
     assert.equal(plan.ps.ilsAfter, 360);
     assert.equal(plan.il.ilsAfter, 162);
   });
@@ -144,13 +144,13 @@ describe("work screen plan", () => {
       il: { ...emptyWorkSideDraft(), fxUsd: 100, fxIls: 360 },
     });
     assert.equal(plan.il.ilsAfter, 2470);
-    assert.equal(plan.il.usdAfter, 300);
-    assert.equal(plan.il.turkeyUsd, 100);
-    assert.equal(plan.turkeyIl, 100);
+    assert.equal(plan.il.usdAfter, 400);
+    assert.equal(plan.il.turkeyUsd, 0);
+    assert.equal(plan.turkeyIl, 0);
     assert.equal(plan.ps.ilsAfter, 1450);
   });
 
-  it("adds IL purchased dollars to the IL Turkey transfer once", () => {
+  it("keeps IL purchased dollars in IL cash and transfers only the cash that left", () => {
     const plan = planWorkScreen({
       psAvailable: { usd: 0, ils: 0 },
       ilAvailable: { usd: 8000, ils: 50000 },
@@ -158,9 +158,9 @@ describe("work screen plan", () => {
       il: { ...emptyWorkSideDraft(), fromUsd: 8000, fxUsd: 10000, fxIls: 30000 },
     });
     assert.equal(plan.il.purchasedUsd, 10000);
-    assert.equal(plan.il.turkeyUsd, 18000);
+    assert.equal(plan.il.turkeyUsd, 8000);
     assert.equal(plan.il.ilsAfter, 20000);
-    assert.equal(plan.il.usdAfter, 0);
+    assert.equal(plan.il.usdAfter, 10000);
     assert.equal(purchaseRateFromAmounts(10000, 30000).toFixed(4), "3.0000");
   });
 
@@ -171,9 +171,11 @@ describe("work screen plan", () => {
       ps: emptyWorkSideDraft(),
       il: { ...emptyWorkSideDraft(), fromUsd: 20, fxUsd: 50, fxIls: 180, commissionIls: 36, commissionUsd: 10 },
     });
-    assert.equal(plan.il.turkeyUsd, 60);
-    assert.equal(plan.il.commissionUsd, 10);
-    assert.equal(plan.il.usdAfter, 180);
+    assert.equal(plan.il.turkeyUsd, 20);
+    assert.equal(plan.il.commissionUsd, 0);
+    assert.equal(plan.il.commissionIls, 36);
+    assert.equal(plan.il.usdAfter, 230);
+    assert.equal(plan.il.ilsAfter, 144);
   });
 
   it("moves PS dollars and shekels to IL without creating a new receipt", () => {
@@ -191,26 +193,26 @@ describe("work screen plan", () => {
     assert.equal(plan.ps.ilsAfter + plan.il.ilsAfter, 1000);
   });
 
-  it("deducts an IL dollar commission from the Turkey transfer once", () => {
+  it("does not deduct an IL dollar commission from the Turkey transfer", () => {
     const plan = planWorkScreen({
       psAvailable: { usd: 0, ils: 0 },
       ilAvailable: { usd: 200, ils: 0 },
       ps: emptyWorkSideDraft(),
       il: { ...emptyWorkSideDraft(), fromUsd: 20, fxUsd: 50, commissionUsd: 10 },
     });
-    assert.equal(plan.il.turkeyUsd, 60);
-    assert.equal(plan.il.usdAfter, 180);
+    assert.equal(plan.il.turkeyUsd, 20);
+    assert.equal(plan.il.usdAfter, 230);
   });
 
-  it("keeps a historical IL commission that was already included in Turkey", () => {
+  it("does not add a historical IL dollar commission into the IL Turkey transfer", () => {
     const plan = planWorkScreen({
       psAvailable: { usd: 0, ils: 0 },
       ilAvailable: { usd: 200, ils: 0 },
       ps: emptyWorkSideDraft(),
       il: { ...emptyWorkSideDraft(), fromUsd: 20, fxUsd: 50, commissionUsd: 10, commissionInTurkey: true },
     });
-    assert.equal(plan.il.turkeyUsd, 80);
-    assert.equal(plan.il.usdAfter, 170);
+    assert.equal(plan.il.turkeyUsd, 20);
+    assert.equal(plan.il.usdAfter, 230);
   });
 
   it("keeps an IL shekel commission in shekels and applies the paid direction", () => {
@@ -357,7 +359,7 @@ describe("work screen plan", () => {
     assert.equal(plan.ps.usdAfter, 110);
   });
 
-  it("keeps a later FX purchase pending after an earlier saved Turkey transfer", () => {
+  it("keeps later IL FX purchases in IL cash after an earlier saved Turkey transfer", () => {
     const work = buildWeekWorkState(
       {
         week: "AH-154",
@@ -371,18 +373,18 @@ describe("work screen plan", () => {
       },
       3,
     );
-    assert.equal(work.il.fromUsd, 0);
+    assert.equal(work.il.fromUsd, 1200);
     assert.equal(work.il.savedTurkeyUsd, 1200);
-    assert.equal(work.il.assignedFxUsd, 1200);
-    assert.equal(work.il.pendingTurkeyUsd, 700);
+    assert.equal(work.il.pendingTurkeyUsd, 0);
     const plan = planWorkScreen({
       psAvailable: { usd: 0, ils: 0 },
       ilAvailable: { usd: 700, ils: 0 },
       ps: emptyWorkSideDraft(),
       il: work.il,
     });
-    assert.equal(plan.il.turkeyUsd, 700);
+    assert.equal(plan.il.turkeyUsd, 1200);
     assert.equal(plan.il.purchasedUsd, 1900);
+    assert.equal(plan.il.usdAfter, 1400);
   });
 
   it("keeps the calculated Turkey amount as the default and saves a lower manual amount", () => {
@@ -621,7 +623,7 @@ describe("work screen plan", () => {
     assert.deepEqual(fxPurchaseIdsFullyConsumed(leftover, 600), ["fx-ps-1"]);
   });
 
-  it("calculates cash plus selected FX minus commission for PS and IL", () => {
+  it("calculates PS as cash plus selected FX minus commission, and IL as cash out only", () => {
     const ps = planWorkScreen({
       psAvailable: { usd: 1000, ils: 0 },
       ilAvailable: { usd: 0, ils: 0 },
@@ -641,20 +643,20 @@ describe("work screen plan", () => {
     assert.equal(ps.ps.usdAfter, 400);
     const il = planWorkScreen({
       psAvailable: { usd: 0, ils: 0 },
-      ilAvailable: { usd: 1000, ils: 0 },
+      ilAvailable: { usd: 1000, ils: 3000 },
       ps: emptyWorkSideDraft(),
       il: {
         ...emptyWorkSideDraft(),
         fromUsd: 1000,
         fxUsd: 1000,
         fxIls: 3000,
-        fxTransferUsd: 600,
-        fxTransferUsdManual: true,
         commissionUsd: 100,
+        commissionIls: 100,
       },
     });
-    assert.equal(il.il.turkeyUsd, 1500);
-    assert.equal(il.il.usdAfter, 400);
+    assert.equal(il.il.turkeyUsd, 1000);
+    assert.equal(il.il.usdAfter, 1000);
+    assert.equal(il.il.ilsAfter, -100);
   });
 
   it("does not deduct an already assigned commission on a later transfer", () => {
@@ -698,10 +700,20 @@ describe("work screen plan", () => {
     assert.match(persist, /fxPurchaseIdsFullyConsumed/);
     assert.match(screen, /רכישות מט״ח זמינות בדולר/);
     assert.match(screen, /כמה להעביר מרכישת מט״ח\?/);
-    assert.match(screen, /כמה להעביר לקופת דולר IL\?/);
+    assert.doesNotMatch(screen, /כמה להעביר לקופת דולר IL\?/);
     assert.doesNotMatch(screen, /סה״כ שקל IL/);
     assert.match(screen, /סה״כ העברה לטורקיה בדולר/);
-    assert.match(screen, /עמלה IL בדולר/);
+    assert.match(screen, /עמלת בנק IL בשקלים \(₪\)/);
+    assert.match(screen, /העברה לטורקיה IL בדולר/);
+    assert.doesNotMatch(screen, /עמלה IL בדולר/);
+    assert.doesNotMatch(screen, /scf-work__final/);
+    assert.doesNotMatch(screen, /\["יתרת IL בדולר"/);
+    assert.doesNotMatch(screen, /\["יתרת IL בשקל"/);
+    assert.doesNotMatch(screen, /\["יתרת PS בדולר"/);
+    assert.doesNotMatch(screen, /\["יתרת PS בשקל"/);
+    assert.match(screen, /צפוי לפני שמירה/);
+    assert.match(screen, /שער רכישת מט״ח/);
+    assert.doesNotMatch(screen, /סכום הדולרים שנרכש בפועל/);
     assert.match(screen, /saveGate/);
   });
 });

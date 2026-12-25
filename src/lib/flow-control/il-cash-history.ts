@@ -111,10 +111,9 @@ export function ilCashSourceOf(type: string): string {
   if (type.includes("מזומן")) return "מזומן";
   if (type.includes("אחר")) return "אחר";
   if (type.includes("מ-PS")) return "העברות מ-PS";
-  if (type.includes("מט״ח שהועבר")) return "מט״ח שהועבר לקופה";
-  if (type.includes("רכישת מט״ח")) return "רכישות מט״ח";
+  if (type.includes("מט״ח שהועבר") || type.includes("רכישת מט״ח")) return "רכישות מט״ח";
   if (type.includes("טורקיה")) return "העברה לטורקיה";
-  if (type.includes("עמלה")) return "עמלה";
+  if (type.includes("עמלת בנק") || type.includes("עמלה")) return "עמלת בנק";
   return "תנועה";
 }
 
@@ -211,7 +210,9 @@ export function buildIlCashHistory(input: {
       if (incoming > 0) summary.incoming = roundMoney(summary.incoming + incoming);
       if (outgoing > 0) summary.outgoing = roundMoney(summary.outgoing + outgoing);
       if (type.includes("העברה בנקאית") && input.currency === "USD") summary.bankUsd = roundMoney(summary.bankUsd + incoming);
-      if (type.includes("מט״ח שהועבר")) summary.fxToCash = roundMoney(summary.fxToCash + incoming);
+      if (type.includes("מט״ח שהועבר") || (input.currency === "USD" && type.includes("רכישת מט״ח"))) {
+        summary.fxToCash = roundMoney(summary.fxToCash + incoming);
+      }
       if (type.includes("העברה בנקאית") && input.currency === "ILS") summary.bankIls = roundMoney(summary.bankIls + incoming);
       if (source === "אשראי") summary.creditIls = roundMoney(summary.creditIls + incoming);
       if (source === "צ'קים") summary.checksIls = roundMoney(summary.checksIls + incoming);
@@ -252,7 +253,7 @@ export function ilCashHistorySheet(result: IlCashHistoryResult): string[][] {
       ? [
           ["יתרת פתיחה", money(result.summary.opening)],
           ["התקבל בבנק בדולר", money(result.summary.bankUsd)],
-          ["מט״ח שהועבר לקופת IL", money(result.summary.fxToCash)],
+          ["רכישת מט״ח שנכנסה לקופה", money(result.summary.fxToCash)],
           ["סה״כ כניסות", money(result.summary.incoming)],
           ["סה״כ יציאות", money(result.summary.outgoing)],
           ["יתרת דולר סופית", money(result.summary.closing)],
