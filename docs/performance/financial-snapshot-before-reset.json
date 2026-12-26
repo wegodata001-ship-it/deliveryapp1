@@ -1,0 +1,34 @@
+{
+  "measuredAt": "2026-12-26T01:51:39.415Z",
+  "TR": {
+    "sourceCountry": "TURKEY",
+    "orderCount": 1,
+    "paymentCount": 1,
+    "customers": [
+      {
+        "customerCode": "100",
+        "displayName": "מוחמד",
+        "countryCode": "TR",
+        "ordersCount": 1,
+        "totalOrders": "1515",
+        "totalPayments": "679.09",
+        "openDebtUsd": 835.91,
+        "availableCreditUsd": 0,
+        "netUsd": -835.91,
+        "netDisplay": "-$835.91"
+      }
+    ]
+  },
+  "CN": {
+    "sourceCountry": "CHINA",
+    "orderCount": 0,
+    "paymentCount": 0,
+    "customers": []
+  },
+  "AE": {
+    "sourceCountry": "UAE",
+    "orderCount": 0,
+    "paymentCount": 0,
+    "customers": []
+  }
+}

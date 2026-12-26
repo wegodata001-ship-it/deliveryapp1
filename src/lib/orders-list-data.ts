@@ -26,7 +26,10 @@ import {
   buildOrdersResultSummary,
   type OrdersResultSummary,
 } from "@/lib/orders-list-result-summary";
-import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
+import {
+  invalidateCollectibleRemainingCache,
+  loadCollectibleRemainingUsdByOrderId,
+} from "@/lib/orders-list-collectible-remaining";
 import { resolveCountryScope } from "@/lib/country-data-scope";
 
 function fmtUsd2(n: unknown): string | null {
@@ -144,6 +147,10 @@ const ordersCompletedKpiStore = new Map<string, CacheEntry<CompletedGroupRow[]>>
 const ordersPaymentSumsStore = new Map<string, CacheEntry<PaymentSumRow[]>>();
 const ordersResultSummaryLeanStore = new Map<string, CacheEntry<ResultSummaryLeanRow[]>>();
 const ordersEditRequestsStore = new Map<string, CacheEntry<EditRequestsPayload>>();
+const ordersCommissionFeesStore = new Map<
+  string,
+  CacheEntry<Array<{ orderId: string | null; amountUsd: unknown; userChoice: string | null }>>
+>();
 
 export function invalidateOrdersListDataCache(): void {
   ordersStore.clear();
@@ -156,6 +163,8 @@ export function invalidateOrdersListDataCache(): void {
   ordersPaymentSumsStore.clear();
   ordersResultSummaryLeanStore.clear();
   ordersEditRequestsStore.clear();
+  ordersCommissionFeesStore.clear();
+  invalidateCollectibleRemainingCache();
 }
 
 function pruneCache<T>(store: Map<string, CacheEntry<T>>): void {
@@ -628,10 +637,17 @@ export async function fetchOrdersListPageData(
 
   const commissionFees =
     ids.length > 0
-      ? await prisma.paymentAdjustmentFee.findMany({
-          where: { orderId: { in: ids }, status: { not: "CANCELLED" } },
-          select: { orderId: true, amountUsd: true, userChoice: true },
-        })
+      ? await cachedTimed(
+          "ordersCommissionFeesStore",
+          ordersCommissionFeesStore,
+          `commissionFees:${ids.slice().sort().join(",")}`,
+          (ms) => (statsMs += ms),
+          () =>
+            prisma.paymentAdjustmentFee.findMany({
+              where: { orderId: { in: ids }, status: { not: "CANCELLED" } },
+              select: { orderId: true, amountUsd: true, userChoice: true },
+            }),
+        )
       : [];
   const commissionByOrder = indexOrderCommissionBreakdowns(
     rows.map((r) => ({ id: r.id, commissionUsd: Number(r.commissionUsd ?? 0) })),

@@ -406,9 +406,6 @@ export async function loadPaymentIntakeOrdersForCustomer(
   const cid = params.customerId.trim();
   if (!cid) return { ok: false, error: "חסר לקוח" };
 
-  const cust = await loadIntakeCustomerRecord(cid);
-  if (!cust) return { ok: false, error: "לקוח לא נמצא" };
-
   const intakeWeekCode = params.weekCodeForOpenBalances?.trim() || null;
   /** שבוע מקור ההזמנות — סינון orderDate עד סוף שבוע AH (לא שבוע הקליטה) */
   const weekDateWhere = paymentIntakeOrderDateThroughAhWeekEnd(intakeWeekCode);
@@ -416,17 +413,19 @@ export async function loadPaymentIntakeOrdersForCustomer(
   if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
   const baseWhere = intakeOrderBaseWhere(cid, paymentWorkCountry);
 
-  const weekOrders = await prisma.order.findMany({
-    where: { ...baseWhere, ...(weekDateWhere ?? {}) },
-    orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
-    select: INTAKE_ORDER_SELECT,
-  });
-
-  const [rows, withdrawalUsd, availableCreditUsd] = await Promise.all([
-    attachPaymentsAndMapRows(weekOrders),
+  const [cust, weekOrders, withdrawalUsd, availableCreditUsd] = await Promise.all([
+    loadIntakeCustomerRecord(cid),
+    prisma.order.findMany({
+      where: { ...baseWhere, ...(weekDateWhere ?? {}) },
+      orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
+      select: INTAKE_ORDER_SELECT,
+    }),
     loadCustomerDebtWithdrawalUsd(cid, paymentWorkCountry),
     loadCustomerCreditUsd(cid, paymentWorkCountry),
   ]);
+  if (!cust) return { ok: false, error: "לקוח לא נמצא" };
+
+  const rows = await attachPaymentsAndMapRows(weekOrders);
   const collectibleRows = applyDebtWithdrawalToIntakeOrders(
     rows,
     withdrawalUsd,
@@ -545,39 +544,41 @@ export async function loadPaymentIntakeBalancesForCustomer(
 
   const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw);
   if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
-  const { getCustomerOpenDebt, openDebtScopeForWorkCountry } = await import("@/lib/customer-open-debt");
   const { getCustomerAccountBalances, financialStateFromAccounts } = await import(
     "@/lib/customer-account-balances"
   );
-  const debtScope = openDebtScopeForWorkCountry(paymentWorkCountry);
 
   const { currentCustomerFinancialScopeForWorkCountry } = await import("@/lib/customer-financial-scope");
-  const [accounts, debt] = await Promise.all([
-    getCustomerAccountBalances(cid, currentCustomerFinancialScopeForWorkCountry(paymentWorkCountry)),
-    getCustomerOpenDebt(cid, debtScope),
-  ]);
+  const accounts = await getCustomerAccountBalances(
+    cid,
+    currentCustomerFinancialScopeForWorkCountry(paymentWorkCountry),
+  );
   const financial = financialStateFromAccounts(accounts);
+  const internalSignedUsd = Number(
+    (accounts.totalPaymentsUsd + accounts.totalWithdrawalsUsd - accounts.totalOrdersUsd).toFixed(2),
+  );
 
   // סנכרון snapshot מ־SSOT (לא תיקון ידני ללקוח) — מונע יתרת DB ישנה בחיפוש
-  try {
-    const { persistCustomerBalanceSnapshot } = await import("@/lib/customer-open-debt");
-    await persistCustomerBalanceSnapshot(cid, debt.internalSignedUsd);
-  } catch {
-    /* snapshot best-effort */
-  }
+  void import("@/lib/customer-open-debt")
+    .then(({ persistCustomerBalanceSnapshot }) =>
+      persistCustomerBalanceSnapshot(cid, new Prisma.Decimal(internalSignedUsd.toFixed(2))),
+    )
+    .catch(() => {
+      /* snapshot best-effort */
+    });
 
   return {
     ok: true,
-    customerBalanceUsd: debt.internalSignedUsd.toFixed(2),
+    customerBalanceUsd: internalSignedUsd.toFixed(2),
     openDebtSignedUsd: accounts.openDebtUsd,
-    internalSignedUsd: debt.internalSignedUsd.toFixed(2),
+    internalSignedUsd: internalSignedUsd.toFixed(2),
     commissionBalanceUsd: accounts.commissionBalanceUsd,
     creditBalanceUsd: accounts.availableCreditUsd,
     financialStatus: financial.financialStatus,
-    totalOrdersBeforeCommissionUsd: Number(debt.totalOrdersBeforeCommissionUsd.toFixed(2)),
-    totalOrdersUsd: Number(debt.totalOrdersUsd.toFixed(2)),
-    totalPaymentsUsd: Number(debt.totalPaymentsUsd.toFixed(2)),
-    totalWithdrawalsUsd: Number(debt.totalWithdrawalsUsd.toFixed(2)),
+    totalOrdersBeforeCommissionUsd: Number(accounts.totalOrdersBeforeCommissionUsd.toFixed(2)),
+    totalOrdersUsd: Number(accounts.totalOrdersUsd.toFixed(2)),
+    totalPaymentsUsd: Number(accounts.totalPaymentsUsd.toFixed(2)),
+    totalWithdrawalsUsd: Number(accounts.totalWithdrawalsUsd.toFixed(2)),
   };
 }
 

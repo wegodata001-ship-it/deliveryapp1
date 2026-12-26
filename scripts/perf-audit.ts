@@ -166,11 +166,6 @@ async function main() {
       return { rowCount: mappings.length + zones.length + locs.length };
     });
 
-    await bench(`shipments.locationsCleanup.${slug}`, "Shipments", `Locations cleanup (${slug})`, async () => {
-      const result = await services.locations.cleanupMisimportedAreasAndLocations(wc);
-      return { rowCount: result.deletedFakeZones + result.deletedZoneNamedLocations };
-    });
-
     await bench(`shipments.manual.${slug}`, "Shipments", `Manual entry list (${slug})`, async () => {
       const rows = await services.manual.listManualShipments(wc);
       return { rowCount: rows.length };
@@ -209,25 +204,25 @@ async function main() {
 
   // Cash control
   await bench("cash.aggregates", "Cash Control", "Week aggregates", async () => {
-    const agg = await services.daily.loadCashControlWeekAggregates(ACTIVE_WORK_WEEK_CODE);
+    const agg = await services.daily.loadCashControlWeekAggregates(ACTIVE_WORK_WEEK_CODE, "TR");
     return { rowCount: agg ? 1 : 0 };
   });
 
   await bench("cash.summary", "Cash Control", "Week summary", async () => {
-    const summary = await services.daily.loadCashControlWeekSummary(ACTIVE_WORK_WEEK_CODE);
+    const summary = await services.daily.loadCashControlWeekSummary(ACTIVE_WORK_WEEK_CODE, "TR");
     return { rowCount: summary?.rows.length ?? 0 };
   });
 
   await bench("cash.pageLoad", "Cash Control", "Summary + balance (combined)", async () => {
-    const page = await services.daily.loadCashControlWeekPageData(ACTIVE_WORK_WEEK_CODE);
+    const page = await services.daily.loadCashControlWeekPageData(ACTIVE_WORK_WEEK_CODE, "TR");
     const state = page.aggregates
-      ? await services.weekBalance.loadWeekBalanceState(ACTIVE_WORK_WEEK_CODE, page.aggregates)
+      ? await services.weekBalance.loadWeekBalanceState(ACTIVE_WORK_WEEK_CODE, page.aggregates, "TR")
       : null;
     return { rowCount: (page.summary?.rows.length ?? 0) + (state ? 1 : 0) };
   });
 
   await bench("cash.weekBalance", "Cash Control", "Week balance state", async () => {
-    const state = await services.weekBalance.loadWeekBalanceState(ACTIVE_WORK_WEEK_CODE);
+    const state = await services.weekBalance.loadWeekBalanceState(ACTIVE_WORK_WEEK_CODE, null, "TR");
     return { rowCount: state ? 1 : 0 };
   });
 
@@ -248,12 +243,12 @@ async function main() {
 
   // Customers
   await bench("customers.list", "Customers", "List page (50)", async () => {
-    const res = await services.customers.listCustomersModule({ page: 1, limit: 50 });
+    const res = await services.customers.listCustomersModule({ page: 1, limit: 50, workCountry: "TR" });
     return { rowCount: res.rows.length };
   });
 
   await bench("customers.search", "Customers", "Search 'ats'", async () => {
-    const res = await services.customers.listCustomersModule({ page: 1, limit: 50, search: "ats" });
+    const res = await services.customers.listCustomersModule({ page: 1, limit: 50, search: "ats", workCountry: "TR" });
     return { rowCount: res.rows.length };
   });
 
@@ -277,7 +272,7 @@ async function main() {
       select: { id: true },
     });
     const { calculateCustomerBalances } = await import("../src/lib/customer-balance-calculator");
-    const balances = await calculateCustomerBalances(customers.map((c) => c.id));
+    const balances = await calculateCustomerBalances(customers.map((c) => c.id), { sourceCountry: "TURKEY" });
     return { rowCount: balances.size };
   });
 

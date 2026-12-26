@@ -32,14 +32,31 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+type OverviewOrderRow = {
+  id: string;
+  customerId: string | null;
+  totalUsd: unknown;
+  amountUsd: unknown;
+  commissionUsd: unknown;
+  status: string;
+  weekCode: string | null;
+};
+
 async function loadOneWeekOverview(
   weekCode: string,
   scope: CountryScope,
+  shared?: {
+    flow: Awaited<ReturnType<typeof loadFlowWeekCached>>;
+    orderRows: OverviewOrderRow[];
+    paidByOrder: Map<string, number>;
+    collectibleByOrder: Map<string, number>;
+  },
 ): Promise<FlowWeekOverviewRow | null> {
   const wk = weekCode.trim();
-  const [flow, orderRows] = await Promise.all([
-    loadFlowWeekCached(wk, scope.workCountry),
-    prisma.order.findMany({
+  const flow = shared?.flow ?? (await loadFlowWeekCached(wk, scope.workCountry));
+  const orderRows =
+    shared?.orderRows ??
+    (await prisma.order.findMany({
       where: mergeOrderWhere({ weekCode: wk, deletedAt: null }, scope),
       select: {
         id: true,
@@ -48,9 +65,9 @@ async function loadOneWeekOverview(
         amountUsd: true,
         commissionUsd: true,
         status: true,
+        weekCode: true,
       },
-    }),
-  ]);
+    }));
   if (!flow) return null;
 
   const paymentWeekTotal = flow.weekPaymentIntake;
@@ -58,27 +75,31 @@ async function loadOneWeekOverview(
   const totalReceivedIls = paymentIntakeIls;
 
   const orderIds = orderRows.map((o) => o.id);
-  const paySums =
-    orderIds.length > 0
-      ? ((await groupByActivePayments(
-          "orderId",
-          {
-            orderId: { in: orderIds },
-            amountUsd: { not: null },
-            NOT: { businessType: { in: ["ADJUSTMENT_FEE", "CUSTOMER_CREDIT"] } },
-          },
-          { amountUsd: true },
-        )) as Array<{ orderId: string | null; _sum: { amountUsd: unknown } }>)
-      : [];
-  const paidByOrder = new Map<string, number>();
-  for (const p of paySums) {
-    if (p.orderId) paidByOrder.set(p.orderId, Number(p._sum.amountUsd ?? 0));
+  let paidByOrder = shared?.paidByOrder;
+  if (!paidByOrder) {
+    const paySums =
+      orderIds.length > 0
+        ? ((await groupByActivePayments(
+            "orderId",
+            {
+              orderId: { in: orderIds },
+              amountUsd: { not: null },
+              NOT: { businessType: { in: ["ADJUSTMENT_FEE", "CUSTOMER_CREDIT"] } },
+            },
+            { amountUsd: true },
+          )) as Array<{ orderId: string | null; _sum: { amountUsd: unknown } }>)
+        : [];
+    paidByOrder = new Map<string, number>();
+    for (const p of paySums) {
+      if (p.orderId) paidByOrder.set(p.orderId, Number(p._sum.amountUsd ?? 0));
+    }
   }
 
   const customerIds = [
     ...new Set(orderRows.map((o) => o.customerId).filter((id): id is string => Boolean(id))),
   ];
-  const collectibleByOrder = await loadCollectibleRemainingUsdByOrderId(customerIds, scope.workCountry);
+  const collectibleByOrder =
+    shared?.collectibleByOrder ?? (await loadCollectibleRemainingUsdByOrderId(customerIds, scope.workCountry));
 
   let totalOrdersUsd = 0;
   let remainingToPayUsd = 0;
@@ -189,6 +210,59 @@ export async function loadFlowWeeksOverview(
 ): Promise<FlowWeekOverviewRow[]> {
   const scope = requireExplicitCountryScope(workCountry);
   const unique = [...new Set(weekCodes.map((w) => w.trim()).filter(Boolean))];
-  const results = await Promise.all(unique.map((w) => loadOneWeekOverview(w, scope)));
+  const [flows, orderRows] = await Promise.all([
+    Promise.all(unique.map((week) => loadFlowWeekCached(week, scope.workCountry))),
+    prisma.order.findMany({
+      where: mergeOrderWhere({ weekCode: { in: unique }, deletedAt: null }, scope),
+      select: {
+        id: true,
+        customerId: true,
+        totalUsd: true,
+        amountUsd: true,
+        commissionUsd: true,
+        status: true,
+        weekCode: true,
+      },
+    }),
+  ]);
+  const orderIds = orderRows.map((order) => order.id);
+  const paySums =
+    orderIds.length > 0
+      ? ((await groupByActivePayments(
+          "orderId",
+          {
+            orderId: { in: orderIds },
+            amountUsd: { not: null },
+            NOT: { businessType: { in: ["ADJUSTMENT_FEE", "CUSTOMER_CREDIT"] } },
+          },
+          { amountUsd: true },
+        )) as Array<{ orderId: string | null; _sum: { amountUsd: unknown } }>)
+      : [];
+  const paidByOrder = new Map<string, number>();
+  for (const payment of paySums) {
+    if (payment.orderId) paidByOrder.set(payment.orderId, Number(payment._sum.amountUsd ?? 0));
+  }
+  const customerIds = [
+    ...new Set(orderRows.map((order) => order.customerId).filter((id): id is string => Boolean(id))),
+  ];
+  const collectibleByOrder = await loadCollectibleRemainingUsdByOrderId(customerIds, scope.workCountry);
+  const ordersByWeek = new Map<string, OverviewOrderRow[]>();
+  for (const order of orderRows) {
+    const week = order.weekCode?.trim();
+    if (!week) continue;
+    const list = ordersByWeek.get(week) ?? [];
+    list.push(order);
+    ordersByWeek.set(week, list);
+  }
+  const results = await Promise.all(
+    unique.map((week, index) =>
+      loadOneWeekOverview(week, scope, {
+        flow: flows[index] ?? null,
+        orderRows: ordersByWeek.get(week) ?? [],
+        paidByOrder,
+        collectibleByOrder,
+      }),
+    ),
+  );
   return results.filter((r): r is FlowWeekOverviewRow => r != null);
 }

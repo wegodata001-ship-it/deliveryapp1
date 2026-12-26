@@ -118,6 +118,7 @@ export async function persistCustomerBalanceSnapshot(
     UPDATE "Customer"
     SET "balanceUsd" = ${balanceUsd}
     WHERE "id" = ${customerId}
+      AND "balanceUsd" IS DISTINCT FROM ${balanceUsd}
   `;
 }
 

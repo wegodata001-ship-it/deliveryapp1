@@ -15,6 +15,13 @@ import { prisma } from "@/lib/prisma";
  * יתרה לגבייה לפי הזמנה — אחרי תשלומים + משיכת חוב FIFO + זכות לקוח זמינה.
  * לקוחות עם משיכה או זכות נטענים; בלי שניהם המפה ריקה והרשימה נשארת על total−paid.
  */
+const COLLECTIBLE_CACHE_TTL_MS = 45_000;
+const collectibleCache = new Map<string, { expiresAt: number; value: Map<string, number> }>();
+
+export function invalidateCollectibleRemainingCache(): void {
+  collectibleCache.clear();
+}
+
 export async function loadCollectibleRemainingUsdByOrderId(
   customerIds: string[],
   workCountry?: string | null,
@@ -24,6 +31,9 @@ export async function loadCollectibleRemainingUsdByOrderId(
   if (ids.length === 0) return out;
   const { requireExplicitCountryScope } = await import("@/lib/country-data-scope");
   const scope = requireExplicitCountryScope(workCountry);
+  const cacheKey = `${scope.workCountry}|${[...ids].sort().join(",")}`;
+  const cached = collectibleCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return new Map(cached.value);
 
   const [balances, credits] = await Promise.all([
     calculateCustomerBalances(ids, { sourceCountry: scope.sourceCountry }),
@@ -94,5 +104,10 @@ export async function loadCollectibleRemainingUsdByOrderId(
     for (const [orderId, usd] of remaining) out.set(orderId, usd);
   }
 
+  collectibleCache.set(cacheKey, { expiresAt: Date.now() + COLLECTIBLE_CACHE_TTL_MS, value: new Map(out) });
+  if (collectibleCache.size > 80) {
+    const first = collectibleCache.keys().next().value;
+    if (first) collectibleCache.delete(first);
+  }
   return out;
 }

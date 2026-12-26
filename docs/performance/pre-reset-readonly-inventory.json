@@ -1,0 +1,715 @@
+{
+  "measuredAt": "2026-12-26T01:50:13.847Z",
+  "database": {
+    "databaseUrlProjectRef": "qileqmeisvibtkvpigct",
+    "databaseUrlHost": "aws-0-eu-west-1.pooler.supabase.com",
+    "databaseUrlPort": "6543",
+    "directUrlProjectRef": "qileqmeisvibtkvpigct",
+    "supabaseUrlProjectRef": "qileqmeisvibtkvpigct",
+    "productionProjectRef": "qileqmeisvibtkvpigct",
+    "isProduction": true
+  },
+  "countsByCountry": {
+    "customers": [
+      {
+        "_count": {
+          "_all": 1
+        },
+        "countryCode": "TR"
+      }
+    ],
+    "orders": [
+      {
+        "_count": {
+          "_all": 1
+        },
+        "countryCode": "TR"
+      }
+    ],
+    "payments": [
+      {
+        "_count": {
+          "_all": 1
+        },
+        "countryCode": "TR"
+      }
+    ]
+  },
+  "remainingBusinessRows": {
+    "customers": [
+      {
+        "customerCode": "100",
+        "displayName": "מוחמד",
+        "nameHe": null,
+        "nameEn": null,
+        "phoneMasked": null,
+        "countryCode": "TR",
+        "createdAt": "2026-12-25T09:24:20.920Z",
+        "notes": null,
+        "balanceUsd": "-835.91"
+      }
+    ],
+    "orders": [
+      {
+        "orderNumber": "TR-154-0005",
+        "customerNameSnapshot": "מוחמד",
+        "customerCodeSnapshot": "100",
+        "countryCode": "TR",
+        "sourceCountry": "TURKEY",
+        "weekCode": "AH-154",
+        "amountUsd": "1500",
+        "totalUsd": "1515",
+        "status": "OPEN",
+        "createdAt": "2026-12-26T00:36:45.817Z"
+      }
+    ],
+    "payments": [
+      {
+        "paymentCode": "TR-P-000001",
+        "paymentNumber": 1,
+        "countryCode": "TR",
+        "weekCode": "AH-154",
+        "amountUsd": "679.09",
+        "amountIls": "2100",
+        "currency": "MIXED",
+        "status": "ACTIVE",
+        "createdAt": "2026-12-26T00:53:20.745Z"
+      }
+    ],
+    "cashExpenses": [
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "0.1",
+        "currency": "USD",
+        "reason": "OTHER",
+        "notes": "SCF|COMMISSION"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "0.1",
+        "currency": "USD",
+        "reason": "OTHER",
+        "notes": "SCF|COMMISSION"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-154",
+        "amount": "120",
+        "currency": "USD",
+        "reason": "OTHER",
+        "notes": "SCF|COMMISSION"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-154",
+        "amount": "1000",
+        "currency": "ILS",
+        "reason": "OTHER",
+        "notes": "SCF|TRANSFER|PS_TO_IL|ILS"
+      }
+    ],
+    "cashWeekFlows": [
+      {
+        "countryCode": "CN",
+        "weekCode": "AH-154"
+      },
+      {
+        "countryCode": "AE",
+        "weekCode": "AH-154"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-154"
+      }
+    ],
+    "turkeyTransfers": [
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-154",
+        "amount": "36.33",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-20T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-154",
+        "amount": "12",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-20T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "5",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-27T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "3",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-27T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "7",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-27T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "6",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-27T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "6",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "ביטול מסך עבודה",
+        "createdAt": "2026-12-25T11:20:54.932Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "0.3",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "ביטול מסך עבודה",
+        "createdAt": "2026-12-25T11:46:04.312Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "3",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "ביטול מסך עבודה",
+        "createdAt": "2026-12-25T11:20:55.726Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "7",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "ביטול מסך עבודה",
+        "createdAt": "2026-12-25T11:20:56.823Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "5",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "ביטול מסך עבודה",
+        "createdAt": "2026-12-25T11:20:57.606Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "1",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-27T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "1",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "ביטול מסך עבודה",
+        "createdAt": "2026-12-25T11:26:37.096Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "0.3",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-27T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "0.3",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-27T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "0.3",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-27T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "0.3",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "ביטול מסך עבודה",
+        "createdAt": "2026-12-25T11:46:05.095Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-155",
+        "amount": "0.3",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "ביטול מסך עבודה",
+        "createdAt": "2026-12-25T11:46:05.901Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-154",
+        "amount": "12",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "ביטול מסך עבודה",
+        "createdAt": "2026-12-26T00:43:41.326Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-154",
+        "amount": "36.33",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "ביטול מסך עבודה",
+        "createdAt": "2026-12-26T00:43:42.024Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-154",
+        "amount": "202",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-20T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-154",
+        "amount": "146.66",
+        "type": "TRANSFER_TO_TURKEY",
+        "currency": "USD",
+        "notes": "בקרת תזרים",
+        "createdAt": "2026-12-20T10:00:00.000Z"
+      },
+      {
+        "countryCode": "TR",
+        "weekCode": "AH-154",
+        "amount": "146.66",
+        "type": "TRANSFER_REVERSAL",
+        "currency": "USD",
+        "notes": "QA rollback of work-screen save test",
+        "createdAt": "2026-12-26T01:21:54.543Z"
+      }
+    ],
+    "orderWeekCounters": 1,
+    "auditLogs": 40,
+    "checks": 1,
+    "allocations": 4,
+    "breakdowns": 4,
+    "plans": 1,
+    "shipments": 0,
+    "batches": 0,
+    "manualShipments": 0
+  },
+  "preserved": {
+    "users": [
+      {
+        "username": "employee1",
+        "role": "EMPLOYEE",
+        "isActive": true
+      },
+      {
+        "username": "employee2",
+        "role": "EMPLOYEE",
+        "isActive": true
+      },
+      {
+        "username": "admin",
+        "role": "ADMIN",
+        "isActive": true
+      },
+      {
+        "username": "ahmad",
+        "role": "EMPLOYEE",
+        "isActive": true
+      },
+      {
+        "username": "wego-super",
+        "role": "ADMIN",
+        "isActive": true
+      }
+    ],
+    "financialSettings": 30,
+    "locations": 100,
+    "zones": 55
+  },
+  "indexes": [
+    {
+      "tablename": "CashWeekFlow",
+      "indexname": "CashWeekFlow_countryCode_weekCode_key",
+      "indexdef": "CREATE UNIQUE INDEX \"CashWeekFlow_countryCode_weekCode_key\" ON public.\"CashWeekFlow\" USING btree (\"countryCode\", \"weekCode\")"
+    },
+    {
+      "tablename": "CashWeekFlow",
+      "indexname": "CashWeekFlow_pkey",
+      "indexdef": "CREATE UNIQUE INDEX \"CashWeekFlow_pkey\" ON public.\"CashWeekFlow\" USING btree (id)"
+    },
+    {
+      "tablename": "CashWeekFlow",
+      "indexname": "CashWeekFlow_weekCode_idx",
+      "indexdef": "CREATE INDEX \"CashWeekFlow_weekCode_idx\" ON public.\"CashWeekFlow\" USING btree (\"weekCode\")"
+    },
+    {
+      "tablename": "CashWeekFlow",
+      "indexname": "CashWeekFlow_week_balance_status_idx",
+      "indexdef": "CREATE INDEX \"CashWeekFlow_week_balance_status_idx\" ON public.\"CashWeekFlow\" USING btree (week_balance_status)"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_city_idx",
+      "indexdef": "CREATE INDEX \"Customer_city_idx\" ON public.\"Customer\" USING btree (city)"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_countryCode_customerCode_active_idx",
+      "indexdef": "CREATE INDEX \"Customer_countryCode_customerCode_active_idx\" ON public.\"Customer\" USING btree (\"countryCode\", \"customerCode\") WHERE ((\"deletedAt\" IS NULL) AND (\"isActive\" = true))"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_countryCode_customerCode_idx",
+      "indexdef": "CREATE INDEX \"Customer_countryCode_customerCode_idx\" ON public.\"Customer\" USING btree (\"countryCode\", \"customerCode\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_countryCode_idx",
+      "indexdef": "CREATE INDEX \"Customer_countryCode_idx\" ON public.\"Customer\" USING btree (\"countryCode\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_countryCode_oldCustomerCode_active_idx",
+      "indexdef": "CREATE INDEX \"Customer_countryCode_oldCustomerCode_active_idx\" ON public.\"Customer\" USING btree (\"countryCode\", \"oldCustomerCode\") WHERE ((\"deletedAt\" IS NULL) AND (\"isActive\" = true) AND (\"oldCustomerCode\" IS NOT NULL))"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_countryCode_oldCustomerCode_idx",
+      "indexdef": "CREATE INDEX \"Customer_countryCode_oldCustomerCode_idx\" ON public.\"Customer\" USING btree (\"countryCode\", \"oldCustomerCode\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_country_idx",
+      "indexdef": "CREATE INDEX \"Customer_country_idx\" ON public.\"Customer\" USING btree (country)"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_createdAt_idx",
+      "indexdef": "CREATE INDEX \"Customer_createdAt_idx\" ON public.\"Customer\" USING btree (\"createdAt\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_customerCode_key",
+      "indexdef": "CREATE UNIQUE INDEX \"Customer_customerCode_key\" ON public.\"Customer\" USING btree (\"customerCode\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_displayName_idx",
+      "indexdef": "CREATE INDEX \"Customer_displayName_idx\" ON public.\"Customer\" USING btree (\"displayName\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_isActive_createdAt_idx",
+      "indexdef": "CREATE INDEX \"Customer_isActive_createdAt_idx\" ON public.\"Customer\" USING btree (\"isActive\", \"createdAt\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_nameAr_idx",
+      "indexdef": "CREATE INDEX \"Customer_nameAr_idx\" ON public.\"Customer\" USING btree (\"nameAr\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_nameEn_idx",
+      "indexdef": "CREATE INDEX \"Customer_nameEn_idx\" ON public.\"Customer\" USING btree (\"nameEn\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_nameHe_idx",
+      "indexdef": "CREATE INDEX \"Customer_nameHe_idx\" ON public.\"Customer\" USING btree (\"nameHe\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_oldCustomerCode_idx",
+      "indexdef": "CREATE INDEX \"Customer_oldCustomerCode_idx\" ON public.\"Customer\" USING btree (\"oldCustomerCode\")"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_phone_idx",
+      "indexdef": "CREATE INDEX \"Customer_phone_idx\" ON public.\"Customer\" USING btree (phone)"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_pkey",
+      "indexdef": "CREATE UNIQUE INDEX \"Customer_pkey\" ON public.\"Customer\" USING btree (id)"
+    },
+    {
+      "tablename": "Customer",
+      "indexname": "Customer_secondPhone_idx",
+      "indexdef": "CREATE INDEX \"Customer_secondPhone_idx\" ON public.\"Customer\" USING btree (\"secondPhone\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_countryCode_idx",
+      "indexdef": "CREATE INDEX \"Order_countryCode_idx\" ON public.\"Order\" USING btree (\"countryCode\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_countryCode_sourceCountry_orderDate_deletedAt_custome_idx",
+      "indexdef": "CREATE INDEX \"Order_countryCode_sourceCountry_orderDate_deletedAt_custome_idx\" ON public.\"Order\" USING btree (\"countryCode\", \"sourceCountry\", \"orderDate\", \"deletedAt\", \"customerId\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_countryCode_sourceCountry_weekCode_deletedAt_customer_idx",
+      "indexdef": "CREATE INDEX \"Order_countryCode_sourceCountry_weekCode_deletedAt_customer_idx\" ON public.\"Order\" USING btree (\"countryCode\", \"sourceCountry\", \"weekCode\", \"deletedAt\", \"customerId\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_countryCode_weekCode_idx",
+      "indexdef": "CREATE INDEX \"Order_countryCode_weekCode_idx\" ON public.\"Order\" USING btree (\"countryCode\", \"weekCode\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_createdAt_idx",
+      "indexdef": "CREATE INDEX \"Order_createdAt_idx\" ON public.\"Order\" USING btree (\"createdAt\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_customerId_countryCode_sourceCountry_status_idx",
+      "indexdef": "CREATE INDEX \"Order_customerId_countryCode_sourceCountry_status_idx\" ON public.\"Order\" USING btree (\"customerId\", \"countryCode\", \"sourceCountry\", status)"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_customerId_idx",
+      "indexdef": "CREATE INDEX \"Order_customerId_idx\" ON public.\"Order\" USING btree (\"customerId\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_editUnlockedForUserId_idx",
+      "indexdef": "CREATE INDEX \"Order_editUnlockedForUserId_idx\" ON public.\"Order\" USING btree (\"editUnlockedForUserId\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_externalOrderId_idx",
+      "indexdef": "CREATE INDEX \"Order_externalOrderId_idx\" ON public.\"Order\" USING btree (\"externalOrderId\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_intakeDateTime_idx",
+      "indexdef": "CREATE INDEX \"Order_intakeDateTime_idx\" ON public.\"Order\" USING btree (\"intakeDateTime\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_isCompleted_idx",
+      "indexdef": "CREATE INDEX \"Order_isCompleted_idx\" ON public.\"Order\" USING btree (\"isCompleted\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_oldOrderNumber_idx",
+      "indexdef": "CREATE INDEX \"Order_oldOrderNumber_idx\" ON public.\"Order\" USING btree (\"oldOrderNumber\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_orderDate_idx",
+      "indexdef": "CREATE INDEX \"Order_orderDate_idx\" ON public.\"Order\" USING btree (\"orderDate\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_orderExecutionDate_idx",
+      "indexdef": "CREATE INDEX \"Order_orderExecutionDate_idx\" ON public.\"Order\" USING btree (\"orderExecutionDate\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_orderNumber_key",
+      "indexdef": "CREATE UNIQUE INDEX \"Order_orderNumber_key\" ON public.\"Order\" USING btree (\"orderNumber\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_paymentPointId_idx",
+      "indexdef": "CREATE INDEX \"Order_paymentPointId_idx\" ON public.\"Order\" USING btree (\"paymentPointId\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_pkey",
+      "indexdef": "CREATE UNIQUE INDEX \"Order_pkey\" ON public.\"Order\" USING btree (id)"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_rateSplitRootOrderId_idx",
+      "indexdef": "CREATE INDEX \"Order_rateSplitRootOrderId_idx\" ON public.\"Order\" USING btree (\"rateSplitRootOrderId\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_sourceCountry_idx",
+      "indexdef": "CREATE INDEX \"Order_sourceCountry_idx\" ON public.\"Order\" USING btree (\"sourceCountry\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_status_idx",
+      "indexdef": "CREATE INDEX \"Order_status_idx\" ON public.\"Order\" USING btree (status)"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_status_orderDate_idx",
+      "indexdef": "CREATE INDEX \"Order_status_orderDate_idx\" ON public.\"Order\" USING btree (status, \"orderDate\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_weekCode_deletedAt_idx",
+      "indexdef": "CREATE INDEX \"Order_weekCode_deletedAt_idx\" ON public.\"Order\" USING btree (\"weekCode\", \"deletedAt\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_weekCode_idx",
+      "indexdef": "CREATE INDEX \"Order_weekCode_idx\" ON public.\"Order\" USING btree (\"weekCode\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_weekCode_oldOrderNumber_idx",
+      "indexdef": "CREATE INDEX \"Order_weekCode_oldOrderNumber_idx\" ON public.\"Order\" USING btree (\"weekCode\", \"oldOrderNumber\")"
+    },
+    {
+      "tablename": "Order",
+      "indexname": "Order_weekCode_orderNumber_idx",
+      "indexdef": "CREATE INDEX \"Order_weekCode_orderNumber_idx\" ON public.\"Order\" USING btree (\"weekCode\", \"orderNumber\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_businessType_idx",
+      "indexdef": "CREATE INDEX \"Payment_businessType_idx\" ON public.\"Payment\" USING btree (\"businessType\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_countryCode_idx",
+      "indexdef": "CREATE INDEX \"Payment_countryCode_idx\" ON public.\"Payment\" USING btree (\"countryCode\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_countryCode_paymentDate_status_isPaid_customerId_idx",
+      "indexdef": "CREATE INDEX \"Payment_countryCode_paymentDate_status_isPaid_customerId_idx\" ON public.\"Payment\" USING btree (\"countryCode\", \"paymentDate\", status, \"isPaid\", \"customerId\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_countryCode_weekCode_status_isPaid_customerId_idx",
+      "indexdef": "CREATE INDEX \"Payment_countryCode_weekCode_status_isPaid_customerId_idx\" ON public.\"Payment\" USING btree (\"countryCode\", \"weekCode\", status, \"isPaid\", \"customerId\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_createdAt_idx",
+      "indexdef": "CREATE INDEX \"Payment_createdAt_idx\" ON public.\"Payment\" USING btree (\"createdAt\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_customerId_countryCode_status_isPaid_idx",
+      "indexdef": "CREATE INDEX \"Payment_customerId_countryCode_status_isPaid_idx\" ON public.\"Payment\" USING btree (\"customerId\", \"countryCode\", status, \"isPaid\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_customerId_idx",
+      "indexdef": "CREATE INDEX \"Payment_customerId_idx\" ON public.\"Payment\" USING btree (\"customerId\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_intakeDate_idx",
+      "indexdef": "CREATE INDEX \"Payment_intakeDate_idx\" ON public.\"Payment\" USING btree (\"intakeDate\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_isPaid_idx",
+      "indexdef": "CREATE INDEX \"Payment_isPaid_idx\" ON public.\"Payment\" USING btree (\"isPaid\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_orderId_idx",
+      "indexdef": "CREATE INDEX \"Payment_orderId_idx\" ON public.\"Payment\" USING btree (\"orderId\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_paymentCode_key",
+      "indexdef": "CREATE UNIQUE INDEX \"Payment_paymentCode_key\" ON public.\"Payment\" USING btree (\"paymentCode\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_paymentDate_idx",
+      "indexdef": "CREATE INDEX \"Payment_paymentDate_idx\" ON public.\"Payment\" USING btree (\"paymentDate\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_paymentDate_isPaid_idx",
+      "indexdef": "CREATE INDEX \"Payment_paymentDate_isPaid_idx\" ON public.\"Payment\" USING btree (\"paymentDate\", \"isPaid\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_paymentNumber_idx",
+      "indexdef": "CREATE INDEX \"Payment_paymentNumber_idx\" ON public.\"Payment\" USING btree (\"paymentNumber\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_pkey",
+      "indexdef": "CREATE UNIQUE INDEX \"Payment_pkey\" ON public.\"Payment\" USING btree (id)"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_status_idx",
+      "indexdef": "CREATE INDEX \"Payment_status_idx\" ON public.\"Payment\" USING btree (status)"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_weekCode_idx",
+      "indexdef": "CREATE INDEX \"Payment_weekCode_idx\" ON public.\"Payment\" USING btree (\"weekCode\")"
+    },
+    {
+      "tablename": "Payment",
+      "indexname": "Payment_weekCode_isPaid_idx",
+      "indexdef": "CREATE INDEX \"Payment_weekCode_isPaid_idx\" ON public.\"Payment\" USING btree (\"weekCode\", \"isPaid\")"
+    }
+  ],
+  "explains": {
+    "customerSearch": "Limit  (cost=0.00..1.02 rows=1 width=64) (actual time=0.095..0.095 rows=0 loops=1)\n  Buffers: shared hit=1\n  ->  Seq Scan on \"Customer\"  (cost=0.00..1.02 rows=1 width=64) (actual time=0.094..0.094 rows=0 loops=1)\n        Filter: ((\"deletedAt\" IS NULL) AND (\"countryCode\" = 'TR'::\"WorkCountryCode\") AND ((\"customerCode\" ~~* '%ats%'::text) OR (\"displayName\" ~~* '%ats%'::text) OR (\"nameHe\" ~~* '%ats%'::text)))\n        Rows Removed by Filter: 1\n        Buffers: shared hit=1\nPlanning:\n  Buffers: shared hit=7\nPlanning Time: 0.865 ms\nExecution Time: 0.141 ms",
+    "ordersList": "Limit  (cost=2.36..2.36 rows=1 width=75) (actual time=0.037..0.038 rows=1 loops=1)\n  Buffers: shared hit=7\n  ->  Sort  (cost=2.36..2.36 rows=1 width=75) (actual time=0.036..0.037 rows=1 loops=1)\n        Sort Key: \"createdAt\" DESC\n        Sort Method: quicksort  Memory: 25kB\n        Buffers: shared hit=7\n        ->  Bitmap Heap Scan on \"Order\"  (cost=1.23..2.35 rows=1 width=75) (actual time=0.024..0.030 rows=1 loops=1)\n              Recheck Cond: (\"countryCode\" = 'TR'::\"WorkCountryCode\")\n              Filter: (\"deletedAt\" IS NULL)\n              Heap Blocks: exact=6\n              Buffers: shared hit=7\n              ->  Bitmap Index Scan on \"Order_customerId_countryCode_sourceCountry_status_idx\"  (cost=0.00..1.23 rows=1 width=0) (actual time=0.009..0.009 rows=39 loops=1)\n                    Index Cond: (\"countryCode\" = 'TR'::\"WorkCountryCode\")\n                    Buffers: shared hit=1\nPlanning:\n  Buffers: shared hit=4\nPlanning Time: 0.227 ms\nExecution Time: 0.066 ms",
+    "paymentsList": "Limit  (cost=4.68..4.73 rows=20 width=69) (actual time=0.025..0.026 rows=1 loops=1)\n  Buffers: shared hit=4\n  ->  Sort  (cost=4.68..4.73 rows=20 width=69) (actual time=0.024..0.025 rows=1 loops=1)\n        Sort Key: \"createdAt\" DESC\n        Sort Method: quicksort  Memory: 25kB\n        Buffers: shared hit=4\n        ->  Seq Scan on \"Payment\"  (cost=0.00..4.25 rows=20 width=69) (actual time=0.018..0.018 rows=1 loops=1)\n              Filter: (\"countryCode\" = 'TR'::\"WorkCountryCode\")\n              Buffers: shared hit=4\nPlanning:\n  Buffers: shared hit=6\nPlanning Time: 0.219 ms\nExecution Time: 0.050 ms",
+    "cashWeekFlow": "Limit  (cost=0.12..2.34 rows=1 width=48) (actual time=0.057..0.059 rows=2 loops=1)\n  Buffers: shared hit=3\n  ->  Index Scan Backward using \"CashWeekFlow_countryCode_weekCode_key\" on \"CashWeekFlow\"  (cost=0.12..2.34 rows=1 width=48) (actual time=0.056..0.057 rows=2 loops=1)\n        Index Cond: (\"countryCode\" = 'TR'::\"WorkCountryCode\")\n        Buffers: shared hit=3\nPlanning:\n  Buffers: shared hit=48\nPlanning Time: 0.299 ms\nExecution Time: 0.081 ms"
+  }
+}
