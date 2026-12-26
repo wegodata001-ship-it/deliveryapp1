@@ -4159,59 +4159,65 @@ export function PaymentModalUpdated({
                     התאמת שער דולר
                   </button>
                 ) : null}
-                <span className="payment-modal-rate-strip-lead">תאריך ביצוע קליטת תשלום:</span>
-                <input
-                  type="date"
-                  dir="ltr"
-                  className="payment-modal-rate-strip-inp payment-modal-rate-strip-inp--date"
-                  value={intakeDateYmd}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setIntakeDateYmd(v);
-                    setPaymentDateYmd(v);
-                  }}
-                  aria-label="תאריך ביצוע קליטת תשלום"
-                  title="תאריך קבלת הכסף בפועל — לבקרת קופה בלבד"
-                  readOnly={captureReadOnly}
-                />
-                <span className="payment-modal-rate-strip-lead">שער דולר:</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  dir="ltr"
-                  className="payment-modal-rate-strip-inp"
-                  value={dollarRate.trim() ? dollarRate : defaultRate > 0 ? defaultRate.toFixed(4) : dollarRate}
-                  onChange={(e) => {
-                    dollarRateTouchedRef.current = true;
-                    setDollarRate(sanitizePaymentIntakeRateInput(e.target.value));
-                    setRateReconciliationAudit(null);
-                  }}
-                  aria-label="שער דולר"
-                  readOnly={captureReadOnly}
-                />
-                <PaymentIntakeFxDetailControl view={liveFxDetailView} />
+                <span className="payment-modal-rate-strip-item">
+                  <span className="payment-modal-rate-strip-lead">תאריך ביצוע קליטת תשלום:</span>
+                  <input
+                    type="date"
+                    dir="ltr"
+                    className="payment-modal-rate-strip-inp payment-modal-rate-strip-inp--date"
+                    value={intakeDateYmd}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setIntakeDateYmd(v);
+                      setPaymentDateYmd(v);
+                    }}
+                    aria-label="תאריך ביצוע קליטת תשלום"
+                    title="תאריך קבלת הכסף בפועל — לבקרת קופה בלבד"
+                    readOnly={captureReadOnly}
+                  />
+                </span>
+                <span className="payment-modal-rate-strip-item">
+                  <span className="payment-modal-rate-strip-lead">שער דולר:</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    className="payment-modal-rate-strip-inp"
+                    value={dollarRate.trim() ? dollarRate : defaultRate > 0 ? defaultRate.toFixed(4) : dollarRate}
+                    onChange={(e) => {
+                      dollarRateTouchedRef.current = true;
+                      setDollarRate(sanitizePaymentIntakeRateInput(e.target.value));
+                      setRateReconciliationAudit(null);
+                    }}
+                    aria-label="שער דולר"
+                    readOnly={captureReadOnly}
+                  />
+                  <PaymentIntakeFxDetailControl view={liveFxDetailView} />
+                </span>
                 <PaymentDocumentRateIcons
                   entityType="PAYMENT"
                   entityId={docEntityId}
                   disabled={captureReadOnly}
                 />
-                <span className="payment-modal-rate-strip-lead payment-modal-rate-strip-lead--pct">
-                  אחוז עמלה:
+                <span className="payment-modal-rate-strip-item">
+                  <span className="payment-modal-rate-strip-lead payment-modal-rate-strip-lead--pct">
+                    אחוז עמלה:
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    className="payment-modal-rate-strip-inp payment-modal-rate-strip-inp--pct"
+                    aria-label="אחוז עמלה"
+                    title={`ברירת מחדל מערכת: ${systemCommissionPercentStr}%`}
+                    value={commissionPercentStr}
+                    onChange={(e) => {
+                      commissionPercentTouchedRef.current = true;
+                      setCommissionPercentStr(sanitizePercentInput(e.target.value));
+                    }}
+                    readOnly={captureReadOnly}
+                  />
                 </span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  dir="ltr"
-                  className="payment-modal-rate-strip-inp payment-modal-rate-strip-inp--pct"
-                  aria-label="אחוז עמלה"
-                  title={`ברירת מחדל מערכת: ${systemCommissionPercentStr}%`}
-                  value={commissionPercentStr}
-                  onChange={(e) => {
-                    commissionPercentTouchedRef.current = true;
-                    setCommissionPercentStr(sanitizePercentInput(e.target.value));
-                  }}
-                  readOnly={captureReadOnly}
-                />
               </div>
             </div>
             {customerWorkspaceLoading ? (
