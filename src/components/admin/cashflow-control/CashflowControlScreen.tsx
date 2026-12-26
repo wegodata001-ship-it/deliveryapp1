@@ -34,6 +34,7 @@ import {
   type WorkSideDraft,
 } from "@/lib/flow-control/work-screen-plan";
 import { cancelSimpleWorkAction, saveSimpleWorkAction } from "@/app/admin/cash-flow/work-screen-action";
+import { cashflowWorkSaveUserError } from "@/lib/flow-control/work-screen-save-error";
 import { balanceToneFromTurkeyDue } from "@/lib/balance-color";
 import { CashflowClassicTable } from "@/components/admin/cashflow-control/CashflowClassicTable";
 import { TurkeyTransferHistoryModal } from "@/components/admin/cashflow-control/TurkeyTransferHistoryModal";
@@ -105,6 +106,9 @@ export function CashflowControlScreen({
   const [workBaseline, setWorkBaseline] = useState("");
   const [workConfirm, setWorkConfirm] = useState(false);
   const [workCancel, setWorkCancel] = useState(false);
+  const [workSaveError, setWorkSaveError] = useState("");
+  const [workSaveOk, setWorkSaveOk] = useState("");
+  const workSaveRequestId = useRef("");
   const [psTurkeyEdited, setPsTurkeyEdited] = useState(false);
   const [ilTurkeyEdited, setIlTurkeyEdited] = useState(false);
   const [psFxEdited, setPsFxEdited] = useState(false);
@@ -141,6 +145,9 @@ export function CashflowControlScreen({
     setWorkBaseline("");
     setWorkConfirm(false);
     setWorkCancel(false);
+    setWorkSaveError("");
+    setWorkSaveOk("");
+    workSaveRequestId.current = "";
     setDrillStack([]);
     setFxBuy(null);
     setFxIls("");
@@ -317,6 +324,9 @@ export function CashflowControlScreen({
     setWorkBaseline(formKey(ps, il));
     setWorkConfirm(false);
     setWorkCancel(false);
+    setWorkSaveError("");
+    setWorkSaveOk("");
+    workSaveRequestId.current = "";
     setPsTurkeyEdited(false);
     setIlTurkeyEdited(false);
     setPsFxEdited(false);
@@ -348,6 +358,9 @@ export function CashflowControlScreen({
     setWorkIl(EMPTY_FORM);
     setWorkConfirm(false);
     setWorkCancel(false);
+    setWorkSaveError("");
+    setWorkSaveOk("");
+    workSaveRequestId.current = "";
     setPsTurkeyEdited(false);
     setIlTurkeyEdited(false);
     setPsFxEdited(false);
@@ -358,18 +371,29 @@ export function CashflowControlScreen({
   async function saveWork() {
     if (!workWeek || workSaving || saving || saveGate.current) return;
     const row = range?.weeks.find((item) => item.week === workWeek);
-    if (!row) return;
+    if (!row) {
+      setWorkSaveError("לא ניתן לטעון את נתוני השבוע. רעננו את המסך ונסו שוב.");
+      setWorkSaveOk("");
+      return;
+    }
     if (!workCountry) {
+      setWorkSaveError("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+      setWorkSaveOk("");
       setMessage("יש לבחור מדינה תקינה לפני פעולה פיננסית");
       setMessageError(true);
       return;
     }
     if (!workConfirm) {
       setWorkConfirm(true);
+      setWorkSaveError("");
+      setWorkSaveOk("");
+      if (!workSaveRequestId.current) workSaveRequestId.current = crypto.randomUUID();
       return;
     }
     saveGate.current = true;
     setWorkSaving(true);
+    setWorkSaveError("");
+    setWorkSaveOk("");
     try {
       const psDraft = {
         ...draftFromForm(workPs, "PS"),
@@ -389,18 +413,24 @@ export function CashflowControlScreen({
       const saved = await saveSimpleWorkAction({
         week: row.week,
         expectedRevision: row.revision,
+        saveRequestId: workSaveRequestId.current || (workSaveRequestId.current = crypto.randomUUID()),
         ps: psDraft,
         il: ilDraft,
         workCountry,
       });
       if (!saved.ok) {
-        setMessage(saved.error || "השמירה נכשלה");
+        const error = cashflowWorkSaveUserError(saved.error || "השמירה נכשלה");
+        setWorkSaveError(error);
+        setMessage(error);
         setMessageError(true);
         return;
       }
-      setMessage("התנועות נשמרו");
+      setMessage("התנועות נשמרו בהצלחה");
       setMessageError(false);
+      setWorkSaveOk("התנועות נשמרו בהצלחה");
+      setWorkSaveError("");
       setWorkConfirm(false);
+      workSaveRequestId.current = "";
       const resetPs = { ...workPs, fromUsd: "", fxTransferUsd: "", turkeyUsd: "" };
       const resetIl = { ...workIl, fromUsd: "", fxTransferUsd: "", fxToCashUsd: "", turkeyUsd: "", commissionUsd: "" };
       preserveFromUsd.current = null;
@@ -413,6 +443,11 @@ export function CashflowControlScreen({
       setWorkIl(resetIl);
       setWorkBaseline(formKey(resetPs, resetIl));
       setReloadToken((n) => n + 1);
+    } catch (error) {
+      const message = cashflowWorkSaveUserError(error);
+      setWorkSaveError(message);
+      setMessage(message);
+      setMessageError(true);
     } finally {
       saveGate.current = false;
       setWorkSaving(false);
@@ -422,14 +457,19 @@ export function CashflowControlScreen({
   async function cancelWork() {
     if (!workWeek || workSaving || saving || saveGate.current) return;
     const row = range?.weeks.find((item) => item.week === workWeek);
-    if (!row) return;
+    if (!row) {
+      setWorkSaveError("לא ניתן לטעון את נתוני השבוע. רעננו את המסך ונסו שוב.");
+      return;
+    }
     if (!workCountry) {
+      setWorkSaveError("יש לבחור מדינה תקינה לפני פעולה פיננסית");
       setMessage("יש לבחור מדינה תקינה לפני פעולה פיננסית");
       setMessageError(true);
       return;
     }
     if (!workCancel) {
       setWorkCancel(true);
+      setWorkSaveError("");
       return;
     }
     saveGate.current = true;
@@ -437,7 +477,9 @@ export function CashflowControlScreen({
     try {
       const saved = await cancelSimpleWorkAction({ week: row.week, expectedRevision: row.revision, workCountry });
       if (!saved.ok) {
-        setMessage(saved.error || "הביטול נכשל");
+        const error = cashflowWorkSaveUserError(saved.error || "הביטול נכשל", "הביטול נכשל. הנתונים נשארו בטופס ואפשר לנסות שוב.");
+        setWorkSaveError(error);
+        setMessage(error);
         setMessageError(true);
         return;
       }
@@ -447,7 +489,14 @@ export function CashflowControlScreen({
       setWorkCancel(false);
       setMessage("פעולות השבוע בוטלו");
       setMessageError(false);
+      setWorkSaveOk("פעולות השבוע בוטלו");
+      setWorkSaveError("");
       setReloadToken((n) => n + 1);
+    } catch (error) {
+      const message = cashflowWorkSaveUserError(error, "הביטול נכשל. הנתונים נשארו בטופס ואפשר לנסות שוב.");
+      setWorkSaveError(message);
+      setMessage(message);
+      setMessageError(true);
     } finally {
       saveGate.current = false;
       setWorkSaving(false);
@@ -1080,6 +1129,8 @@ export function CashflowControlScreen({
           saving={saving != null || workSaving}
           confirm={workConfirm}
           cancelConfirm={workCancel}
+          saveError={workSaveError}
+          saveOk={workSaveOk}
           onClose={closeWork}
           onSave={() => void saveWork()}
           onCancel={() => void cancelWork()}
@@ -1242,6 +1293,8 @@ function WorkDialog({
   saving,
   confirm,
   cancelConfirm,
+  saveError,
+  saveOk,
   onClose,
   onSave,
   onCancel,
@@ -1268,6 +1321,8 @@ function WorkDialog({
   saving: boolean;
   confirm: boolean;
   cancelConfirm: boolean;
+  saveError: string;
+  saveOk: string;
   onClose: () => void;
   onSave: () => void;
   onCancel: () => void;
@@ -1389,6 +1444,7 @@ function WorkDialog({
         </header>
         {sameWeek && row && available && plan ? (
           <>
+            <div className="scf-work__body">
             <div className="scf-work__sides">
               <WorkSide
                 title="PS"
@@ -1418,6 +1474,13 @@ function WorkDialog({
                   }}
                 />
                 <Field label="עמלה PS בדולר" value={ps.commissionUsd} disabled={saving} onChange={(v) => setPs({ ...ps, commissionUsd: v })} onOpen={() => onOpen("PS", "commission")} />
+                {row.work.ps.assignedCommissionUsd > 0 ? (
+                  <CalcRow label="עמלה שכבר נוכתה מהעברות קודמות" value={money(row.work.ps.assignedCommissionUsd, "USD")} />
+                ) : null}
+                <CalcRow
+                  label="עמלה לניכוי מההעברה הנוכחית"
+                  value={money(pendingCommissionUsd({ ...previewPs, ...psAssigned }, "PS"), "USD")}
+                />
                 <Field label="העברה לבנק בשקלים" value={ps.transferIls} disabled={saving} onChange={(v) => setPs({ ...ps, transferIls: v })} onOpen={() => onOpen("PS", "bank")} />
                 <Field
                   label="סה״כ העברה לטורקיה בדולר"
@@ -1484,49 +1547,40 @@ function WorkDialog({
               </WorkSide>
             </div>
             <div className="scf-work__turkey">
-              <TurkeyExplainRows
-                ordersUsd={turkeyRemaining?.ordersUsd ?? row?.ordersUsd ?? 0}
-                psFromUsd={parseWorkAmount(ps.fromUsd)}
-                psPurchasedUsd={row.work.ps.fxUsd}
-                psCommissionUsd={row.work.ps.commissionUsd}
-                psTurkeyUsd={row.work.ps.savedTurkeyUsd}
-                ilFromUsd={parseWorkAmount(il.fromUsd)}
-                ilPurchasedUsd={row.work.il.fxUsd}
-                ilCommissionUsd={0}
-                ilTurkeyUsd={parseWorkAmount(il.fromUsd)}
-                turkeyTotal={roundMoney(row.work.ps.savedTurkeyUsd + row.work.il.savedTurkeyUsd)}
-                remaining={turkeyRemaining}
-                remainingTone={turkeyRemainingTone}
+              <CalcRow label="סה״כ הזמנות" value={money(turkeyRemaining?.ordersUsd ?? row.ordersUsd, "USD")} />
+              <CalcRow label="העברות שמורות לטורקיה PS" value={money(row.work.ps.savedTurkeyUsd, "USD")} />
+              <CalcRow label="העברות שמורות לטורקיה IL" value={money(row.work.il.savedTurkeyUsd, "USD")} />
+              <CalcRow
+                label="סה״כ הועבר לטורקיה עד כה"
+                value={money(roundMoney(row.work.ps.savedTurkeyUsd + row.work.il.savedTurkeyUsd), "USD")}
               />
+              <CalcRow label="העברה נוכחית לטורקיה PS" value={money(plan.turkeyPs, "USD")} />
+              <CalcRow label="העברה נוכחית לטורקיה IL" value={money(plan.turkeyIl, "USD")} />
+              <CalcRow label="סה״כ העברה נוכחית לטורקיה" value={money(plan.turkeyTotal, "USD")} />
+              {turkeyRemaining ? (
+                <CalcRow
+                  label={`יתרה לטורקיה · ${turkeyRemainingStatus(turkeyRemaining)}`}
+                  value={turkeyRemainingAmount(turkeyRemaining)}
+                  tone={turkeyRemainingTone}
+                />
+              ) : null}
             </div>
             {confirm ? (
               <div className="scf-work__confirm" role="status">
                 <strong>אישור לפני שמירה</strong>
-                <CalcRow label="יתרת PS בדולר לפני" value={money(available.ps.usd, "USD")} />
-                <CalcRow label="יתרת PS בשקל לפני" value={money(available.ps.ils, "ILS")} debt={available.ps.ils < 0} />
-                <CalcRow label="יתרת IL בדולר לפני" value={money(available.il.usd, "USD")} />
-                <CalcRow label="יתרת IL בשקל לפני" value={money(available.il.ils, "ILS")} debt={available.il.ils < 0} />
-                <CalcRow label="רכישת מט״ח PS בשקלים" value={money(parseWorkAmount(ps.fxIls), "ILS")} />
-                <CalcRow label="רכישת מט״ח IL בשקלים" value={money(parseWorkAmount(il.fxIls), "ILS")} />
-                <CalcRow label="עמלת בנק IL בשקלים (₪)" value={money(plan.il.commissionIls, "ILS")} />
-                <TurkeyExplainRows
-                  ordersUsd={turkeyRemaining?.ordersUsd ?? row?.ordersUsd ?? 0}
-                  psFromUsd={parseWorkAmount(ps.fromUsd)}
-                  psPurchasedUsd={plan.ps.purchasedUsd}
-                  psCommissionUsd={plan.ps.commissionUsd}
-                  psTurkeyUsd={plan.turkeyPs}
-                  ilFromUsd={parseWorkAmount(il.fromUsd)}
-                  ilPurchasedUsd={plan.il.purchasedUsd}
-                  ilCommissionUsd={0}
-                  ilTurkeyUsd={plan.turkeyIl}
-                  turkeyTotal={plan.turkeyTotal}
-                  remaining={turkeyRemaining}
-                  remainingTone={turkeyRemainingTone}
+                <ConfirmPreviewTable
+                  rows={[
+                    { label: "קופת PS בדולר", before: money(available.ps.usd, "USD"), movement: money(roundMoney(plan.ps.usdAfter - available.ps.usd), "USD"), after: money(plan.ps.usdAfter, "USD"), debt: plan.ps.usdAfter < 0 },
+                    { label: "קופת PS בשקל", before: money(available.ps.ils, "ILS"), movement: money(roundMoney(plan.ps.ilsAfter - available.ps.ils), "ILS"), after: money(plan.ps.ilsAfter, "ILS"), debt: plan.ps.ilsAfter < 0 },
+                    { label: "קופת IL בדולר", before: money(available.il.usd, "USD"), movement: money(roundMoney(plan.il.usdAfter - available.il.usd), "USD"), after: money(plan.il.usdAfter, "USD"), debt: plan.il.usdAfter < 0 },
+                    { label: "קופת IL בשקל", before: money(available.il.ils, "ILS"), movement: money(roundMoney(plan.il.ilsAfter - available.il.ils), "ILS"), after: money(plan.il.ilsAfter, "ILS"), debt: plan.il.ilsAfter < 0 },
+                    { label: "העברה לטורקיה PS", before: money(row.work.ps.savedTurkeyUsd, "USD"), movement: money(plan.turkeyPs, "USD"), after: money(roundMoney(row.work.ps.savedTurkeyUsd + plan.turkeyPs), "USD") },
+                    { label: "העברה לטורקיה IL", before: money(row.work.il.savedTurkeyUsd, "USD"), movement: money(plan.turkeyIl, "USD"), after: money(roundMoney(row.work.il.savedTurkeyUsd + plan.turkeyIl), "USD") },
+                    { label: "עמלת PS בדולר", before: money(row.work.ps.commissionUsd, "USD"), movement: money(pendingCommissionUsd({ ...previewPs, ...psAssigned }, "PS"), "USD"), after: money(plan.ps.commissionUsd, "USD") },
+                    { label: "עמלת בנק IL בשקלים", before: money(row.work.il.commissionIls, "ILS"), movement: money(roundMoney(plan.il.commissionIls - row.work.il.commissionIls), "ILS"), after: money(plan.il.commissionIls, "ILS") },
+                    { label: "העברה לבנק", before: money(row.work.ps.transferIls, "ILS"), movement: money(roundMoney(parseWorkAmount(ps.transferIls) - row.work.ps.transferIls), "ILS"), after: money(parseWorkAmount(ps.transferIls), "ILS") },
+                  ]}
                 />
-                <CalcRow label="יתרת PS בדולר אחרי" value={money(plan.ps.usdAfter, "USD")} debt={plan.ps.usdOverdraft} />
-                <CalcRow label="יתרת PS בשקל אחרי" value={money(plan.ps.ilsAfter, "ILS")} debt={plan.ps.ilsOverdraft} />
-                <CalcRow label="יתרת IL בדולר אחרי" value={money(plan.il.usdAfter, "USD")} debt={plan.il.usdOverdraft} />
-                <CalcRow label="יתרת IL בשקל אחרי" value={money(plan.il.ilsAfter, "ILS")} debt={plan.il.ilsOverdraft} />
               </div>
             ) : null}
             {cancelConfirm ? (
@@ -1535,18 +1589,35 @@ function WorkDialog({
                 <p>הביטול יחזיר את יתרות PS ו-IL ואת ההעברות לטורקיה של מסך העבודה.</p>
               </div>
             ) : null}
-            <div className="scf-work__bar">
-              <button type="button" className="scf-btn scf-btn--save" disabled={saving} onClick={onSave}>
-                {confirm ? "אישור ושמירה" : "אישור ושמירה"}
-              </button>
-              {hasSavedWork(row.work) ? (
-                <button type="button" className="scf-btn" disabled={saving} onClick={onCancel}>
-                  {cancelConfirm ? "אשר ביטול" : "ביטול פעולות"}
-                </button>
+            </div>
+            <div className="scf-work__footer">
+              {saveError ? (
+                <p className="scf-msg scf-msg--error" role="alert">
+                  {saveError}
+                </p>
               ) : null}
-              <button type="button" className="scf-btn" onClick={onClose} disabled={saving}>
-                סגור
-              </button>
+              {saveOk ? (
+                <p className="scf-msg" role="status">
+                  {saveOk}
+                </p>
+              ) : null}
+              <div className="scf-work__bar">
+                <button type="button" className="scf-btn scf-btn--save" disabled={saving} onClick={onSave}>
+                  אישור ושמירה
+                </button>
+                {hasSavedWork(row.work) ? (
+                  <button type="button" className="scf-btn" disabled={saving} onClick={onCancel}>
+                    {cancelConfirm ? "אשר ביטול" : "ביטול פעולות"}
+                  </button>
+                ) : (
+                  <button type="button" className="scf-btn" disabled={saving} onClick={onCancel}>
+                    ביטול פעולות
+                  </button>
+                )}
+                <button type="button" className="scf-btn" onClick={onClose} disabled={saving}>
+                  סגור
+                </button>
+              </div>
             </div>
           </>
         ) : null}
@@ -1731,53 +1802,32 @@ function turkeyCardText(settlement: TurkeySettlement): string {
   return `נותר להעביר לטורקיה — ${money(settlement.balanceUsd, "USD")}`;
 }
 
-function TurkeyExplainRows({
-  ordersUsd,
-  psFromUsd,
-  psPurchasedUsd,
-  psCommissionUsd,
-  psTurkeyUsd,
-  ilFromUsd,
-  ilPurchasedUsd,
-  ilCommissionUsd,
-  ilTurkeyUsd,
-  turkeyTotal,
-  remaining,
-  remainingTone,
+function ConfirmPreviewTable({
+  rows,
 }: {
-  ordersUsd: number;
-  psFromUsd: number;
-  psPurchasedUsd: number;
-  psCommissionUsd: number;
-  psTurkeyUsd: number;
-  ilFromUsd: number;
-  ilPurchasedUsd: number;
-  ilCommissionUsd: number;
-  ilTurkeyUsd: number;
-  turkeyTotal: number;
-  remaining: TurkeySettlement | null;
-  remainingTone: "debt" | "credit" | "balanced";
+  rows: Array<{ label: string; before: string; movement: string; after: string; debt?: boolean }>;
 }) {
   return (
-    <>
-      <CalcRow label="סה״כ הזמנות" value={money(ordersUsd, "USD")} />
-      <CalcRow label="דולר שיצא מקופת PS" value={money(psFromUsd, "USD")} />
-      <CalcRow label="סה״כ דולר שנרכש PS" value={money(psPurchasedUsd, "USD")} />
-      <CalcRow label="עמלת PS בדולר" value={money(psCommissionUsd, "USD")} />
-      <CalcRow label="סה״כ העברות לטורקיה PS" value={money(psTurkeyUsd, "USD")} />
-      <CalcRow label="דולר שיצא מקופת IL" value={money(ilFromUsd, "USD")} />
-      <CalcRow label="סה״כ דולר שנרכש IL" value={money(ilPurchasedUsd, "USD")} />
-      {ilCommissionUsd > 0 ? <CalcRow label="עמלת IL בדולר להעברה" value={money(ilCommissionUsd, "USD")} /> : null}
-      <CalcRow label="סה״כ העברות לטורקיה IL" value={money(ilTurkeyUsd, "USD")} />
-      <CalcRow label="סה״כ הועבר לטורקיה" value={money(turkeyTotal, "USD")} />
-      {remaining ? (
-        <CalcRow
-          label={`יתרה לטורקיה · ${turkeyRemainingStatus(remaining)}`}
-          value={turkeyRemainingAmount(remaining)}
-          tone={remainingTone}
-        />
-      ) : null}
-    </>
+    <table className="scf-work__confirm-table">
+      <thead>
+        <tr>
+          <th>פריט</th>
+          <th>יתרה לפני</th>
+          <th>סכום התנועה</th>
+          <th>יתרה צפויה אחרי</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.label}>
+            <th scope="row">{row.label}</th>
+            <td>{row.before}</td>
+            <td>{row.movement}</td>
+            <td className={row.debt ? "is-debt" : undefined}>{row.after}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

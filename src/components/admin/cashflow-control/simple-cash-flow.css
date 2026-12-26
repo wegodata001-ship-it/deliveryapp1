@@ -595,11 +595,46 @@
 .scf-work {
   width: min(980px, 100%);
   max-height: calc(100vh - 32px);
-  overflow: auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   background: #fff;
   border-radius: 12px;
   padding: 10px 12px;
   animation: scf-drill-pop 220ms ease;
+}
+
+.scf-work__body {
+  overflow: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.scf-work__footer {
+  flex: 0 0 auto;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+  background: #fff;
+}
+
+.scf-work__confirm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.scf-work__confirm-table th,
+.scf-work__confirm-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+
+.scf-work__confirm-table thead th {
+  color: #475569;
+  font-weight: 700;
 }
 
 .scf-work__head {
@@ -772,9 +807,8 @@
   display: flex;
   justify-content: center;
   gap: 8px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid #e2e8f0;
+  margin-top: 8px;
+  padding-top: 0;
 }
 
 .scf-work__bar .scf-btn--save {

@@ -37,6 +37,7 @@ export type WorkSaveInput = {
   week: string;
   weekStartYmd: string;
   expectedRevision: string;
+  saveRequestId?: string;
   ps: WorkSideDraft;
   il: WorkSideDraft;
   psAvailableIls: number;
@@ -45,6 +46,30 @@ export type WorkSaveInput = {
   userName: string | null;
   workCountry: WorkCountryCode | string;
 };
+
+export async function workSaveAlreadyCompleted(input: {
+  week: string;
+  saveRequestId: string;
+  workCountry: WorkCountryCode | string;
+}): Promise<boolean> {
+  const saveRequestId = input.saveRequestId.trim();
+  if (!saveRequestId) return false;
+  const scope = requireExplicitCountryScope(input.workCountry);
+  const existing = await prisma.auditLog.findFirst({
+    where: {
+      actionType: "CASHFLOW_WORK_SAVED",
+      entityType: "CashWeekFlow",
+      entityId: input.week,
+      newValue: { path: ["saveRequestId"], equals: saveRequestId },
+    },
+    select: { id: true, newValue: true },
+  });
+  if (!existing) return false;
+  const value = existing.newValue;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return true;
+  const country = (value as { workCountry?: unknown }).workCountry;
+  return country == null || String(country) === scope.workCountry;
+}
 
 function moneyDec(amount: number): Prisma.Decimal {
   return new Prisma.Decimal(roundMoney(amount).toFixed(4));
@@ -446,7 +471,19 @@ async function loadWeekExpenses(tx: Tx, week: string, workCountry: WorkCountryCo
 export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
   await prisma.$transaction(
     async (tx) => {
-      await reverseOpenTurkeyTransfers(tx, input.week, input.userId, input.workCountry);
+      const saveRequestId = input.saveRequestId?.trim() ?? "";
+      if (saveRequestId) {
+        const existing = await tx.auditLog.findFirst({
+          where: {
+            actionType: "CASHFLOW_WORK_SAVED",
+            entityType: "CashWeekFlow",
+            entityId: input.week,
+            newValue: { path: ["saveRequestId"], equals: saveRequestId },
+          },
+          select: { id: true },
+        });
+        if (existing) return;
+      }
       const facts = await loadWeekFacts(tx, input.week, input.workCountry);
       const work = buildWeekWorkState(facts, 0);
       const expenses = await loadWeekExpenses(tx, input.week, input.workCountry);
@@ -628,27 +665,25 @@ export async function persistWorkScreen(input: WorkSaveInput): Promise<void> {
           workCountry: input.workCountry,
         });
       }
-      try {
-        await tx.auditLog.create({
-          data: {
-            userId: input.userId,
-            actionType: "CASHFLOW_WORK_SAVED",
-            entityType: "CashWeekFlow",
-            entityId: input.week,
-            newValue: {
-              week: input.week,
-              ps: input.ps,
-              il: input.il,
-              turkeyPs: psPlan.turkeyUsd,
-              turkeyIl: ilPlan.turkeyUsd,
-              purchasedPs: work.ps.fxUsd,
-              purchasedIl: work.il.fxUsd,
-            } as Prisma.InputJsonValue,
-          },
-        });
-      } catch {
-        /* audit table optional in dev */
-      }
+      await tx.auditLog.create({
+        data: {
+          userId: input.userId,
+          actionType: "CASHFLOW_WORK_SAVED",
+          entityType: "CashWeekFlow",
+          entityId: input.week,
+          newValue: {
+            week: input.week,
+            workCountry: requireExplicitCountryScope(input.workCountry).workCountry,
+            saveRequestId: saveRequestId || null,
+            ps: input.ps,
+            il: input.il,
+            turkeyPs: psPlan.turkeyUsd,
+            turkeyIl: ilPlan.turkeyUsd,
+            purchasedPs: work.ps.fxUsd,
+            purchasedIl: work.il.fxUsd,
+          } as Prisma.InputJsonValue,
+        },
+      });
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
