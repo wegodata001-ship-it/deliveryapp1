@@ -38,7 +38,7 @@ import {
   type PaymentIntentMethodAllocation,
   type PaymentIntentOrderChange,
 } from "@/lib/payment-method-payment-intent";
-import { validatePaymentCheckLines } from "@/lib/payment-checks";
+import { collectUniquePaymentLineChecks, validatePaymentCheckLines } from "@/lib/payment-checks";
 import { firstUsdCreditOrCheckLineError, USD_CREDIT_OR_CHECK_ERROR } from "@/lib/payment-method-currency-rules";
 import { prisma } from "@/lib/prisma";
 import { allocateNextPaymentCapture, resolvePaymentWorkCountry } from "@/lib/payment-capture-code";
@@ -170,9 +170,9 @@ function flattenChecksFromPayments(payments: PaymentLine[]): FlatCheckInsert[] {
   const out: FlatCheckInsert[] = [];
   for (const raw of payments) {
     const p = normalizePaymentLine(raw);
-    if (p.usdPaymentMethod === "CHECK") pushChecks(out, p.usdChecks);
-    if (p.ilsPaymentMethod === "CHECK") pushChecks(out, p.ilsChecks);
-    if (p.paymentMethod === "CHECK") pushChecks(out, p.checks);
+    if (p.paymentMethod === "CHECK" || p.usdPaymentMethod === "CHECK" || p.ilsPaymentMethod === "CHECK") {
+      pushChecks(out, collectUniquePaymentLineChecks(p));
+    }
   }
   return out;
 }
@@ -540,7 +540,10 @@ export async function savePaymentUpdatedAction(
         }
         return applied;
       });
-      const customerBalanceUsd = await getCustomerInternalBalanceUsd(cid);
+      const customerBalanceUsd = await getCustomerInternalBalanceUsd(
+        cid,
+        openDebtScopeForWorkCountry(form.workCountry),
+      );
       await persistCustomerBalanceSnapshot(cid, customerBalanceUsd);
       scheduleRevalidateAfterPaymentSave();
       return {
@@ -2226,85 +2229,147 @@ export async function savePaymentUpdatedAction(
     // Audit is best-effort; never block payment save completion.
   }
 
-  const customerBalanceUsd = await getCustomerInternalBalanceUsd(cid);
-  await persistCustomerBalanceSnapshot(cid, customerBalanceUsd);
-  if (weekCode) {
-    await invalidateWeekBalanceIfBalanced({
-      weekCode,
-      userId: me.id,
-      reason: "עריכת תשלום",
-      trigger: primaryPaymentId ?? undefined,
-      workCountry: payWorkCountry,
-    });
-  }
-  scheduleRevalidateAfterPaymentSave();
-
-  const targetOrderIdSet =
-    form.includedOrderIds == null
-      ? null
-      : new Set(form.includedOrderIds.filter(Boolean));
-  const remainingOrders = await prisma.order.findMany({
-    where: {
+  let customerBalanceUsd: Prisma.Decimal;
+  try {
+    customerBalanceUsd = await getCustomerInternalBalanceUsd(
+      cid,
+      openDebtScopeForWorkCountry(payWorkCountry),
+    );
+    await persistCustomerBalanceSnapshot(cid, customerBalanceUsd);
+  } catch (error) {
+    console.error("[payment.save] balance snapshot failed after commit", {
       customerId: cid,
-      deletedAt: null,
-      countryCode: payWorkCountry,
-      ...(targetOrderIdSet ? { id: { in: [...targetOrderIdSet] } } : {}),
-    },
-    select: { id: true },
-  });
-  const postSaveCollectible = await loadCollectibleRemainingUsdByOrderId([cid], payWorkCountry);
-  let remainingDebtUsd = 0;
-  const targetOrderIds: string[] = [];
-  for (const o of remainingOrders) {
-    const open = postSaveCollectible.get(o.id) ?? 0;
-    if (open > ALLOC_EPS) {
-      remainingDebtUsd = roundMoney2(remainingDebtUsd + open);
-      targetOrderIds.push(o.id);
+      paymentId: primaryPaymentId,
+      paymentCode: primaryCode,
+      workCountry: payWorkCountry,
+      error:
+        error instanceof Error
+          ? { name: error.name, message: error.message, stack: error.stack }
+          : error,
+    });
+    try {
+      customerBalanceUsd = await getCustomerInternalBalanceUsd(
+        cid,
+        openDebtScopeForWorkCountry(payWorkCountry),
+      );
+    } catch (retryError) {
+      console.error("[payment.save] scoped balance retry failed after commit", retryError);
+      customerBalanceUsd = new Prisma.Decimal(0);
     }
   }
+  try {
+    if (weekCode) {
+      await invalidateWeekBalanceIfBalanced({
+        weekCode,
+        userId: me.id,
+        reason: "עריכת תשלום",
+        trigger: primaryPaymentId ?? undefined,
+        workCountry: payWorkCountry,
+      });
+    }
+    scheduleRevalidateAfterPaymentSave();
 
-  let surplusAlreadyAppliedUsd = 0;
-  if (allocated.paymentNumber != null && deferredSurplusUsd > ALLOC_EPS) {
-    const appliedRows = await prisma.payment.findMany({
+    const targetOrderIdSet =
+      form.includedOrderIds == null
+        ? null
+        : new Set(form.includedOrderIds.filter(Boolean));
+    const remainingOrders = await prisma.order.findMany({
       where: {
         customerId: cid,
-        paymentNumber: allocated.paymentNumber,
-        status: PAYMENT_RECORD_STATUS_ACTIVE,
-        businessType: { in: ["CUSTOMER_CREDIT", "ADJUSTMENT_FEE"] },
+        deletedAt: null,
+        countryCode: payWorkCountry,
+        ...(targetOrderIdSet ? { id: { in: [...targetOrderIdSet] } } : {}),
       },
-      select: { amountUsd: true },
+      select: { id: true },
     });
-    surplusAlreadyAppliedUsd = roundMoney2(
-      appliedRows.reduce((s, r) => s + Number(r.amountUsd ?? 0), 0),
-    );
-  }
+    const postSaveCollectible = await loadCollectibleRemainingUsdByOrderId([cid], payWorkCountry);
+    let remainingDebtUsd = 0;
+    const targetOrderIds: string[] = [];
+    for (const o of remainingOrders) {
+      const open = postSaveCollectible.get(o.id) ?? 0;
+      if (open > ALLOC_EPS) {
+        remainingDebtUsd = roundMoney2(remainingDebtUsd + open);
+        targetOrderIds.push(o.id);
+      }
+    }
 
-  const postSaveOutcome = computePaymentIntakePostSaveOutcome({
-    remainingDebtUsd,
-    deferredSurplusUsd,
-    surplusAlreadyAppliedUsd,
-    eps: ALLOC_EPS,
-  });
+    let surplusAlreadyAppliedUsd = 0;
+    if (allocated.paymentNumber != null && deferredSurplusUsd > ALLOC_EPS) {
+      const appliedRows = await prisma.payment.findMany({
+        where: {
+          customerId: cid,
+          paymentNumber: allocated.paymentNumber,
+          status: PAYMENT_RECORD_STATUS_ACTIVE,
+          businessType: { in: ["CUSTOMER_CREDIT", "ADJUSTMENT_FEE"] },
+        },
+        select: { amountUsd: true },
+      });
+      surplusAlreadyAppliedUsd = roundMoney2(
+        appliedRows.reduce((s, r) => s + Number(r.amountUsd ?? 0), 0),
+      );
+    }
 
-  return {
-    ok: true,
-    saved: {
-      primaryPaymentCode: primaryCode,
-      primaryPaymentId: primaryPaymentId,
-      count: savedCount,
-      customerBalanceUsd: customerBalanceUsd.toFixed(2),
-      paymentNumber: allocated.paymentNumber,
-      postSave: {
-        ...postSaveOutcome,
-        targetOrderIds:
-          targetOrderIds.length > 0
-            ? targetOrderIds
-            : allocationEntries.map(([id]) => id),
-        deferredSurplusUsd,
-        paymentTotalUsd: roundMoney2(totals.totalUsd),
+    const postSaveOutcome = computePaymentIntakePostSaveOutcome({
+      remainingDebtUsd,
+      deferredSurplusUsd,
+      surplusAlreadyAppliedUsd,
+      eps: ALLOC_EPS,
+    });
+
+    return {
+      ok: true,
+      saved: {
+        primaryPaymentCode: primaryCode,
+        primaryPaymentId: primaryPaymentId,
+        count: savedCount,
+        customerBalanceUsd: customerBalanceUsd.toFixed(2),
+        paymentNumber: allocated.paymentNumber,
+        postSave: {
+          ...postSaveOutcome,
+          targetOrderIds:
+            targetOrderIds.length > 0
+              ? targetOrderIds
+              : allocationEntries.map(([id]) => id),
+          deferredSurplusUsd,
+          paymentTotalUsd: roundMoney2(totals.totalUsd),
+        },
       },
-    },
-  };
+    };
+  } catch (error) {
+    console.error("[payment.save] post-commit refresh failed", {
+      customerId: cid,
+      paymentId: primaryPaymentId,
+      paymentCode: primaryCode,
+      workCountry: payWorkCountry,
+      error:
+        error instanceof Error
+          ? { name: error.name, message: error.message, stack: error.stack }
+          : error,
+    });
+    if (primaryPaymentId) {
+      scheduleRevalidateAfterPaymentSave();
+      return {
+        ok: true,
+        saved: {
+          primaryPaymentCode: primaryCode,
+          primaryPaymentId: primaryPaymentId,
+          count: savedCount,
+          customerBalanceUsd: customerBalanceUsd.toFixed(2),
+          paymentNumber: allocated.paymentNumber,
+          postSave: {
+            remainingDebtUsd: 0,
+            surplusUsd: 0,
+            needsSurplusDisposition: false,
+            needsShortfallResolution: false,
+            targetOrderIds: allocationEntries.map(([id]) => id),
+            deferredSurplusUsd,
+            paymentTotalUsd: roundMoney2(totals.totalUsd),
+          },
+        },
+      };
+    }
+    return { ok: false, error: "שמירת התשלום נכשלה. הנתונים שהוזנו נשמרו בטופס ואפשר לנסות שוב." };
+  }
 }
 
 /** חישוב איפוס יתרה — סגירה מלאה ל-0 (חוסר או עודף) באמצעות התאמת עמלה */
@@ -2454,10 +2519,13 @@ export async function resetOrderBalanceAction(input: {
 
     const targetAfter = await prisma.order.findFirst({
       where: { id: oid },
-      select: { customerId: true },
+      select: { customerId: true, countryCode: true },
     });
     if (targetAfter?.customerId) {
-      const customerBalanceUsd = await getCustomerInternalBalanceUsd(targetAfter.customerId);
+      const customerBalanceUsd = await getCustomerInternalBalanceUsd(
+        targetAfter.customerId,
+        openDebtScopeForWorkCountry(targetAfter.countryCode),
+      );
       await persistCustomerBalanceSnapshot(targetAfter.customerId, customerBalanceUsd);
     }
 
@@ -3480,7 +3548,10 @@ export async function applyPaymentSurplusDispositionAction(input: {
     return { ok: false, error: msg };
   }
 
-  const customerBalanceUsd = await getCustomerInternalBalanceUsd(cid);
+  const customerBalanceUsd = await getCustomerInternalBalanceUsd(
+    cid,
+    openDebtScopeForWorkCountry(primary.countryCode),
+  );
   await persistCustomerBalanceSnapshot(cid, customerBalanceUsd);
   revalidateAllKpiCaches();
   revalidatePath("/admin/orders");
@@ -3573,7 +3644,10 @@ export async function resetCustomerOutstandingBalancesAction(input: {
       return resetResult;
     });
 
-    const customerBalanceUsd = await getCustomerInternalBalanceUsd(cid);
+    const customerBalanceUsd = await getCustomerInternalBalanceUsd(
+      cid,
+      openDebtScopeForWorkCountry(resetCountry),
+    );
     await persistCustomerBalanceSnapshot(cid, customerBalanceUsd);
 
     revalidateAllKpiCaches();
@@ -3683,7 +3757,10 @@ export async function restorePaymentAction(input: {
     },
   });
 
-  const customerBalanceUsd = await getCustomerInternalBalanceUsd(row.customerId);
+  const customerBalanceUsd = await getCustomerInternalBalanceUsd(
+    row.customerId,
+    openDebtScopeForWorkCountry(row.countryCode),
+  );
   await persistCustomerBalanceSnapshot(row.customerId, customerBalanceUsd);
   if (row.weekCode?.trim()) {
     await invalidateWeekBalanceIfBalanced({
@@ -3974,7 +4051,10 @@ export async function applyCustomerCreditToOpenOrdersAction(input: {
     return { ok: false, error: msg };
   }
 
-  const customerBalanceUsd = await getCustomerInternalBalanceUsd(cid);
+  const customerBalanceUsd = await getCustomerInternalBalanceUsd(
+    cid,
+    openDebtScopeForWorkCountry(creditCountry),
+  );
   await persistCustomerBalanceSnapshot(cid, customerBalanceUsd);
   revalidateAllKpiCaches();
   revalidatePath("/admin/orders");

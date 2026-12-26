@@ -4,6 +4,7 @@ import { parsePaymentLinesFromNotes } from "@/lib/ledger-payment-detail";
 import {
   createDefaultPaymentLine,
   type PaymentLine,
+  type PaymentLineCheck,
   type PaymentLineMethod,
 } from "@/lib/payment-updated";
 import { formatLocalHm, formatLocalYmd } from "@/lib/work-week";
@@ -44,6 +45,74 @@ function mapPrismaMethod(m: string | null | undefined): PaymentLineMethod {
   if (id === "CASH") return "CASH";
   if (id === "CHECK") return "CHECK";
   return id || "OTHER";
+}
+
+type SavedPaymentCheck = {
+  id: string;
+  checkNumber: string;
+  dueDate: Date;
+  amount: { toString(): string } | number;
+};
+
+function toPaymentLineCheck(row: SavedPaymentCheck): PaymentLineCheck {
+  const amount = Number(row.amount ?? 0);
+  return {
+    id: row.id,
+    checkNumber: String(row.checkNumber ?? "").trim(),
+    dueDateYmd: formatLocalYmd(row.dueDate),
+    amount: Number.isFinite(amount) && amount > 0 ? amount : "",
+  };
+}
+
+function lineCheckAmount(line: PaymentLine): number {
+  const ils = typeof line.ilsAmount === "number" ? line.ilsAmount : 0;
+  const usd = typeof line.usdAmount === "number" ? line.usdAmount : 0;
+  return ils > 0 ? ils : usd;
+}
+
+function lineIsCheck(line: PaymentLine): boolean {
+  const method = (line.paymentMethod ?? line.ilsPaymentMethod ?? line.usdPaymentMethod ?? "").trim();
+  return method === "CHECK";
+}
+
+export function attachSavedChecksToPaymentLines(
+  lines: PaymentLine[],
+  checks: SavedPaymentCheck[],
+): PaymentLine[] {
+  if (checks.length === 0) return lines;
+  const seen = new Set<string>();
+  const remaining = checks.map(toPaymentLineCheck).filter((check) => {
+    const key = `${check.checkNumber}|${check.dueDateYmd}|${check.amount}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return lines.map((line) => {
+    if (!lineIsCheck(line) || remaining.length === 0) return line;
+    const target = lineCheckAmount(line);
+    const matched: PaymentLineCheck[] = [];
+    for (let i = 0; i < remaining.length; ) {
+      const check = remaining[i]!;
+      const amount = typeof check.amount === "number" ? check.amount : 0;
+      if (target > 0 && Math.abs(amount - target) <= 0.02) {
+        matched.push(check);
+        remaining.splice(i, 1);
+        break;
+      }
+      i += 1;
+    }
+    if (matched.length === 0 && remaining.length > 0) {
+      matched.push(...remaining.splice(0, remaining.length));
+    }
+    if (matched.length === 0) return line;
+    const ilsOnly = typeof line.ilsAmount === "number" && line.ilsAmount > 0;
+    return {
+      ...line,
+      checks: matched,
+      ilsChecks: ilsOnly ? matched : line.ilsChecks,
+      usdChecks: ilsOnly ? line.usdChecks : matched,
+    };
+  });
 }
 
 function lineFromDbRow(row: {
@@ -92,6 +161,7 @@ function transformPaymentEntryRow(row: {
   status: PaymentRecordStatus;
   cancelReason: string | null;
   customerId: string | null;
+  checks?: SavedPaymentCheck[];
   customer: {
     id: string;
     displayName: string;
@@ -115,7 +185,8 @@ function transformPaymentEntryRow(row: {
     const intakeDate = row.intakeDate ?? row.paymentDate;
     const cpNum = Number(row.commissionPercent ?? 0);
     const commissionPercentStr = Number.isFinite(cpNum) && cpNum > 0 ? String(cpNum) : "0";
-    const lines = parsedLines.length > 0 ? parsedLines : [lineFromDbRow(row)];
+    const parsedOrDb = parsedLines.length > 0 ? parsedLines : [lineFromDbRow(row)];
+    const lines = attachSavedChecksToPaymentLines(parsedOrDb, row.checks ?? []);
     const baseRate = Number(row.snapshotBaseDollarRate ?? 0);
     const feeRate = Number(row.snapshotDollarFee ?? 0);
     const defaultDollarRate =
@@ -187,7 +258,16 @@ const paymentEntrySelect = {
       deletedAt: true,
     },
   },
-} as const;
+  checks: {
+    select: {
+      id: true,
+      checkNumber: true,
+      dueDate: true,
+      amount: true,
+    },
+    orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }],
+  },
+};
 
 /** טוען קליטת תשלום + לקוח בשאילתה אחת */
 export async function loadPaymentEntryPayload(id: string): Promise<PaymentEntryPayload | null> {

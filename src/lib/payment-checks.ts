@@ -24,6 +24,33 @@ function validateCheckGroup(
   return null;
 }
 
+function checkIdentity(check: PaymentLineCheck): string {
+  return [
+    String(check.id ?? "").trim(),
+    String(check.checkNumber ?? "").trim(),
+    String(check.dueDateYmd ?? "").trim(),
+    String(check.amount ?? ""),
+  ].join("|");
+}
+
+/** אוסף צ׳קים לשמירה פעם אחת, גם אם אותה שורה מחזיקה checks ו-ilsChecks יחד. */
+export function collectUniquePaymentLineChecks(line: PaymentLine): PaymentLineCheck[] {
+  const p = normalizePaymentLine(line);
+  const source =
+    (p.ilsChecks?.length ?? 0) > 0 || (p.usdChecks?.length ?? 0) > 0
+      ? [...(p.ilsChecks ?? []), ...(p.usdChecks ?? [])]
+      : [...(p.checks ?? [])];
+  const seen = new Set<string>();
+  const out: PaymentLineCheck[] = [];
+  for (const check of source) {
+    const key = checkIdentity(check);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(check);
+  }
+  return out;
+}
+
 /** אימות צ׳יקים לפי מדד (דולר / שקל) בקליטת תשלום */
 export function validatePaymentCheckLines(payments: PaymentLine[]): string | null {
   for (const raw of payments) {

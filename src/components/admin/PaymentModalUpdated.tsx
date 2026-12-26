@@ -40,6 +40,7 @@ import {
 import { sumCustomerPaymentsUsd } from "@/lib/payment-intake-customer-kpi";
 import { aggregateLivePaymentFormKpis } from "@/lib/payment-intake-live-kpi";
 import { buildPostSaveRemainingSummary } from "@/lib/payment-intake-method-control";
+import { paymentIntakeUserErrorMessage } from "@/lib/payment-intake-save-error";
 import { PaymentMethodControlModal } from "@/components/admin/PaymentMethodControlModal";
 import { PaymentMethodAutoAdjustModal } from "@/components/admin/PaymentMethodAutoAdjustModal";
 import { PaymentIntakeDeviationModal } from "@/components/admin/PaymentIntakeDeviationModal";
@@ -577,6 +578,8 @@ function clonePaymentEntry(e: PaymentEntryResponse): PaymentEntryResponse {
     lines: e.lines.map((l) => ({
       ...l,
       checks: l.checks?.map((c) => ({ ...c })),
+      ilsChecks: l.ilsChecks?.map((c) => ({ ...c })),
+      usdChecks: l.usdChecks?.map((c) => ({ ...c })),
     })),
   };
 }
@@ -3328,14 +3331,14 @@ export function PaymentModalUpdated({
     } catch (error) {
       saveLockRef.current = false;
       setSaveBusy(false);
-      setSaveErr(error instanceof Error ? error.message : "שמירת התשלום נכשלה");
+      setSaveErr(paymentIntakeUserErrorMessage(error));
       return { ok: false };
     }
     const savePaymentMs = Math.round(performance.now() - saveStart);
     if (!res.ok) {
       saveLockRef.current = false;
       setSaveBusy(false);
-      setSaveErr(res.error);
+      setSaveErr(paymentIntakeUserErrorMessage(res.error));
       return { ok: false };
     }
     setRateReconciliationAudit(null);

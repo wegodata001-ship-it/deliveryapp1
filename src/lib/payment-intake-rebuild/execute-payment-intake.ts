@@ -25,6 +25,7 @@ import { resolvePaymentIntakeAccountingPeriod } from "@/lib/payment-intake-accou
 import { parseLocalDateTime } from "@/lib/work-week";
 import {
   getCustomerInternalBalanceUsd,
+  openDebtScopeForWorkCountry,
   persistCustomerBalanceSnapshot,
 } from "@/lib/customer-open-debt";
 import { buildPaymentAdjustmentFeeCreateData } from "@/lib/payment-adjustment-fee";
@@ -610,7 +611,10 @@ export async function executePaymentIntake(params: {
     return { ok: false, error: "שמירה הושלמה ללא מזהה תשלום" };
   }
 
-  const customerBalanceUsd = await getCustomerInternalBalanceUsd(cid);
+  const customerBalanceUsd = await getCustomerInternalBalanceUsd(
+    cid,
+    openDebtScopeForWorkCountry(intakeCountry),
+  );
   await persistCustomerBalanceSnapshot(cid, customerBalanceUsd);
   await invalidateWeekBalanceIfBalanced({
     weekCode,

@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { recordActivityAudit } from "@/lib/activity-audit";
 import {
   getCustomerInternalBalanceUsd,
+  openDebtScopeForWorkCountry,
   persistCustomerBalanceSnapshot,
 } from "@/lib/customer-open-debt";
 import { revalidateAllKpiCaches } from "@/lib/kpi-cache-revalidate";
@@ -315,7 +316,14 @@ export async function executePaymentCancellation(
     });
   }
 
-  const customerBalanceUsd = await getCustomerInternalBalanceUsd(cancelled.customerId);
+  const cancelledPayment = await prisma.payment.findFirst({
+    where: { id: cancelled.paymentId },
+    select: { countryCode: true },
+  });
+  const customerBalanceUsd = await getCustomerInternalBalanceUsd(
+    cancelled.customerId,
+    openDebtScopeForWorkCountry(cancelledPayment?.countryCode),
+  );
   if (!cancelled.alreadyCancelled) {
     await persistCustomerBalanceSnapshot(cancelled.customerId, customerBalanceUsd);
     revalidateAllKpiCaches();
