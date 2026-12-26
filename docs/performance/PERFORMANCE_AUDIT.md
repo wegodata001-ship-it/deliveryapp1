@@ -57,3 +57,7 @@ Home, dashboard, orders list and page 2, new order, order detail, payments list,
 There is no separate commissions route and no Turkey shipment batch on the live book, so a container detail page was not timed. Commissions stay inside the existing balance response: commission `$27.00`.
 
 China and UAE routes use the same pages with a different country scope. They were not given a second full timing pass because the live book has no China or UAE customers.
+
+## After deployment
+
+Vercel finished deploying `1c2ef43` at `2026-12-26T16:38:47Z`. The public login page then returned 200. Authenticated remasurement of the deployed admin pages did not succeed: the local session cookie received 307 or 401. Those responses are recorded as an incomplete post-deploy measurement.

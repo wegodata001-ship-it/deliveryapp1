@@ -10,7 +10,13 @@ Local BEFORE: `2026-12-26T14:39:17.798Z`. Local AFTER: `2026-12-26T15:23:20.475Z
 
 Status uses warm P95 under 1,000 ms and HTTP 200, or 307 for the authenticated login redirect. Improvement is `(before P95 − after P95) / before P95`. A negative percent on an already fast page is sample noise, not a regression, while the status stays PASS.
 
-Post-deploy timings are not in this file yet.
+## After deployment
+
+Commit `1c2ef43` deployed to `https://deliveryapp1-tan.vercel.app`. GitHub reported Vercel success at `2026-12-26T16:38:47Z`.
+
+The post-deploy HTTP bench ran at `2026-12-26T16:40:16.044Z`. The login page returned 200: cold 1,203 ms, warm P95 213 ms. Home returned 200: cold 721 ms, warm P95 227 ms.
+
+Authenticated admin pages returned 307 to the login page, and the measured APIs returned 401. The local minted session cookie was not accepted by the deployed app, so those 307 and 401 times are redirects and unauthorized responses. They are not page-load measurements. A second authenticated post-deploy pass was not possible without production login credentials.
 
 ## Production path
 

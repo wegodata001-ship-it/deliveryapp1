@@ -45,3 +45,5 @@ The reports customer list showed only מוחמד `(100)` for the Turkey filter. 
 ## Not proven here
 
 The automated tests use fixtures. The live production book is one Turkey customer. The local 1,044-order database has no payments, so it does not prove live payment allocation. A production data reset was not run.
+
+The live balance check above was taken against the local production-path server after the final build. The deployed site rejected the same minted session with 401, so the live balance was not re-read from Vercel in this pass.
