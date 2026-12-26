@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
@@ -36,19 +36,22 @@ import { distributionAreaValidationError } from "@/lib/distribution-area-name";
 import { LocationMappingEditModal } from "@/components/admin/shipments/LocationMappingEditModal";
 import { LocationAliasesManageModal } from "@/components/admin/shipments/LocationAliasesManageModal";
 import { LocationAliasImportModal } from "@/components/admin/shipments/LocationAliasImportModal";
-import { aliasLookupKey } from "@/lib/delivery-location-normalize";
 import { useShipmentCountry } from "@/components/admin/shipments/ShipmentCountryProvider";
 import { ShipmentConfirmModal } from "@/components/admin/shipments/ShipmentConfirmModal";
 import { ShipmentPromptModal } from "@/components/admin/shipments/ShipmentPromptModal";
 
+const MAPPING_PAGE_SIZE = 80;
+
 type Props = {
   initialMappings: AliasMappingRow[];
+  initialMappingTotal: number;
   initialZones: ShipmentZoneDto[];
   initialLocations: DeliveryLocationDto[];
 };
 
 export function LocationsAdminClient({
   initialMappings,
+  initialMappingTotal,
   initialZones,
   initialLocations,
 }: Props) {
@@ -56,6 +59,7 @@ export function LocationsAdminClient({
   const { workCountry, basePath } = useShipmentCountry();
   const searchRef = useRef<HTMLInputElement>(null);
   const [mappings, setMappings] = useState(initialMappings);
+  const [mappingTotal, setMappingTotal] = useState(initialMappingTotal);
   const [zones, setZones] = useState(initialZones);
   const [locations, setLocations] = useState(initialLocations);
   const [search, setSearch] = useState("");
@@ -83,19 +87,40 @@ export function LocationsAdminClient({
     [zones],
   );
 
-  const filtered = useMemo(() => {
-    const q = search.trim();
-    if (!q) return mappings;
-    const compact = aliasLookupKey(q);
-    const norm = q.toLowerCase();
-    return mappings.filter((m) => {
-      if (m.originalName.toLowerCase().includes(norm)) return true;
-      if (m.displayName.toLowerCase().includes(norm)) return true;
-      if ((m.distributionAreaName ?? "").toLowerCase().includes(norm)) return true;
-      if (compact && aliasLookupKey(m.originalName).includes(compact)) return true;
-      return false;
+  const filtered = mappings;
+
+  const skipSearchEffect = useRef(true);
+  useEffect(() => {
+    if (skipSearchEffect.current) {
+      skipSearchEffect.current = false;
+      return;
+    }
+    const handle = window.setTimeout(() => {
+      void (async () => {
+        const res = await listAliasMappingRowsAction(workCountry, {
+          includeInactive: true,
+          search: search.trim() || undefined,
+          take: MAPPING_PAGE_SIZE,
+        });
+        if (!res.ok) return;
+        setMappings(res.rows);
+        setMappingTotal(res.total);
+      })();
+    }, 250);
+    return () => window.clearTimeout(handle);
+  }, [search, workCountry]);
+
+  async function loadMoreMappings() {
+    const res = await listAliasMappingRowsAction(workCountry, {
+      includeInactive: true,
+      search: search.trim() || undefined,
+      take: MAPPING_PAGE_SIZE,
+      skip: mappings.length,
     });
-  }, [mappings, search]);
+    if (!res.ok) return;
+    setMappings((prev) => [...prev, ...res.rows]);
+    setMappingTotal(res.total);
+  }
 
   const selected = useMemo(
     () => mappings.find((m) => m.aliasId === selectedId) ?? null,
@@ -114,17 +139,25 @@ export function LocationsAdminClient({
   const refresh = useCallback(async () => {
     setBusy(true);
     const [mapRes, locRes] = await Promise.all([
-      listAliasMappingRowsAction(workCountry, { includeInactive: true }),
-      listDeliveryLocationsAction(workCountry, { includeInactive: true }),
+      listAliasMappingRowsAction(workCountry, {
+        includeInactive: true,
+        search: search.trim() || undefined,
+        take: MAPPING_PAGE_SIZE,
+      }),
+      listDeliveryLocationsAction(workCountry, { includeInactive: true, includeAliases: false }),
     ]);
     setBusy(false);
-    if (mapRes.ok) setMappings(mapRes.rows);
+    if (mapRes.ok) {
+      setMappings(mapRes.rows);
+      setMappingTotal(mapRes.total);
+    }
     if (locRes.ok) setLocations(locRes.locations);
-    router.refresh();
-  }, [router, workCountry]);
+  }, [search, workCountry]);
 
-  function exportExcel() {
-    const rows = mappings.map((m) => ({
+  async function exportExcel() {
+    const mapRes = await listAliasMappingRowsAction(workCountry, { includeInactive: true });
+    const exportRows = mapRes.ok ? mapRes.rows : mappings;
+    const rows = exportRows.map((m) => ({
       "מקום מסירה מקורי": m.originalName,
       "אזור חלוקה": m.distributionAreaName || "",
       "מקום מסירה מעודכן": m.displayName,
@@ -230,32 +263,37 @@ export function LocationsAdminClient({
     setEditingRow(target);
   }
 
-  function openAliasesManage(row?: AliasMappingRow | null) {
+  async function openAliasesManage(row?: AliasMappingRow | null) {
     const target = row ?? selected;
     if (!target) {
       setMsg("בחרו שורה לניהול כינויים");
       return;
     }
-    const loc =
-      locations.find((l) => l.id === target.locationId) ??
-      ({
-        id: target.locationId,
-        displayName: target.displayName,
-        distributionAreaId: target.distributionAreaId,
-        distributionAreaName: target.distributionAreaName,
+    const mapRes = await listAliasMappingRowsAction(workCountry, {
+      includeInactive: false,
+      locationId: target.locationId,
+    });
+    const aliasRows = mapRes.ok ? mapRes.rows : mappings.filter((m) => m.locationId === target.locationId);
+    const aliases = aliasRows
+      .filter((m) => m.isActive)
+      .map((m) => ({
+        id: m.aliasId,
+        originalName: m.originalName,
+        normalizedOriginalName: "",
         isActive: true,
-        aliasCount: 0,
-        aliases: mappings
-          .filter((m) => m.locationId === target.locationId && m.isActive)
-          .map((m) => ({
-            id: m.aliasId,
-            originalName: m.originalName,
-            normalizedOriginalName: "",
-            isActive: true,
-          })),
-        createdAt: "",
-        updatedAt: "",
-      } satisfies DeliveryLocationDto);
+      }));
+    const found = locations.find((l) => l.id === target.locationId);
+    const loc: DeliveryLocationDto = {
+      id: target.locationId,
+      displayName: found?.displayName ?? target.displayName,
+      distributionAreaId: found?.distributionAreaId ?? target.distributionAreaId,
+      distributionAreaName: found?.distributionAreaName ?? target.distributionAreaName,
+      isActive: found?.isActive ?? true,
+      aliasCount: aliases.length,
+      aliases,
+      createdAt: found?.createdAt ?? "",
+      updatedAt: found?.updatedAt ?? "",
+    };
     setAliasesLocation(loc);
   }
 
@@ -380,7 +418,9 @@ export function LocationsAdminClient({
             placeholder="חיפוש כינוי / יישוב / אזור…"
           />
         </div>
-        <span style={{ fontSize: 13, color: "#64748b" }}>{filtered.length} התאמות</span>
+        <span style={{ fontSize: 13, color: "#64748b" }}>
+          {filtered.length} מתוך {mappingTotal} התאמות
+        </span>
       </section>
 
       <section className="loc-admin__card">
@@ -470,6 +510,11 @@ export function LocationsAdminClient({
             </tbody>
           </table>
         </div>
+        {mappings.length < mappingTotal ? (
+          <button type="button" className="shp-btn" onClick={() => void loadMoreMappings()}>
+            טען עוד התאמות
+          </button>
+        ) : null}
       </section>
 
       {aliasesLocation && (

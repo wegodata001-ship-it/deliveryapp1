@@ -18,6 +18,7 @@ function movement(partial: Partial<RealizedFxDifferenceRow> & Pick<RealizedFxDif
     track: "PS",
     customerId: "c1",
     customerCode: "100",
+    customerName: "לקוח",
     orderId: "o1",
     orderNumber: "TR-154-0006",
     paymentId: "p1",

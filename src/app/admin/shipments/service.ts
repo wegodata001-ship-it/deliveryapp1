@@ -255,9 +255,10 @@ function mapRecord(r: {
 async function mapShipmentRecords<T extends Parameters<typeof mapRecord>[0]>(
   records: T[],
   userNames: ReadonlyMap<string, string>,
+  workCountry: WorkCountryCode,
   aliasByKey?: Awaited<ReturnType<typeof loadAliasLookupMap>>,
 ): Promise<ShipmentRecordDto[]> {
-  const alias = aliasByKey ?? (await loadAliasLookupMap());
+  const alias = aliasByKey ?? (await loadAliasLookupMap(workCountry));
   return records.map((record) => mapRecord(record, userNames, alias));
 }
 
@@ -767,9 +768,10 @@ export async function createShipmentRecord(
   }
 
   if (!deliveryLocationId && (city || address)) {
-    const [match] = await resolveDeliveryLocationsForRows([
-      { city: city || address, address },
-    ]);
+    const [match] = await resolveDeliveryLocationsForRows(
+      [{ city: city || address, address }],
+      workCountry,
+    );
     if (match) {
       city = match.city ?? city;
       deliveryLocationId = match.deliveryLocationId;
@@ -845,7 +847,7 @@ export async function createShipmentRecord(
   });
 
   const userNames = await loadPaymentUserNames([created]);
-  const [mapped] = await mapShipmentRecords([created], userNames);
+  const [mapped] = await mapShipmentRecords([created], userNames, workCountry);
   const [withBalance] = await attachCustomerBalances([mapped], workCountry);
   return withBalance ?? mapped;
 }
@@ -881,7 +883,7 @@ export async function createShipmentRecordsBulk(
   });
 
   const userNames = await loadPaymentUserNames(created);
-  const mapped = await mapShipmentRecords(created, userNames);
+  const mapped = await mapShipmentRecords(created, userNames, workCountry);
   return attachCustomerBalances(mapped, workCountry);
 }
 
@@ -975,10 +977,10 @@ export async function listShipmentRecords(
       orderBy: { rowIndex: "asc" },
       include: shipmentRecordInclude,
     }),
-    loadAliasLookupMap(),
+    loadAliasLookupMap(workCountry),
   ]);
   const userNames = await loadPaymentUserNames(records);
-  const mapped = await mapShipmentRecords(records, userNames, aliasByKey);
+  const mapped = await mapShipmentRecords(records, userNames, workCountry, aliasByKey);
   return attachCustomerBalances(mapped, workCountry);
 }
 
@@ -1002,10 +1004,10 @@ export async function listShipmentRecordsByBatchIds(
       orderBy: [{ batchId: "asc" }, { rowIndex: "asc" }],
       include: shipmentRecordInclude,
     }),
-    loadAliasLookupMap(),
+    loadAliasLookupMap(workCountry),
   ]);
   const userNames = await loadPaymentUserNames(records);
-  const mapped = await mapShipmentRecords(records, userNames, aliasByKey);
+  const mapped = await mapShipmentRecords(records, userNames, workCountry, aliasByKey);
   return attachCustomerBalances(mapped, workCountry);
 }
 
@@ -1019,7 +1021,7 @@ export async function getShipmentRecordById(
   });
   if (!record) return null;
   const userNames = await loadPaymentUserNames([record]);
-  const [mapped] = await mapShipmentRecords([record], userNames);
+  const [mapped] = await mapShipmentRecords([record], userNames, workCountry);
   const [withBalance] = await attachCustomerBalances([mapped], workCountry);
   return withBalance ?? null;
 }
@@ -1088,7 +1090,7 @@ export async function listAllShipmentRecords(
     include: shipmentRecordInclude,
   });
   const userNames = await loadPaymentUserNames(records);
-  const mapped = await mapShipmentRecords(records, userNames);
+  const mapped = await mapShipmentRecords(records, userNames, workCountry);
   return attachCustomerBalances(mapped, workCountry);
 }
 
@@ -1660,7 +1662,7 @@ export async function saveShipmentPayments(
     include: shipmentRecordInclude,
   });
   const userNames = await loadPaymentUserNames([record]);
-  const [mapped] = await mapShipmentRecords([record], userNames);
+  const [mapped] = await mapShipmentRecords([record], userNames, workCountry);
   const [withBalance] = await attachCustomerBalances([mapped], workCountry);
   return withBalance!;
 }

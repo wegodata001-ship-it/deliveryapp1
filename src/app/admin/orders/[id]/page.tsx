@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { getOrderEditEntryHintAction, type OrderEditEntryHint } from "@/app/admin/order-edit-requests/actions";
 import { requireRoutePermission } from "@/lib/route-access";
 import { prisma } from "@/lib/prisma";
-import { requireAuth, userHasAnyPermission } from "@/lib/admin-auth";
+import { userHasAnyPermission } from "@/lib/admin-auth";
 import { formatLocalYmd } from "@/lib/work-week";
 import { orderBusinessStatusDisplay } from "@/lib/order-business-status";
 import { orderCountryBadgeClass, orderCountryLabel } from "@/lib/order-countries";
@@ -29,58 +29,61 @@ function fmtUsd2(n: unknown): string {
 }
 
 export default async function AdminOrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireRoutePermission(["view_orders"]);
-  const me = await requireAuth();
+  const [me, { id }] = await Promise.all([
+    requireRoutePermission(["view_orders"]),
+    params,
+  ]);
   const canEdit = userHasAnyPermission(me, ["edit_orders"]);
   const docCanView = userHasAnyPermission(me, ["documents.view"]);
   const docCanUpload = userHasAnyPermission(me, ["documents.upload"]);
   const docCanDelete = userHasAnyPermission(me, ["documents.delete"]);
   const docCanDownload = userHasAnyPermission(me, ["documents.download", "documents.view"]);
-  const { id } = await params;
 
-  const order = await prisma.order.findFirst({
-    where: { id: id.trim(), deletedAt: null },
-    select: {
-      id: true,
-      orderNumber: true,
-      customerNameSnapshot: true,
-      orderDate: true,
-      status: true,
-      sourceCountry: true,
-      amountUsd: true,
-      commissionUsd: true,
-      totalUsd: true,
-      notes: true,
-      paymentMethod: true,
-      paymentBreakdown: {
-        select: { paymentMethod: true, amount: true, currency: true },
-        orderBy: { createdAt: "asc" },
+  const orderId = id.trim();
+  const [order, editEntryHint, paidAgg, adjustmentAudits, methodPayments] = await Promise.all([
+    prisma.order.findFirst({
+      where: { id: orderId, deletedAt: null },
+      select: {
+        id: true,
+        orderNumber: true,
+        customerNameSnapshot: true,
+        orderDate: true,
+        status: true,
+        sourceCountry: true,
+        amountUsd: true,
+        commissionUsd: true,
+        totalUsd: true,
+        notes: true,
+        paymentMethod: true,
+        paymentBreakdown: {
+          select: { paymentMethod: true, amount: true, currency: true },
+          orderBy: { createdAt: "asc" },
+        },
+        editUnlockedForUserId: true,
+        editUnlockedUntil: true,
       },
-      editUnlockedForUserId: true,
-      editUnlockedUntil: true,
-    },
-  });
+    }),
+    canEdit ? getOrderEditEntryHintAction(orderId) : Promise.resolve({ kind: "direct" } as OrderEditEntryHint),
+    prisma.payment.aggregate({
+      where: { orderId, amountUsd: { not: null }, ...activePaidPaymentWhere },
+      _sum: { amountUsd: true },
+    }),
+    prisma.auditLog.findMany({
+      where: {
+        entityType: "Order",
+        entityId: orderId,
+        actionType: ORDER_PAYMENT_METHOD_ADJUSTED_ACTION,
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, createdAt: true, metadata: true },
+    }),
+    prisma.payment.findMany({
+      where: { orderId, status: "ACTIVE", amountUsd: { not: null } },
+      select: { amountUsd: true, paymentMethod: true, usdPaymentMethod: true, ilsPaymentMethod: true },
+    }),
+  ]);
   if (!order) notFound();
-
-  let editEntryHint: OrderEditEntryHint = { kind: "direct" };
-  if (userHasAnyPermission(me, ["edit_orders"])) {
-    editEntryHint = await getOrderEditEntryHintAction(order.id);
-  }
-
-  const paidAgg = await prisma.payment.aggregate({
-    where: { orderId: order.id, amountUsd: { not: null }, ...activePaidPaymentWhere },
-    _sum: { amountUsd: true },
-  });
   const paidUsd = Number(paidAgg._sum.amountUsd ?? 0);
-  const adjustmentAudits = await prisma.auditLog.findMany({
-    where: {
-      entityType: "Order",
-      entityId: order.id,
-      actionType: ORDER_PAYMENT_METHOD_ADJUSTED_ACTION,
-    },
-    orderBy: { createdAt: "desc" },
-    select: { id: true, createdAt: true, metadata: true },
-  });
 
   const paymentFormDisplay = resolveOrderPaymentFormDisplay({
     orderPaymentMethod: order.paymentMethod,
@@ -96,10 +99,6 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   // בוצע בפועל לכל אמצעי (USD) — לצורך הצגת מתוכנן מול בפועל בהזמנה מורכבת
   const actualByMethod = new Map<string, number>();
   if (paymentFormDisplay.kind === "composite") {
-    const methodPayments = await prisma.payment.findMany({
-      where: { orderId: order.id, status: "ACTIVE", amountUsd: { not: null } },
-      select: { amountUsd: true, paymentMethod: true, usdPaymentMethod: true, ilsPaymentMethod: true },
-    });
     for (const p of methodPayments) {
       const m = (p.paymentMethod || p.usdPaymentMethod || p.ilsPaymentMethod || "").trim();
       if (!m || isCompositePaymentMethod(m)) continue;

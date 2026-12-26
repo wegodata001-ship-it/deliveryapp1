@@ -14,8 +14,10 @@ export default async function FxDifferencesPage({
 }: {
   searchParams: Promise<{ country?: string }>;
 }) {
-  await requireRoutePermission(["cashflow.view", "view_payment_control"]);
-  const sp = await searchParams;
+  const [, sp] = await Promise.all([
+    requireRoutePermission(["cashflow.view", "view_payment_control"]),
+    searchParams,
+  ]);
   const week = ACTIVE_WORK_WEEK_CODE;
   const range = fxDifferenceDefaultDateRange(week, week);
   const filters = {

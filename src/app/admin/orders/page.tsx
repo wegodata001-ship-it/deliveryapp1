@@ -23,8 +23,7 @@ export default async function OrdersListPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const t0 = Date.now();
-  const me = await requireRoutePermission(["view_orders"]);
-  const sp = await searchParams;
+  const [me, sp] = await Promise.all([requireRoutePermission(["view_orders"]), searchParams]);
   const range = parseOrdersListDateFilterFromSearchParams(sp);
   const presetParam =
     (typeof sp.ordersPreset === "string" ? sp.ordersPreset : null) ??

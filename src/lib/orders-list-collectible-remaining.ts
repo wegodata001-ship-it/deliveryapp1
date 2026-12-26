@@ -35,41 +35,42 @@ export async function loadCollectibleRemainingUsdByOrderId(
   const cached = collectibleCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return new Map(cached.value);
 
-  const [balances, credits] = await Promise.all([
+  const [balances, credits, orders, paidSums] = await Promise.all([
     calculateCustomerBalances(ids, { sourceCountry: scope.sourceCountry }),
     getCustomerCreditBalancesUsdMany(ids, { sourceCountry: scope.sourceCountry }),
+    prisma.order.findMany({
+      where: {
+        customerId: { in: ids },
+        deletedAt: null,
+        status: { not: OS.CANCELLED },
+        countryCode: scope.workCountry,
+        sourceCountry: scope.sourceCountry,
+      },
+      select: {
+        id: true,
+        customerId: true,
+        status: true,
+        totalUsd: true,
+        amountUsd: true,
+        commissionUsd: true,
+        orderDate: true,
+        createdAt: true,
+      },
+    }),
+    groupByActivePayments(
+      "orderId",
+      {
+        customerId: { in: ids },
+        orderId: { not: null },
+        countryCode: scope.workCountry,
+        ...customerDebtPaymentsWhere,
+      },
+      { amountUsd: true },
+    ),
   ]);
-  const orders = await prisma.order.findMany({
-    where: {
-      customerId: { in: ids },
-      deletedAt: null,
-      status: { not: OS.CANCELLED },
-      countryCode: scope.workCountry,
-      sourceCountry: scope.sourceCountry,
-    },
-    select: {
-      id: true,
-      customerId: true,
-      status: true,
-      totalUsd: true,
-      amountUsd: true,
-      commissionUsd: true,
-      orderDate: true,
-      createdAt: true,
-    },
-  });
 
   const regular = orders.filter((o) => !isDebtWithdrawalOrderStatus(o.status));
   if (regular.length === 0) return out;
-
-  const paidSums = await groupByActivePayments(
-    "orderId",
-    {
-      orderId: { in: regular.map((o) => o.id) },
-      ...customerDebtPaymentsWhere,
-    },
-    { amountUsd: true },
-  );
   const paidByOrder = new Map<string, number>();
   for (const row of paidSums) {
     if (row.orderId) paidByOrder.set(row.orderId, Number(row._sum.amountUsd ?? 0));

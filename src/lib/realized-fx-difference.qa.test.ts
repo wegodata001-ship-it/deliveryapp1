@@ -15,6 +15,7 @@ function payment(partial: Partial<RealizedFxPayment> & Pick<RealizedFxPayment, "
     paymentNumber: 1,
     customerId: "cust-1",
     customerCode: "101",
+    customerName: "לקוח",
     orderId: "ord-1",
     orderNumber: "TR-154-0001",
     weekCode: "AH-154",

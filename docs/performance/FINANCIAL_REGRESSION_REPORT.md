@@ -4,43 +4,44 @@ Date: 26 December 2026.
 
 ## Automated result
 
-`npm run qa:all`: 539 tests, 81 suites, 0 failures. The suite covers orders, payments, debt, credit, commissions, VAT, method matching, dollar-rate matching, FX differences, FX purchases, negative balances, Turkey transfers, cash control, cash flow, IL/PS balances, and country separation.
+`npm run qa:country`: 12 tests, 0 failures. This also runs as `prebuild`.
 
-The same suite was run again after the payment-intake load change. Result: 539 / 539.
+`npm run qa:all`: 539 tests, 81 suites, 0 failures. The suite covers orders, payments, debt, credit, commissions, VAT, method matching, dollar-rate matching, FX differences, FX purchases, cash control, cash flow, and country separation.
+
+`npx tsc --noEmit` still reports only the pre-existing QA fixture type errors. No new source error was introduced.
+
+`npm run build` completed after the country isolation prebuild.
+
+End-to-end Playwright was not run. The admin username and password variables are not present.
 
 ## Live books, Turkey
 
-Customer `100`, name מוחמד, country `TR`.
+Checked after the final local production-path measurement with `GET /api/payment-intake/balances` for customer `100`, country `TR`.
 
 | Item | Value |
 | --- | --- |
-| Order | `TR-154-0005`, amount `$1,500.00`, commission `$15.00`, total `$1,515.00` |
-| Payment | `TR-P-000001`, `$679.09` / ₪2,100, mixed |
-| Open debt | `$835.91` |
+| Customer | `100` |
+| Net balance | `-$1,212.00` |
+| Financial status | `DEBT` |
+| Commission balance | `$27.00` |
 | Credit | `$0.00` |
-| Net balance | `-$835.91` |
-| Commission balance | `$15.00` |
+| Orders before commission | `$2,700.00` |
+| Orders including commission | `$2,727.00` |
+| Payments | `$1,515.00` |
+| Withdrawals | `$0.00` |
 
-Payment intake, the orders list, and the balances API all returned this net balance after the optimization. China and UAE have 0 customers, 0 orders, and 0 payments.
+The orders list in the browser showed 2 orders, total `$2,727.00`, remaining `$1,212.00`, and dollar rate `3.6000`. Order `TR-154-0006` opened as customer מוחמד, status open, amount `$1,200.00`, commission `$12.00`, total `$1,212.00`.
 
-## Cash-flow week AH-154, Turkey
+The reports customer list showed only מוחמד `(100)` for the Turkey filter. Shipment control loaded Turkey zones. No rows were deleted or moved between countries.
 
-The screen loaded:
+## What stayed unchanged
 
-- Orders `$1,515.00`
-- Bank ILS receipts ₪2,100.00
-- Bank USD receipts `$100.00`
-- PS dollar box `$46.66`
-- PS shekel box ₪-2,106.00
-- Turkey transfers `$202.00`
-- Remaining to transfer `$1,313.00`
+- Net balance still comes from `projectCustomerNetBalanceUsd`.
+- Collectible remaining still uses `calculateCustomerBalances`, customer credit, and FIFO remaining.
+- Payment allocations, commissions, FX calculations, PS and IL drawers, and movement history were not rewritten.
+- Country caches include the country code and the caller's permissions.
+- Alias matching now reads aliases for the requested country only.
 
-These figures were not rewritten by the performance changes. The negative PS shekel box is existing cash-flow state.
+## Not proven here
 
-## Formula protection
-
-`projectCustomerNetBalanceUsd` remains the net-balance source. The payment-intake response now derives the internal signed balance from the same account totals: payments + withdrawals − orders. It no longer runs a second identical query. The displayed value stayed `-$835.91`.
-
-## Not proven on a large book
-
-The automated tests use fixtures. The live database has one open Turkey book. A large synthetic production load was not created.
+The automated tests use fixtures. The live production book is one Turkey customer. The local 1,044-order database has no payments, so it does not prove live payment allocation. A production data reset was not run.

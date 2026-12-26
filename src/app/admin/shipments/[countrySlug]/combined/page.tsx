@@ -20,10 +20,12 @@ export default async function ShipmentCombinedCountryPage({
   params: Promise<{ countrySlug: string }>;
   searchParams: Promise<{ ids?: string }>;
 }) {
-  await requireRoutePermission(["manage_shipments", "view_shipments"]);
-  const { countrySlug } = await params;
+  const [, { countrySlug }, sp] = await Promise.all([
+    requireRoutePermission(["manage_shipments", "view_shipments"]),
+    params,
+    searchParams,
+  ]);
   const { workCountry } = requireShipmentCountryFromSlug(countrySlug);
-  const sp = await searchParams;
   const batchIds = (sp.ids ?? "")
     .split(",")
     .map((id) => id.trim())

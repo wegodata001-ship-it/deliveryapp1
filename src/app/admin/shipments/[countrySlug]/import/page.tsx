@@ -11,8 +11,10 @@ export default async function ShipmentImportPage({
 }: {
   params: Promise<{ countrySlug: string }>;
 }) {
-  await requireRoutePermission(["manage_shipments"]);
-  const { countrySlug } = await params;
+  const [, { countrySlug }] = await Promise.all([
+    requireRoutePermission(["manage_shipments"]),
+    params,
+  ]);
   const { workCountry } = requireShipmentCountryFromSlug(countrySlug);
   const [zones, couriers] = await Promise.all([listZones(workCountry), listCouriers(workCountry)]);
   return <ShipmentImportClient initialZones={zones} initialCouriers={couriers} />;

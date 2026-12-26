@@ -111,26 +111,31 @@ function localityArabicFromLoc(
 async function loadLocationsWithArabic(params: {
   locationIds: string[];
   cities: string[];
+  workCountry: string;
 }): Promise<LocRow[]> {
-  const { locationIds, cities } = params;
+  const { locationIds, cities, workCountry } = params;
   if (locationIds.length === 0 && cities.length === 0) return [];
 
   const rows = await prisma
     .$queryRawUnsafe<LocRow[]>(
       `SELECT id, "displayName", "displayNameAr"
      FROM "DeliveryLocation"
-     WHERE
-       ($1::text[] = '{}' OR id = ANY($1::text[]))
-       OR (
-         $2::text[] <> '{}'
-         AND LOWER("displayName") = ANY(SELECT LOWER(x) FROM unnest($2::text[]) AS x)
+     WHERE "countryCode" = $3::"WorkCountryCode"
+       AND (
+         ($1::text[] = '{}' OR id = ANY($1::text[]))
+         OR (
+           $2::text[] <> '{}'
+           AND LOWER("displayName") = ANY(SELECT LOWER(x) FROM unnest($2::text[]) AS x)
+         )
        )`,
       locationIds,
       cities,
+      workCountry,
     )
     .catch(async () => {
       const locs = await prisma.deliveryLocation.findMany({
         where: {
+          countryCode: workCountry as never,
           OR: [
             ...(locationIds.length ? [{ id: { in: locationIds } }] : []),
             ...(cities.length
@@ -149,12 +154,13 @@ async function loadLocationsWithArabic(params: {
 }
 
 /** חיפוש יישוב לפי כינוי / שם — לכתובות חופשיות (khalil, Bethlehem וכו׳) */
-async function findLocationsBySearchTokens(tokens: string[]): Promise<LocRow[]> {
+async function findLocationsBySearchTokens(tokens: string[], workCountry: string): Promise<LocRow[]> {
   const uniq = [...new Set(tokens.map((t) => t.trim()).filter((t) => t.length >= 3))].slice(0, 40);
   if (uniq.length === 0) return [];
 
   const locs = await prisma.deliveryLocation.findMany({
     where: {
+      countryCode: workCountry as never,
       OR: uniq.flatMap((t) => [
         { displayName: { contains: t, mode: "insensitive" as const } },
         { aliases: { some: { isActive: true, originalName: { contains: t, mode: "insensitive" as const } } } },
@@ -396,6 +402,7 @@ async function buildCourierPdfRowsInternal(
           batchNumber: true,
           containerNumber: true,
           sourceShipmentNumber: true,
+          countryCode: true,
         },
       },
     },
@@ -410,12 +417,19 @@ async function buildCourierPdfRowsInternal(
     ),
   ];
 
+  const workCountries = [...new Set(ordered.map((r) => r.batch.countryCode))];
+  if (workCountries.length !== 1) {
+    throw new Error("יש לבחור מדינה תקינה לפני פעולה פיננסית");
+  }
+  const workCountry = workCountries[0]!;
+
   const customers =
     codes.length === 0
       ? []
       : await prisma.customer.findMany({
           where: {
             deletedAt: null,
+            countryCode: workCountry,
             OR: codes.flatMap((code) => [
               { customerCode: { equals: code, mode: "insensitive" as const } },
               { oldCustomerCode: { equals: code, mode: "insensitive" as const } },
@@ -449,7 +463,7 @@ async function buildCourierPdfRowsInternal(
     }
   }
 
-  const aliasByKey = await loadAliasLookupMap();
+  const aliasByKey = await loadAliasLookupMap(workCountry);
 
   const locationIds = [
     ...new Set(ordered.map((r) => r.deliveryLocationId).filter(Boolean) as string[]),
@@ -458,12 +472,12 @@ async function buildCourierPdfRowsInternal(
     ...new Set(ordered.map((r) => r.city?.trim()).filter(Boolean) as string[]),
   ];
 
-  const locations = await loadLocationsWithArabic({ locationIds, cities });
+  const locations = await loadLocationsWithArabic({ locationIds, cities, workCountry });
 
   const missingCityTokens = ordered
     .filter((r) => !r.deliveryLocationId && !r.city?.trim())
     .flatMap((r) => addressSearchTokens(r.city, r.address));
-  const extraLocs = await findLocationsBySearchTokens(missingCityTokens);
+  const extraLocs = await findLocationsBySearchTokens(missingCityTokens, workCountry);
   for (const loc of extraLocs) {
     if (!locations.some((l) => l.id === loc.id)) locations.push(loc);
   }

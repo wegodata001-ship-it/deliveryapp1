@@ -30,6 +30,7 @@ export type RealizedFxPayment = {
   paymentNumber: number | null;
   customerId: string | null;
   customerCode: string | null;
+  customerName: string | null;
   orderId: string | null;
   orderNumber: string | null;
   weekCode: string | null;
@@ -78,6 +79,7 @@ export type RealizedFxDifferenceRow = {
   track: RealizedFxTrack;
   customerId: string;
   customerCode: string;
+  customerName: string;
   orderId: string;
   orderNumber: string;
   paymentId: string;
@@ -237,6 +239,7 @@ function rowFromMatch(params: {
     track: purchase.track,
     customerId: payment?.customerId ?? "",
     customerCode: payment?.customerCode ?? "",
+    customerName: payment?.customerName ?? "",
     orderId: payment?.orderId ?? "",
     orderNumber: payment?.orderNumber ?? "",
     paymentId: payment?.id ?? "",

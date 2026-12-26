@@ -8,7 +8,7 @@ import { getEffectiveDeliveryAddress } from "@/lib/shipment-delivery-place";
 const prisma = new PrismaClient();
 
 async function main() {
-  const maps = await loadAliasLookupMap();
+  const maps = await loadAliasLookupMap("TR");
 
   const records = await prisma.shipmentRecord.findMany({
     where: {

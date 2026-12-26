@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import { Prisma, type FinancialSettings } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { finalRateFromBaseAndFee } from "@/lib/financial-calc";
@@ -37,11 +38,11 @@ const financialSelect = {
   updatedBy: { select: { fullName: true } },
 } as const;
 
-export async function getCurrentFinancialSettings(): Promise<FinancialSettings | null> {
+export const getCurrentFinancialSettings = cache(async (): Promise<FinancialSettings | null> => {
   return prisma.financialSettings.findFirst({
     orderBy: { updatedAt: "desc" },
   });
-}
+});
 
 export async function getCurrentFinancialSettingsWithUser(): Promise<
   (FinancialSettings & { updatedBy: { fullName: string } | null }) | null

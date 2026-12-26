@@ -222,18 +222,12 @@ function ordersScopeCacheKey(sp: Record<string, string | string[] | undefined>):
 }
 
 async function loadOrderCreatorFilterOptions(): Promise<OrdersCreatedByOption[]> {
-  const createOrdersPerm = await prisma.permission.findUnique({
-    where: { key: "create_orders" },
-    select: { id: true },
-  });
   const users = await prisma.user.findMany({
     where: {
       isActive: true,
       OR: [
         { role: UserRole.ADMIN },
-        ...(createOrdersPerm
-          ? [{ permissions: { some: { permissionId: createOrdersPerm.id } } }]
-          : []),
+        { permissions: { some: { permission: { key: "create_orders" } } } },
       ],
     },
     select: { id: true, fullName: true, username: true },
@@ -350,7 +344,8 @@ export async function fetchOrdersListPageData(
   const ordersPageCacheKey = `${fullCacheKey}|page=${page}|pageSize=${pageSize}|user=${me.id}|payStatus=${paymentStatusValues.join(",")}`;
   const countCacheKey = `${fullCacheKey}|count|payStatus=${paymentStatusValues.join(",")}`;
 
-  const [statusGroups, completedGroups, intakeLocationRows, totalCount, createdByOptions, countryFilterOptions, summaryLean] =
+  const requestedSkip = (page - 1) * pageSize;
+  const [statusGroups, completedGroups, intakeLocationRows, totalCount, createdByOptions, countryFilterOptions, summaryLean, requestedRows] =
     await withPerfTimer("orders.page.fetchOrders", () =>
       Promise.all([
         cachedTimed("ordersKpiStore", ordersKpiStore, scopeCacheKey, (ms) => (kpiMs += ms), async () =>
@@ -439,8 +434,16 @@ export async function fetchOrdersListPageData(
                 commissionUsd: true,
                 totalUsd: true,
               },
-              take: 5_000,
             }) as Promise<ResultSummaryLeanRow[]>,
+        ),
+        cachedTimed("ordersStore", ordersStore, ordersPageCacheKey, (ms) => (ordersQueryMs += ms), () =>
+          prisma.order.findMany({
+            where: listWhere,
+            orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }],
+            skip: requestedSkip,
+            take: Math.min(pageSize, ORDERS_LIST_MAX_PAGE_SIZE),
+            select: orderListSelect,
+          }),
         ),
       ]),
     );
@@ -448,16 +451,23 @@ export async function fetchOrdersListPageData(
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const safePage = Math.min(page, totalPages);
   const skip = (safePage - 1) * pageSize;
-
-  const rows = await cachedTimed("ordersStore", ordersStore, ordersPageCacheKey, (ms) => (ordersQueryMs += ms), () =>
-    prisma.order.findMany({
-      where: listWhere,
-      orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }],
-      skip,
-      take: Math.min(pageSize, ORDERS_LIST_MAX_PAGE_SIZE),
-      select: orderListSelect,
-    }),
-  );
+  const rows =
+    safePage === page
+      ? requestedRows
+      : await cachedTimed(
+          "ordersStore",
+          ordersStore,
+          `${fullCacheKey}|page=${safePage}|pageSize=${pageSize}|user=${me.id}|payStatus=${paymentStatusValues.join(",")}`,
+          (ms) => (ordersQueryMs += ms),
+          () =>
+            prisma.order.findMany({
+              where: listWhere,
+              orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }],
+              skip,
+              take: Math.min(pageSize, ORDERS_LIST_MAX_PAGE_SIZE),
+              select: orderListSelect,
+            }),
+        );
 
   const intakeById = new Map(intakeLocationRows.map((l) => [l.id, l.name.trim()]));
 
@@ -470,27 +480,71 @@ export async function fetchOrdersListPageData(
     { status: OrderEditRequestStatus; requestedByUserId: string }
   >();
 
+  const editTake = Math.min(Math.max(pageOrderIds.length, 1) * 4, 400);
+  const ids = rows.map((r) => r.id);
+  const summaryIds = summaryLean.map((r) => r.id);
+  const paymentIds = summaryIds.length > 0 ? summaryIds : ids;
+  const [editRequests, paySums, collectibleRemainingByOrderId, commissionFees] = await Promise.all([
+    pageOrderIds.length > 0
+      ? cachedTimed(
+          "ordersEditRequestsStore",
+          ordersEditRequestsStore,
+          `editRequests:${pageOrderIds.slice().sort().join(",")}:take=${editTake}`,
+          (ms) => (statsMs += ms),
+          async () => {
+            const pendingRows = await prisma.orderEditRequest.findMany({
+              where: { orderId: { in: pageOrderIds }, status: OrderEditRequestStatus.PENDING },
+              select: { orderId: true, requestedByUserId: true },
+            });
+            const recentRequests = await prisma.orderEditRequest.findMany({
+              where: { orderId: { in: pageOrderIds } },
+              orderBy: { createdAt: "desc" },
+              select: { orderId: true, status: true, requestedByUserId: true },
+              take: editTake,
+            });
+            return { pendingRows, recentRequests };
+          },
+        )
+      : Promise.resolve({ pendingRows: [], recentRequests: [] }),
+    paymentIds.length > 0
+      ? cachedTimed(
+          "ordersPaymentSumsStore",
+          ordersPaymentSumsStore,
+          `paySums:${countCacheKey}`,
+          (ms) => (statsMs += ms),
+          async () =>
+            (await groupByActivePayments(
+              "orderId",
+              {
+                orderId: { in: paymentIds },
+                amountUsd: { not: null },
+                NOT: { businessType: { in: ["ADJUSTMENT_FEE", "CUSTOMER_CREDIT"] } },
+              },
+              { amountUsd: true },
+            )) as PaymentSumRow[],
+        )
+      : Promise.resolve([] as PaymentSumRow[]),
+    loadCollectibleRemainingUsdByOrderId(
+      [...rows.map((r) => r.customerId), ...summaryLean.map((r) => r.customerId)].filter(
+        (id): id is string => !!id,
+      ),
+      resolveCountryScope(sp).workCountry,
+    ),
+    ids.length > 0
+      ? cachedTimed(
+          "ordersCommissionFeesStore",
+          ordersCommissionFeesStore,
+          `commissionFees:${ids.slice().sort().join(",")}`,
+          (ms) => (statsMs += ms),
+          () =>
+            prisma.paymentAdjustmentFee.findMany({
+              where: { orderId: { in: ids }, status: { not: "CANCELLED" } },
+              select: { orderId: true, amountUsd: true, userChoice: true },
+            }),
+        )
+      : Promise.resolve([]),
+  ]);
   if (pageOrderIds.length > 0) {
-    const editTake = Math.min(pageOrderIds.length * 4, 400);
-    const editRequests = await cachedTimed(
-      "ordersEditRequestsStore",
-      ordersEditRequestsStore,
-      `editRequests:${pageOrderIds.slice().sort().join(",")}:take=${editTake}`,
-      (ms) => (statsMs += ms),
-      async () => {
-        const pendingRows = await prisma.orderEditRequest.findMany({
-          where: { orderId: { in: pageOrderIds }, status: OrderEditRequestStatus.PENDING },
-          select: { orderId: true, requestedByUserId: true },
-        });
-        const recentRequests = await prisma.orderEditRequest.findMany({
-          where: { orderId: { in: pageOrderIds } },
-          orderBy: { createdAt: "desc" },
-          select: { orderId: true, status: true, requestedByUserId: true },
-          take: editTake,
-        });
-        return { pendingRows, recentRequests };
-      },
-    );
     const { pendingRows, recentRequests } = editRequests;
     pendingEditOrderIds = new Set(pendingRows.map((p) => p.orderId));
     for (const p of pendingRows) {
@@ -599,28 +653,6 @@ export async function fetchOrdersListPageData(
     },
   };
 
-  const ids = rows.map((r) => r.id);
-  const summaryIds = summaryLean.map((r) => r.id);
-  const paymentIds = summaryIds.length > 0 ? summaryIds : ids;
-  const paySums =
-    paymentIds.length > 0
-      ? await cachedTimed(
-          "ordersPaymentSumsStore",
-          ordersPaymentSumsStore,
-          `paySums:${countCacheKey}`,
-          (ms) => (statsMs += ms),
-          async () =>
-            (await groupByActivePayments(
-              "orderId",
-              {
-                orderId: { in: paymentIds },
-                amountUsd: { not: null },
-                NOT: { businessType: { in: ["ADJUSTMENT_FEE", "CUSTOMER_CREDIT"] } },
-              },
-              { amountUsd: true },
-            )) as PaymentSumRow[],
-        )
-      : [];
   const paidByOrder = new Map<string, number>();
   for (const p of paySums) {
     if (p.orderId) {
@@ -628,27 +660,6 @@ export async function fetchOrdersListPageData(
     }
   }
 
-  const collectibleRemainingByOrderId = await loadCollectibleRemainingUsdByOrderId(
-    [...rows.map((r) => r.customerId), ...summaryLean.map((r) => r.customerId)].filter(
-      (id): id is string => !!id,
-    ),
-    resolveCountryScope(sp).workCountry,
-  );
-
-  const commissionFees =
-    ids.length > 0
-      ? await cachedTimed(
-          "ordersCommissionFeesStore",
-          ordersCommissionFeesStore,
-          `commissionFees:${ids.slice().sort().join(",")}`,
-          (ms) => (statsMs += ms),
-          () =>
-            prisma.paymentAdjustmentFee.findMany({
-              where: { orderId: { in: ids }, status: { not: "CANCELLED" } },
-              select: { orderId: true, amountUsd: true, userChoice: true },
-            }),
-        )
-      : [];
   const commissionByOrder = indexOrderCommissionBreakdowns(
     rows.map((r) => ({ id: r.id, commissionUsd: Number(r.commissionUsd ?? 0) })),
     commissionFees.map((f) => ({

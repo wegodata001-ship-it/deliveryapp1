@@ -18,6 +18,7 @@ import {
   sumFxPurchases,
 } from "@/lib/flow-control/flow-calculation-service";
 import { normalizeCashControlMovement } from "@/lib/cash-control-movement";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 
 function weekCodesInRange(fromWeek: string, toWeek: string): string[] {
   let a = parseAhWeekNumber(fromWeek) ?? 1;
@@ -225,7 +226,17 @@ export async function buildProfitLossReport(
   filters: ProfitLossReportFilters,
 ): Promise<ProfitLossReport> {
   const { from, to, weekCodes } = resolveRange(filters);
-  const statusMap = await getOrderStatusLabelMap();
+  const statusMapPromise = getOrderStatusLabelMap();
+  const reportWorkCountry =
+    filters.countryBucket === "סין"
+      ? "CN"
+      : filters.countryBucket === "איחוד האמירויות"
+        ? "AE"
+        : filters.countryBucket === "טורקיה"
+          ? "TR"
+          : filters.sourceCountry
+            ? workCountryFromOrderSourceCountry(filters.sourceCountry)
+            : null;
 
   const search = filters.search?.trim();
   const orderWhere: Prisma.OrderWhereInput = {
@@ -235,6 +246,7 @@ export async function buildProfitLossReport(
     ...(filters.customerId ? { customerId: filters.customerId } : {}),
     ...(filters.status ? { status: filters.status } : {}),
     ...(weekCodes.length ? { weekCode: { in: weekCodes } } : {}),
+    ...(reportWorkCountry ? { countryCode: reportWorkCountry } : {}),
     ...(filters.sourceCountry && !filters.countryBucket
       ? { sourceCountry: filters.sourceCountry as never }
       : {}),
@@ -252,7 +264,9 @@ export async function buildProfitLossReport(
       : {}),
   };
 
-  const [ordersRaw, expensesRaw] = await Promise.all([
+  const knownFxWeeks = weekCodes.length > 0 ? weekCodes : [];
+  const [statusMap, ordersRaw, expensesRaw, knownFlowRows] = await Promise.all([
+    statusMapPromise,
     prisma.order.findMany({
       where: orderWhere,
       select: {
@@ -297,9 +311,19 @@ export async function buildProfitLossReport(
         status: "ACTIVE",
         expenseDate: { gte: from, lte: to },
         ...(weekCodes.length ? { weekCode: { in: weekCodes } } : {}),
+        ...(reportWorkCountry ? { countryCode: reportWorkCountry } : {}),
       },
       select: { amount: true, currency: true, direction: true },
     }),
+    knownFxWeeks.length > 0
+      ? prisma.cashWeekFlow.findMany({
+          where: {
+            weekCode: { in: knownFxWeeks },
+            ...(reportWorkCountry ? { countryCode: reportWorkCountry } : {}),
+          },
+          select: { weekCode: true, fxPurchases: true, fxPurchaseIls: true, fxPurchaseUsd: true },
+        })
+      : Promise.resolve([]),
   ]);
 
   // שבועות מהזמנות לרכישות מט״ח
@@ -314,12 +338,17 @@ export async function buildProfitLossReport(
         : [];
 
   const flowRows =
-    fxWeeks.length > 0
-      ? await prisma.cashWeekFlow.findMany({
-          where: { weekCode: { in: fxWeeks } },
-          select: { weekCode: true, fxPurchases: true, fxPurchaseIls: true, fxPurchaseUsd: true },
-        })
-      : [];
+    knownFxWeeks.length > 0
+      ? knownFlowRows
+      : fxWeeks.length > 0
+        ? await prisma.cashWeekFlow.findMany({
+            where: {
+              weekCode: { in: fxWeeks },
+              ...(reportWorkCountry ? { countryCode: reportWorkCountry } : {}),
+            },
+            select: { weekCode: true, fxPurchases: true, fxPurchaseIls: true, fxPurchaseUsd: true },
+          })
+        : [];
 
   let totalFxPurchaseIls = 0;
   let totalFxPurchaseUsd = 0;

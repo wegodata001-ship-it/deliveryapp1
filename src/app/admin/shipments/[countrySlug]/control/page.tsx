@@ -11,8 +11,10 @@ export default async function ShipmentControlPage({
 }: {
   params: Promise<{ countrySlug: string }>;
 }) {
-  const user = await requireRoutePermission(["manage_shipments", "view_shipments"]);
-  const { countrySlug } = await params;
+  const [user, { countrySlug }] = await Promise.all([
+    requireRoutePermission(["manage_shipments", "view_shipments"]),
+    params,
+  ]);
   const { workCountry } = requireShipmentCountryFromSlug(countrySlug);
 
   const res = await getShipmentControlDataAction({ workCountry });

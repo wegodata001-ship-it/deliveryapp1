@@ -342,22 +342,23 @@ export async function listDeliveryLocations(
   search?: string;
   areaId?: string;
   includeInactive?: boolean;
+  includeAliases?: boolean;
 }): Promise<DeliveryLocationDto[]> {
   const search = opts?.search?.trim();
-  const locations = await prisma.deliveryLocation.findMany({
-    where: {
+  const includeAliases = opts?.includeAliases !== false;
+  const where = {
       ...deliveryLocationWhere(workCountry),
       ...(opts?.includeInactive ? {} : { isActive: true }),
       ...(opts?.areaId ? { distributionAreaId: opts.areaId } : {}),
       ...(search
         ? {
             OR: [
-              { displayName: { contains: search, mode: "insensitive" } },
+              { displayName: { contains: search, mode: "insensitive" as const } },
               {
                 aliases: {
                   some: {
                     OR: [
-              { originalName: { contains: search, mode: "insensitive" } },
+              { originalName: { contains: search, mode: "insensitive" as const } },
               { normalizedOriginalName: { contains: aliasLookupKey(search) || normalizeLocationName(search) } },
                     ],
                   },
@@ -366,7 +367,36 @@ export async function listDeliveryLocations(
             ],
           }
         : {}),
-    },
+    };
+  if (!includeAliases) {
+    const locations = await prisma.deliveryLocation.findMany({
+      where,
+      select: {
+        id: true,
+        displayName: true,
+        distributionAreaId: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+        distributionArea: { select: { name: true } },
+        _count: { select: { aliases: { where: { isActive: true } } } },
+      },
+      orderBy: { displayName: "asc" },
+    });
+    return locations.map((loc) => ({
+      id: loc.id,
+      displayName: loc.displayName,
+      distributionAreaId: loc.distributionAreaId,
+      distributionAreaName: loc.distributionArea?.name ?? null,
+      isActive: loc.isActive,
+      aliasCount: loc._count.aliases,
+      aliases: [],
+      createdAt: loc.createdAt.toISOString(),
+      updatedAt: loc.updatedAt.toISOString(),
+    }));
+  }
+  const locations = await prisma.deliveryLocation.findMany({
+    where,
     include: {
       distributionArea: { select: { name: true } },
       aliases: {
@@ -503,44 +533,85 @@ export type AliasMappingRow = {
 };
 
 /** טבלת התאמות שטוחה — כינוי → יישוב → אזור */
+export const ALIAS_MAPPING_PAGE_SIZE = 80;
+
+function aliasMappingWhere(
+  workCountry: WorkCountryCode,
+  opts?: {
+    search?: string;
+    includeInactive?: boolean;
+    locationId?: string;
+  },
+) {
+  const q = opts?.search?.trim();
+  return {
+    countryCode: workCountry,
+    ...(opts?.locationId ? { deliveryLocationId: opts.locationId } : {}),
+    ...(opts?.includeInactive ? {} : { isActive: true }),
+    ...(q
+      ? {
+          OR: [
+            { originalName: { contains: q, mode: "insensitive" as const } },
+            { normalizedOriginalName: { contains: aliasLookupKey(q) || normalizeLocationName(q) } },
+            {
+              deliveryLocation: {
+                OR: [
+                  { displayName: { contains: q, mode: "insensitive" as const } },
+                  {
+                    distributionArea: {
+                      name: { contains: q, mode: "insensitive" as const },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }
+      : {}),
+  };
+}
+
+export async function countAliasMappingRows(
+  workCountry: WorkCountryCode,
+  opts?: {
+    search?: string;
+    includeInactive?: boolean;
+    locationId?: string;
+  },
+): Promise<number> {
+  return prisma.deliveryLocationAlias.count({
+    where: aliasMappingWhere(workCountry, opts),
+  });
+}
+
 export async function listAliasMappingRows(
   workCountry: WorkCountryCode,
   opts?: {
-  search?: string;
-  includeInactive?: boolean;
-}): Promise<AliasMappingRow[]> {
-  const q = opts?.search?.trim();
+    search?: string;
+    includeInactive?: boolean;
+    locationId?: string;
+    take?: number;
+    skip?: number;
+  },
+): Promise<AliasMappingRow[]> {
   const aliases = await prisma.deliveryLocationAlias.findMany({
-    where: {
-      countryCode: workCountry,
-      ...(opts?.includeInactive ? {} : { isActive: true }),
-      ...(q
-        ? {
-            OR: [
-              { originalName: { contains: q, mode: "insensitive" } },
-              { normalizedOriginalName: { contains: aliasLookupKey(q) || normalizeLocationName(q) } },
-              {
-                deliveryLocation: {
-                  OR: [
-                    { displayName: { contains: q, mode: "insensitive" } },
-                    {
-                      distributionArea: {
-                        name: { contains: q, mode: "insensitive" },
-                      },
-                    },
-                  ],
-                },
-              },
-            ],
-          }
-        : {}),
-    },
-    include: {
+    where: aliasMappingWhere(workCountry, opts),
+    select: {
+      id: true,
+      originalName: true,
+      deliveryLocationId: true,
+      isActive: true,
       deliveryLocation: {
-        include: { distributionArea: { select: { id: true, name: true } } },
+        select: {
+          displayName: true,
+          distributionAreaId: true,
+          distributionArea: { select: { id: true, name: true } },
+        },
       },
     },
     orderBy: [{ deliveryLocation: { displayName: "asc" } }, { originalName: "asc" }],
+    ...(opts?.skip ? { skip: opts.skip } : {}),
+    ...(opts?.take ? { take: opts.take } : {}),
   });
 
   return aliases.map((a) => ({
@@ -990,6 +1061,7 @@ export async function reMatchUnmatchedShipments(options?: {
       zoneId: true,
       deliveryLocationId: true,
       locationMatchStatus: true,
+      batch: { select: { countryCode: true } },
     },
     ...(options?.limit ? { take: options.limit } : {}),
     orderBy: { createdAt: "asc" },
@@ -1006,10 +1078,13 @@ export async function reMatchUnmatchedShipments(options?: {
       null;
     if (!original) continue;
 
-    const match = await resolveDeliveryLocation({
-      city: original,
-      address: record.address,
-    });
+    const match = await resolveDeliveryLocation(
+      {
+        city: original,
+        address: record.address,
+      },
+      record.batch.countryCode,
+    );
 
     if (match.status !== "MATCHED") continue;
     matched++;
@@ -1802,6 +1877,7 @@ export async function backfillShipmentDistributionZones(options?: {
       zoneId: true,
       deliveryLocationId: true,
       locationMatchStatus: true,
+      batch: { select: { countryCode: true } },
     },
     ...(options?.limit ? { take: options.limit } : {}),
     orderBy: { createdAt: "asc" },
@@ -1828,10 +1904,13 @@ export async function backfillShipmentDistributionZones(options?: {
           return;
         }
 
-        const match = await resolveDeliveryLocation({
-          city: original,
-          address: record.address,
-        });
+        const match = await resolveDeliveryLocation(
+          {
+            city: original,
+            address: record.address,
+          },
+          record.batch.countryCode,
+        );
 
         if (match.status !== "MATCHED" || !match.zoneId) {
           unmatched++;

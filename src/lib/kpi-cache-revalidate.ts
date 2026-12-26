@@ -6,6 +6,8 @@ import {
   ORDERS_SOURCE_KPIS_TAG,
   SOURCE_TABLE_CARD_COUNTS_TAG,
 } from "@/lib/kpi-cache-tags";
+import { invalidateReportsDashboardCache } from "@/lib/reports-dashboard-cache";
+import { invalidateFxDifferenceReportCache } from "@/lib/fx-difference-report-cache";
 
 /** Server-only — אל תייבא מרכיבי client */
 export function revalidateAllKpiCaches(): void {
@@ -14,4 +16,6 @@ export function revalidateAllKpiCaches(): void {
   revalidateTag(SOURCE_TABLE_CARD_COUNTS_TAG);
   revalidateTag(ORDERS_SOURCE_KPIS_TAG);
   revalidateTag(CUSTOMERS_SOURCE_KPIS_TAG_EXPORT);
+  invalidateReportsDashboardCache();
+  invalidateFxDifferenceReportCache();
 }

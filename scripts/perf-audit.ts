@@ -181,7 +181,7 @@ async function main() {
           take: 500,
           select: { id: true, batchId: true },
         }),
-        loadAliasLookupMap(),
+        loadAliasLookupMap(wc),
         prisma.shipmentBatch.findMany({
           where: shipmentBatchWhere(wc),
           select: { id: true },

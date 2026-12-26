@@ -19,10 +19,13 @@ export default async function ShipmentsCountryListPage({
   params: Promise<{ countrySlug: string }>;
   searchParams?: Promise<{ view?: string }>;
 }) {
-  const user = await requireRoutePermission(["manage_shipments", "view_shipments"]);
-  const { countrySlug } = await params;
+  const [user, { countrySlug }, rawSearch] = await Promise.all([
+    requireRoutePermission(["manage_shipments", "view_shipments"]),
+    params,
+    searchParams ?? Promise.resolve<{ view?: string }>({}),
+  ]);
   const { workCountry } = requireShipmentCountryFromSlug(countrySlug);
-  const sp = (await searchParams) ?? {};
+  const sp = rawSearch ?? {};
   const initialView = sp.view === "cash-control" ? "cash-control" : "list";
   const dayDate = todayYmd();
 
@@ -30,7 +33,9 @@ export default async function ShipmentsCountryListPage({
     listShipmentBatches(workCountry),
     listZones(workCountry),
     listCouriers(workCountry),
-    loadShipmentCashControl({ dayDate, workCountry }),
+    initialView === "cash-control"
+      ? loadShipmentCashControl({ dayDate, workCountry })
+      : Promise.resolve(undefined),
   ]);
 
   return (

@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+import type { WorkCountryCode } from "@/lib/work-country";
 import {
   aliasLookupKey,
   locationNamesMatch,
@@ -81,8 +83,10 @@ export function buildAliasLookupMap(rows: AliasCacheRow[]): AliasLookupMaps {
   return maps;
 }
 
-export async function loadAliasLookupMap(): Promise<AliasLookupMaps> {
-  const rows = await loadAliasCache();
+export async function loadAliasLookupMap(
+  workCountry: WorkCountryCode | string,
+): Promise<AliasLookupMaps> {
+  const rows = await loadAliasCache(workCountry);
   return buildAliasLookupMap(rows);
 }
 
@@ -118,20 +122,22 @@ export function resolveUpdatedDeliveryLocationDisplay(
   return null;
 }
 
-let aliasCache: { loadedAt: number; rows: AliasCacheRow[] } | null = null;
+const aliasCache = new Map<string, { loadedAt: number; rows: AliasCacheRow[] }>();
 const CACHE_TTL_MS = 30_000;
 
 export function invalidateDeliveryLocationAliasCache() {
-  aliasCache = null;
+  aliasCache.clear();
 }
 
-async function loadAliasCache(): Promise<AliasCacheRow[]> {
+async function loadAliasCache(workCountry: WorkCountryCode | string): Promise<AliasCacheRow[]> {
+  const scope = requireExplicitCountryScope(workCountry);
   const now = Date.now();
-  if (aliasCache && now - aliasCache.loadedAt < CACHE_TTL_MS) {
-    return aliasCache.rows;
+  const cached = aliasCache.get(scope.workCountry);
+  if (cached && now - cached.loadedAt < CACHE_TTL_MS) {
+    return cached.rows;
   }
   const aliases = await prisma.deliveryLocationAlias.findMany({
-    where: { isActive: true },
+    where: { isActive: true, countryCode: scope.workCountry },
     select: {
       id: true,
       originalName: true,
@@ -160,7 +166,7 @@ async function loadAliasCache(): Promise<AliasCacheRow[]> {
       zoneIsActive: a.deliveryLocation.distributionArea?.isActive ?? false,
       locationActive: a.deliveryLocation.isActive,
     }));
-  aliasCache = { loadedAt: now, rows };
+  aliasCache.set(scope.workCountry, { loadedAt: now, rows });
   return rows;
 }
 
@@ -262,10 +268,13 @@ function substringMatch(
  * התאמה חכמה — לא תלויה בשפה / איות / רווחים / מקפים.
  * אם לא נמצא — UNMATCHED (לא זורק שגיאה).
  */
-export async function resolveDeliveryLocation(input: {
-  city?: string | null;
-  address?: string | null;
-}): Promise<ResolvedDeliveryLocation> {
+export async function resolveDeliveryLocation(
+  input: {
+    city?: string | null;
+    address?: string | null;
+  },
+  workCountry: WorkCountryCode | string,
+): Promise<ResolvedDeliveryLocation> {
   const cityRaw = (input.city ?? "").trim() || null;
   const addressRaw = (input.address ?? "").trim() || null;
   const originalName = cityRaw || addressRaw;
@@ -282,7 +291,7 @@ export async function resolveDeliveryLocation(input: {
     };
   }
 
-  const rows = await loadAliasCache();
+  const rows = await loadAliasCache(workCountry);
   const maps = buildAliasLookupMap(rows);
 
   if (cityRaw) {
@@ -322,11 +331,12 @@ export async function resolveDeliveryLocation(input: {
 
 export async function resolveDeliveryLocationsForRows(
   rows: Array<{ city?: string | null; address?: string | null }>,
+  workCountry: WorkCountryCode | string,
 ): Promise<ResolvedDeliveryLocation[]> {
-  await loadAliasCache();
+  await loadAliasCache(workCountry);
   const results: ResolvedDeliveryLocation[] = [];
   for (const row of rows) {
-    results.push(await resolveDeliveryLocation(row));
+    results.push(await resolveDeliveryLocation(row, workCountry));
   }
   return results;
 }

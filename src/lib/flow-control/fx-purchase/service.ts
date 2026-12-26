@@ -4,6 +4,7 @@
 
 import { Prisma } from "@prisma/client";
 import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+import { invalidateFxDifferenceReportCache } from "@/lib/fx-difference-report-cache";
 
 function requireWorkCountry(workCountry?: string | null) {
   return requireExplicitCountryScope(workCountry).workCountry;
@@ -432,6 +433,7 @@ export async function executeFxPurchase(
         totalMs: Date.now() - txnWallStart,
       });
 
+      if (result.ok) invalidateFxDifferenceReportCache();
       return { ...result, auditId };
     } catch (error) {
       if (
@@ -553,6 +555,7 @@ export async function updateFxPurchase(
           { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
         );
         if (!result.ok) return { ...result, auditId };
+        invalidateFxDifferenceReportCache();
         return { ok: true, auditId };
       } catch (error) {
         if (
@@ -740,6 +743,7 @@ export async function updateFxPurchase(
       );
 
       if (!result.ok) return { ...result, auditId };
+      invalidateFxDifferenceReportCache();
       return { ok: true, auditId };
     } catch (error) {
       if (

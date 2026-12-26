@@ -44,8 +44,10 @@ export default async function ProfitLossReportPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireRoutePermission(["view_reports"]);
-  const sp = await searchParams;
+  const [, sp] = await Promise.all([
+    requireRoutePermission(["view_reports"]),
+    searchParams,
+  ]);
 
   const now = new Date();
   const { start, end } = getCurrentWeekRange(now);
@@ -71,7 +73,20 @@ export default async function ProfitLossReportPage({
   const [report, customers, statusMap, cities] = await Promise.all([
     buildProfitLossReport(initialFilters),
     prisma.customer.findMany({
-      where: { deletedAt: null, isActive: true },
+      where: {
+        deletedAt: null,
+        isActive: true,
+        ...(initialFilters.countryBucket
+          ? {
+              countryCode:
+                initialFilters.countryBucket === "סין"
+                  ? "CN"
+                  : initialFilters.countryBucket === "איחוד האמירויות"
+                    ? "AE"
+                    : "TR",
+            }
+          : {}),
+      },
       take: 300,
       orderBy: { displayName: "asc" },
       select: {
@@ -85,7 +100,20 @@ export default async function ProfitLossReportPage({
     }),
     getOrderStatusLabelMap(),
     prisma.customer.findMany({
-      where: { deletedAt: null, city: { not: null } },
+      where: {
+        deletedAt: null,
+        city: { not: null },
+        ...(initialFilters.countryBucket
+          ? {
+              countryCode:
+                initialFilters.countryBucket === "סין"
+                  ? "CN"
+                  : initialFilters.countryBucket === "איחוד האמירויות"
+                    ? "AE"
+                    : "TR",
+            }
+          : {}),
+      },
       select: { city: true },
       distinct: ["city"],
       take: 200,

@@ -157,7 +157,7 @@ export async function previewShipmentImportLocationMappingsAction(
     const { previewImportLocationMappings } = await import(
       "@/lib/shipment-import-location-mapping"
     );
-    const mappings = await previewImportLocationMappings(originalPlaces);
+    const mappings = await previewImportLocationMappings(originalPlaces, workCountry);
     return { ok: true, mappings };
   } catch (e) {
     console.error("[shipments] previewShipmentImportLocationMappings failed", e);

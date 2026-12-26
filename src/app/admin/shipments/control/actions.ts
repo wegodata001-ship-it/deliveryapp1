@@ -268,56 +268,63 @@ export async function getShipmentControlDataAction(
 
     const recordWhere = buildWhere(filter);
 
-    const [rawRecords, aliasByKey, allBatches, allZones, allCouriers] = await Promise.all([
-      prisma.shipmentRecord.findMany({
-        where: recordWhere,
-        orderBy: [{ batch: { batchNumber: "desc" } }, { rowIndex: "asc" }],
-        include: {
-          batch: { select: { batchNumber: true, containerNumber: true } },
-          zone: { select: { id: true, name: true } },
-          courier: { select: { id: true, name: true } },
-          deliveryLocation: { select: { displayName: true } },
-          payments: { orderBy: { createdAt: "asc" } },
-          expenses: { orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }] },
-        },
-      }),
-      loadAliasLookupMap(),
-      prisma.shipmentBatch.findMany({
-        where: buildBatchWhere(filter),
-        select: {
-          id: true,
-          batchNumber: true,
-          containerNumber: true,
-          countryCode: true,
-          arrivalDate: true,
-          shippingDate: true,
-          createdAt: true,
-        },
-        orderBy: { batchNumber: "desc" },
-      }),
-      prisma.shipmentDeliveryZone.findMany({
-        where: shipmentZoneWhere(filter.workCountry),
-        select: { id: true, name: true },
-        orderBy: { sortOrder: "asc" },
-      }),
-      prisma.shipmentCourier.findMany({
-        where: { isActive: true, ...shipmentCourierWhere(filter.workCountry) },
-        select: { id: true, name: true },
-        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-      }),
-    ]);
-
-    // Map records — batch expenses loaded first for user-name lookup
-    const batchIdsInScope = [...new Set(rawRecords.map((r) => r.batchId))];
-    const rawBatchExpenses = batchIdsInScope.length
-      ? await prisma.shipmentBatchExpense.findMany({
-          where: { batchId: { in: batchIdsInScope } },
+    const [rawRecords, aliasByKey, allBatches, allZones, allCouriers, countryBatchExpenses, expenseTypeLabels, expenseUsers] =
+      await Promise.all([
+        prisma.shipmentRecord.findMany({
+          where: recordWhere,
+          orderBy: [{ batch: { batchNumber: "desc" } }, { rowIndex: "asc" }],
+          include: {
+            batch: { select: { batchNumber: true, containerNumber: true } },
+            zone: { select: { id: true, name: true } },
+            courier: { select: { id: true, name: true } },
+            deliveryLocation: { select: { displayName: true } },
+            payments: { orderBy: { createdAt: "asc" } },
+            expenses: { orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }] },
+          },
+        }),
+        loadAliasLookupMap(filter.workCountry),
+        prisma.shipmentBatch.findMany({
+          where: buildBatchWhere(filter),
+          select: {
+            id: true,
+            batchNumber: true,
+            containerNumber: true,
+            countryCode: true,
+            arrivalDate: true,
+            shippingDate: true,
+            createdAt: true,
+          },
+          orderBy: { batchNumber: "desc" },
+        }),
+        prisma.shipmentDeliveryZone.findMany({
+          where: shipmentZoneWhere(filter.workCountry),
+          select: { id: true, name: true },
+          orderBy: { sortOrder: "asc" },
+        }),
+        prisma.shipmentCourier.findMany({
+          where: { isActive: true, ...shipmentCourierWhere(filter.workCountry) },
+          select: { id: true, name: true },
+          orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+        }),
+        prisma.shipmentBatchExpense.findMany({
+          where: {
+            batch: {
+              countryCode: filter.workCountry,
+              ...(filter.batchId ? { id: filter.batchId } : {}),
+            },
+          },
           orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }],
-        })
-      : [];
-    const allRecordExpenses = rawRecords.flatMap((r) => r.expenses);
-    const userNames = await loadExpenseUserNames(allRecordExpenses, rawBatchExpenses);
-    const expenseTypeLabels = await getShipmentExpenseTypeLabelMap();
+        }),
+        getShipmentExpenseTypeLabelMap(),
+        prisma.user.findMany({
+          select: { id: true, fullName: true },
+        }),
+      ]);
+
+    const batchIdsInScope = [...new Set(rawRecords.map((r) => r.batchId))];
+    const batchIdSet = new Set(batchIdsInScope);
+    const rawBatchExpenses = countryBatchExpenses.filter((e) => batchIdSet.has(e.batchId));
+    const userNames = new Map(expenseUsers.map((u) => [u.id, u.fullName]));
     const batchExpenses = buildBatchExpenseSummaries(
       batchIdsInScope,
       rawBatchExpenses,

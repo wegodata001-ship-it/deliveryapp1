@@ -12,8 +12,10 @@ export default async function ReportsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireRoutePermission(["view_reports"]);
-  const sp = await searchParams;
+  const [, sp] = await Promise.all([
+    requireRoutePermission(["view_reports"]),
+    searchParams,
+  ]);
   const now = new Date();
   const countryRaw = typeof sp.country === "string" ? sp.country.trim() : "";
   const sourceCountry =

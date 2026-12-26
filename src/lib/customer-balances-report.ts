@@ -133,60 +133,89 @@ export async function getCustomerBalancesReport(filters: CustomerBalancesReportF
 }> {
   const { from, to, orderWhere, paymentWhereLinked } = getCustomerBalancesReportWhereClauses(filters);
 
-  const customers = await prisma.customer.findMany({
-    where: { deletedAt: null, isActive: true, ...(filters.customerId ? { id: filters.customerId } : {}) },
-    orderBy: { displayName: "asc" },
-    select: {
-      id: true,
-      displayName: true,
-      nameAr: true,
-      nameEn: true,
-      nameHe: true,
-      customerCode: true,
-      orders: {
-        where: orderWhere,
-        select: {
-          status: true,
-          debtWithdrawalUsd: true,
-          totalIlsWithVat: true,
-          totalIls: true,
-          totalUsd: true,
-          amountUsd: true,
-          commissionUsd: true,
-          exchangeRate: true,
-          usdRateUsed: true,
-          snapshotFinalDollarRate: true,
-        },
-      },
-      payments: {
-        where: paymentWhereLinked,
-        select: { totalIlsWithVat: true, amountIls: true, amountUsd: true, exchangeRate: true },
-      },
-    },
-  });
-  const customerIds = customers.map((c) => c.id);
   const countryEnum = filters.sourceCountry?.trim()
     ? normalizeOrderSourceCountry(filters.sourceCountry.trim())
     : null;
   if (!countryEnum) throw new Error("דוח יתרות לקוחות דורש מדינה");
+  const orphanOrderWhere: Prisma.OrderWhereInput = {
+    ...orderWhere,
+    customerId: null,
+  };
+  const [customers, orphanOrders] = await Promise.all([
+    prisma.customer.findMany({
+      where: {
+        deletedAt: null,
+        isActive: true,
+        ...(filters.customerId ? { id: filters.customerId } : {}),
+        countryCode: workCountryFromOrderSourceCountry(countryEnum),
+      },
+      orderBy: { displayName: "asc" },
+      select: {
+        id: true,
+        displayName: true,
+        nameAr: true,
+        nameEn: true,
+        nameHe: true,
+        customerCode: true,
+        orders: {
+          where: orderWhere,
+          select: {
+            status: true,
+            debtWithdrawalUsd: true,
+            totalIlsWithVat: true,
+            totalIls: true,
+            totalUsd: true,
+            amountUsd: true,
+            commissionUsd: true,
+            exchangeRate: true,
+            usdRateUsed: true,
+            snapshotFinalDollarRate: true,
+          },
+        },
+        payments: {
+          where: paymentWhereLinked,
+          select: { totalIlsWithVat: true, amountIls: true, amountUsd: true, exchangeRate: true },
+        },
+      },
+    }),
+    prisma.order.findMany({
+      where: orphanOrderWhere,
+      select: {
+        id: true,
+        status: true,
+        debtWithdrawalUsd: true,
+        totalIlsWithVat: true,
+        totalIls: true,
+        totalUsd: true,
+        amountUsd: true,
+        commissionUsd: true,
+        exchangeRate: true,
+        usdRateUsed: true,
+        snapshotFinalDollarRate: true,
+      },
+    }),
+  ]);
+  const customerIds = customers.map((c) => c.id);
   const toYmd = filters.dateTo?.trim() || "";
   const fromYmd = filters.dateFrom?.trim() || "";
   const looksUnbounded = !toYmd || (to && to.getFullYear() >= 2900);
-  const accountsByCustomer = await getCustomerAccountBalancesMany(
-    customerIds,
-    looksUnbounded
-      ? currentCustomerFinancialScope(countryEnum)
-      : historicalCustomerFinancialScope({
-          cutoffYmd: toYmd,
-          fromYmd: fromYmd || null,
-          sourceCountry: countryEnum,
-        }),
-  );
-  const sharedBalances = await calculateCustomerBalances(customerIds, {
-    from,
-    to,
-    sourceCountry: countryEnum,
-  });
+  const [accountsByCustomer, sharedBalances] = await Promise.all([
+    getCustomerAccountBalancesMany(
+      customerIds,
+      looksUnbounded
+        ? currentCustomerFinancialScope(countryEnum)
+        : historicalCustomerFinancialScope({
+            cutoffYmd: toYmd,
+            fromYmd: fromYmd || null,
+            sourceCountry: countryEnum,
+          }),
+    ),
+    calculateCustomerBalances(customerIds, {
+      from,
+      to,
+      sourceCountry: countryEnum,
+    }),
+  ]);
 
   const rows: CustomerBalanceReportRow[] = [];
 
@@ -260,28 +289,6 @@ export async function getCustomerBalancesReport(filters: CustomerBalancesReportF
     });
   }
 
-  const orphanOrderWhere: Prisma.OrderWhereInput = {
-    ...orderWhere,
-    customerId: null,
-  };
-
-  const orphanOrders = await prisma.order.findMany({
-    where: orphanOrderWhere,
-    select: {
-      id: true,
-      status: true,
-      debtWithdrawalUsd: true,
-      totalIlsWithVat: true,
-      totalIls: true,
-      totalUsd: true,
-      amountUsd: true,
-      commissionUsd: true,
-      exchangeRate: true,
-      usdRateUsed: true,
-      snapshotFinalDollarRate: true,
-    },
-  });
-
   if (orphanOrders.length > 0) {
     const ids = orphanOrders.map((o) => o.id);
     const orphanPayments = await prisma.payment.findMany({
@@ -339,13 +346,6 @@ export async function getCustomerBalancesReport(filters: CustomerBalancesReportF
   const totalExpectedOnRows = rows.reduce((s, r) => s.add(r.expected), new Prisma.Decimal(0));
   const totalReceivedOnRows = rows.reduce((s, r) => s.add(r.received), new Prisma.Decimal(0));
 
-  console.log("[getCustomerBalancesReport]", {
-    filters,
-    totalDebt: totalDebt.toString(),
-    rowsCount: rows.length,
-    totalExpectedOnRows: totalExpectedOnRows.toString(),
-    totalReceivedOnRows: totalReceivedOnRows.toString(),
-  });
 
   return {
     rows,

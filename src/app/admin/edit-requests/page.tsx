@@ -21,12 +21,12 @@ export default async function EditRequestsPage() {
   let orderEditRows: OrderEditRequestRow[] = [];
   let invoiceCancelRows: InvoiceCancelRequestRow[] = [];
 
-  if (isAdmin) {
-    orderEditRows = await listOrderEditRequestsAction();
-  }
-  if (canInvoiceCancel) {
-    invoiceCancelRows = await listInvoiceCancelRequestsAction();
-  }
+  const [orderRows, invoiceRows] = await Promise.all([
+    isAdmin ? listOrderEditRequestsAction() : Promise.resolve([] as OrderEditRequestRow[]),
+    canInvoiceCancel ? listInvoiceCancelRequestsAction() : Promise.resolve([] as InvoiceCancelRequestRow[]),
+  ]);
+  orderEditRows = orderRows;
+  invoiceCancelRows = invoiceRows;
 
   return (
     <UnifiedEditRequestsClient

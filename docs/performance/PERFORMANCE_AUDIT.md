@@ -1,91 +1,59 @@
 # PERFORMANCE AUDIT
 
-Measured on 26 December 2026 against the live production database `qileqmeisvibtkvpigct` (Supabase pooler, EU West). The live book is small: 1 Turkey customer, 1 order, 1 payment, plus cash-flow history. A large synthetic dataset was not loaded into production.
+Date: 26 December 2026.
 
-Baseline: `docs/perf-baseline.json` at 01:41 UTC. After: `docs/perf-after.json` at 01:56 UTC. Times are server-side warm medians unless noted. Browser times are medians of three authenticated requests to the local production server.
+This audit covers the admin routes that exist in the Next.js app. Times are HTTP response times from this machine to a local production server. They are not invented LCP, query-count, or post-deploy numbers.
 
-## Table 1 — Runtime
+## Conditions
 
-| Screen / action | Before ms | After ms | Improvement ms | Improvement % | P50 | P95 | Status |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Orders list, warm | 1,675 | 2 | 1,672 | 99.9% | 2 | 3 | PASS |
-| Orders list, cold | 6,167 | 4,242 | 1,925 | 31.2% | 4,242 | — | FAIL vs 1s / 50% |
-| Cash-flow overview, warm | 2,058 | 844 | 1,214 | 59.0% | 844 | 844 | PASS vs 2s and 50% |
-| Cash-flow overview, cold | 7,591 | 6,785 | 806 | 10.6% | 6,785 | — | FAIL |
-| Cash-flow single week, warm | 1,321 | 970 | 351 | 26.5% | 970 | 1,049 | PASS vs 2s |
-| Customer search API | not measured | 417 | — | — | 417 | 419 | PASS vs 500ms |
-| Customer list | not measured | 830 | — | — | 830 | 830 | PASS vs 1s |
-| Balances calc (100) | not measured | 799 | — | — | 799 | 803 | PASS vs 1s |
-| Cash control page | not measured | 840 | — | — | 840 | 994 | PASS vs 1s |
-| Dashboard stats, warm | 409 | 429 | -20 | -5.0% | 429 | 443 | PASS |
-| Turkey locations, warm | 920 | 903 | 17 | 1.9% | 903 | 1,107 | FAIL vs 500ms window |
-| Home HTML, warm | — | 34 | — | — | 34 | 47 | PASS |
-| Order intake HTML | — | 25 | — | — | 25 | 30 | PASS |
-| Payment intake HTML | — | 797 | — | — | 797 | 798 | FAIL vs 500ms |
-| Payment intake balances API | 1,171 | 794 | 377 | 32.2% | 794 | 817 | FAIL vs 500ms |
-| Payment intake orders API | 2,173 | 1,860 | 313 | 14.4% | 1,860 | 1,946 | FAIL vs 500ms |
-| Reports HTML | — | 2,026 | — | — | 2,026 | 2,158 | FAIL vs 1s |
-| FX differences HTML | — | 1,295 | — | — | 1,295 | 1,295 | FAIL vs 1s |
-| Turkey shipments HTML | — | 1,251 | — | — | 1,251 | 1,296 | FAIL vs 1s |
-| Locations HTML | — | 1,226 | — | — | 1,226 | 1,233 | FAIL; payload 1.75 MB |
-| Login HTML | — | 48 | — | — | 48 | 54 | PASS |
-| China / UAE cash-flow HTML | — | 19 | — | — | 19 | 21 | PASS |
+| Item | Value |
+| --- | --- |
+| Production path | `http://localhost:3000`, production database `qileqmeisvibtkvpigct` through the Supabase EU West pooler |
+| Production book | 1 Turkey customer (`100`), 2 Turkey orders, live net `-$1,212.00` |
+| Local volume | `http://localhost:3001`, PostgreSQL 17 at `127.0.0.1:55432/wego_intake`: 460 customers, 1,044 orders, 0 payments |
+| Warm pooler RTT | 401–432 ms after a first sample of 1,017 ms (`tmp/measure-db-rtt.mjs`) |
+| Method | 1 cold request, then 6 warm requests on production and 8 warm requests locally. `P95` with n=6 is the slowest warm sample |
+| Auth | Minted admin session cookie. Tokens are not recorded |
+| Target | Warm P95 under 1,000 ms for a normal page or action |
+| LCP | Not captured. `PerformanceObserver` returned null |
+| Query count | Not captured on the HTTP benches |
+| PDF / Excel | Not timed separately. Export buttons stay off the page-load path |
+| E2E | Not run. `E2E_ADMIN_USERNAME` and `E2E_ADMIN_PASSWORD` are absent, and `.env.local` does not exist |
+| Mobile / desktop | Orders list was opened in the browser and showed 2 orders, total `$2,727.00`, remaining `$1,212.00`, dollar `3.6000`. A separate mobile LCP pass was not captured in this final measurement |
 
-Baseline cash, customer, and balances rows were invalid because the first audit omitted the country. Those rows are reported only after the audit script passed `TR`.
+## What the scan found
 
-## Table 2 — API
+The local realistic database is already under 1 second for every HTML page. The production path is slow when a page waits for several sequential pooler round trips of about 400 ms. Orders-list SQL on the local volume is sub-millisecond and already indexed. No new index was added.
 
-| Endpoint | Before | After | Queries | Response size | Error rate | Status |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Orders list service, warm | 1,675 ms / 24 queries | 2 ms / 0 queries | 0 | page HTML 104 KB | 0 | PASS |
-| Cash-flow overview, warm | 2,058 ms / 60 queries | 844 ms / 8 queries | 8 | — | 0 | PASS |
-| Cash-flow overview, cold | 7,591 ms / 320 queries | 6,785 ms / 263 queries | 263 | — | 0 | FAIL |
-| Customer search `/api/customers/search-fast` | — | 417–434 ms / 4 queries | 4 | 237–247 B | 0 | PASS |
-| Payment balances `/api/payment-intake/balances` | 1,171 ms | 794 ms | shared account query | 281 B | 0 | FAIL vs 500ms |
-| Payment orders `/api/payment-intake/orders` | 2,173 ms | 1,860 ms | sequential remote round trips | 1.4 KB | 0 | FAIL vs 500ms |
-| Reports dashboard service | failed outside request scope | failed outside request scope | — | HTML 88 KB / 2.0 s | audit error only | FAIL |
-| Excel / PDF export GET probes | — | 3–4 ms | — | 0 | HTTP 405 | routes require POST |
+Orders list loads one page of 50 rows, filters on the server, and calculates collectible remaining through the existing financial source of truth. Detail queries for a single order now run together with the order read.
 
-## Table 3 — Database
+Caches for the reports dashboard, FX difference report, and the first locations page are keyed by country, user, role, and permissions, and they are cleared when the related financial or location data changes. Alias matching now loads only the active country's aliases.
 
-`EXPLAIN ANALYZE` on the live database, 26 December 2026. Execution time is the planner time inside Postgres. End-to-end latency is dominated by the remote pooler round trip of about 400 ms.
+## Production warm P95 misses
 
-| Query | Before | After | Rows scanned | Index | Improvement |
+| Page | Warm P50 ms | Warm P95 ms | Cold ms | Why | Required fix |
 | --- | ---: | ---: | ---: | --- | --- |
-| Customer search `TR` + `ats` | — | 0.141 ms | 1 filtered | sequential scan; table has 1 row | no new index |
-| Orders list `TR` latest 50 | — | 0.066 ms | 1 | `Order_customerId_countryCode_sourceCountry_status_idx` | no new index |
-| Payments list `TR` latest 50 | — | 0.050 ms | 1 | sequential scan; 1 row | no new index |
-| Cash week flow `TR` | — | 0.081 ms | 2 | `CashWeekFlow_countryCode_weekCode_key` | no new index |
+| Shipment control | 464 | 1,128 | 2,396 | Most warm samples sit on one remote round trip. One of six samples reached 1,128 ms, and with n=6 that sample is P95 | Cache the country-scoped control payload with the same invalidation used for locations, or keep the parallel query and accept pooler jitter |
+| Clear demo data | 819 | 1,244 | 796 | The page counts many tables in one parallel batch. The batch still costs about two remote round trips | Cache the count plan, or load it only when the operator opens the clear action |
 
-No index was added. The current tables are too small for a new index to change the plan, and the slow path is repeated remote queries, not a missing index.
+## Production cold misses
 
-## Table 4 — Tests
+These are first requests after process start. Warm P95 for the same pages is under 1 second except shipment control above.
 
-| Test | Module | Expected | Actual | Status |
-| --- | --- | --- | --- | --- |
-| `npm run qa:all` | Financial regression | all pass | 539 / 539 | PASS |
-| `npm run qa:country` | Country isolation | 12 / 12 | 12 / 12 | PASS |
-| Staging guard | Security | production ref refused | production ref refused | PASS |
-| `next build` | Production build | success | success, Next.js 15.5.15 | PASS |
-| `tsc --noEmit` | Type check | clean | pre-existing fixture type errors in QA files | FAIL, unrelated |
-| Payment intake live balance | Financial SSOT | `-$835.91` | `-$835.91`, credit `$0.00`, commission `$15.00` | PASS |
-| Orders list remaining | Financial SSOT | `$835.91` | `$835.91` | PASS |
-| Cash-flow week AH-154 | Cash flow | loads without error | orders `$1,515`, Turkey transfer `$202`, remaining `$1,313` | PASS |
+| Page | Cold ms | Warm P95 ms | Why |
+| --- | ---: | ---: | --- |
+| Orders list | 5,204 | 37 | First request pays connection warmup plus the financial remaining calculation |
+| Orders page 2 | 1,720 | 29 | First page-2 request still misses the page cache filled by page 1 when the cache key differs |
+| FX differences | 10,501 | 533 | One cold sample stalled on the pooler before the 45-second report cache filled |
+| Reports | 1,276 | 24 | Cold request builds the dashboard; later requests hit the country and permission cache |
+| Shipment locations | 1,151 | 30 | Cold request fills the first-page cache |
+| Edit requests | 9,115 | 428 | Cold request loads both request lists before the warm path settles to one round trip |
+| New user | 1,652 | 402 | Cold permission map load |
 
-## Bottlenecks fixed
+## Pages checked
 
-- Orders list no longer recomputes collectible balances and commission fees on a warm cache hit. Warm time fell from 1,675 ms to 2 ms. Payment save invalidates that cache.
-- Cash-flow overview loads orders, payment sums, and collectible remaining once for the week range. Warm queries fell from 60 to 8. Warm time fell from 2,058 ms to 844 ms.
-- Customer search no longer writes a console log on every request.
-- Payment intake balances no longer runs the customer calculation twice and no longer waits for the snapshot write. The displayed balance stayed `-$835.91`. API time fell from 1,171 ms to 794 ms.
-- Payment intake order loading fetches the customer, orders, withdrawals, and credit together. API time fell from 2,173 ms to 1,860 ms.
-- Snapshot updates skip the write when `balanceUsd` is already equal.
+Home, dashboard, orders list and page 2, new order, order detail, payments list, payment intake, new payment, customers, customer detail, customer card, balances, cash flow, cash control, cash expenses, FX differences, payment-method adjustments, reconciliation, receipt control, shipments list, Turkey shipments, manual entry, shipment control, combined shipments, locations, import, shipment cash control, reports, profit and loss, documents, settings, users, new user, permissions, activity, source tables, edit requests, order edit requests, invoice cancel requests, my requests, import, login, search, capture index, orders boot, next number, and payment balances.
 
-## Bottlenecks that remain
+There is no separate commissions route and no Turkey shipment batch on the live book, so a container detail page was not timed. Commissions stay inside the existing balance response: commission `$27.00`.
 
-- Cash-flow cold overview is 6.8 s because each week still loads its own remote bundle (263 queries). A further gain needs one batched read for the week range, with the same formulas.
-- Payment intake orders still takes 1.9 s because the remaining queries are sequential against the remote pooler.
-- Reports HTML is about 2.0 s. The service audit cannot call `cookies()` outside a request.
-- Locations HTML returns 1.75 MB of settlement aliases.
-- FX differences and Turkey shipments HTML are about 1.3 s.
-- A large synthetic dataset was not created on production. Current numbers describe the live small book plus remote round-trip cost.
+China and UAE routes use the same pages with a different country scope. They were not given a second full timing pass because the live book has no China or UAE customers.

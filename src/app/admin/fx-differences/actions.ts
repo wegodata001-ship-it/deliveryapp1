@@ -14,6 +14,10 @@ import {
   type FxDifferenceReportRow,
   type FxDifferenceReportSummary,
 } from "@/lib/fx-difference-report";
+import {
+  readFxDifferenceReportCache,
+  writeFxDifferenceReportCache,
+} from "@/lib/fx-difference-report-cache";
 
 const VIEW_PERMS = ["cashflow.view", "view_payment_control"];
 
@@ -91,7 +95,15 @@ export async function loadFxDifferenceReportAction(
 
   try {
     const scope = requireExplicitCountryScope(filters.workCountry);
-    const loaded = await loadRealizedFxDifferenceReport(scope);
+    const cacheKey = JSON.stringify({
+      country: scope.workCountry,
+      userId: me.id,
+      role: me.role,
+      perms: [...me.permissionKeys].sort(),
+    });
+    const cached = readFxDifferenceReportCache<Awaited<ReturnType<typeof loadRealizedFxDifferenceReport>>>(cacheKey);
+    const loaded = cached ?? (await loadRealizedFxDifferenceReport(scope));
+    if (!cached) writeFxDifferenceReportCache(cacheKey, loaded);
     const matched = realizedFxRowsForReport(loaded.rows);
     const filtered = filterFxDifferenceMovements(matched, filters);
     const purchaseQuery = (filters.purchaseQuery ?? "").trim().toLowerCase();
@@ -100,33 +112,9 @@ export async function loadFxDifferenceReportAction(
       if (purchaseQuery && !row.purchaseId.toLowerCase().includes(purchaseQuery)) return false;
       return true;
     });
-    const ids = [...new Set(filtered.map((row) => row.customerId).filter(Boolean))];
-    const customers = ids.length
-      ? await prisma.customer.findMany({
-          where: { id: { in: ids } },
-          select: {
-            id: true,
-            displayName: true,
-            nameAr: true,
-            nameEn: true,
-            nameHe: true,
-          },
-        })
-      : [];
-    const names = new Map(
-      customers.map((customer) => [
-        customer.id,
-        primaryCustomerDisplayName({
-          nameAr: customer.nameAr,
-          nameEn: customer.nameEn,
-          nameHe: customer.nameHe,
-          displayName: customer.displayName ?? "",
-        }),
-      ]),
-    );
     const rows: FxDifferenceReportRow[] = filtered.map((row) => ({
       ...row,
-      customerName: names.get(row.customerId) || row.customerCode || "—",
+      customerName: row.customerName || row.customerCode || "—",
     }));
     return {
       ok: true,

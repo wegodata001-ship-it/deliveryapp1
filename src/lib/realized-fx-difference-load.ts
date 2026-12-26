@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { primaryCustomerDisplayName } from "@/lib/customer-names";
 import { mergePaymentWhere, type CountryScope } from "@/lib/country-data-scope";
 import { cashControlExcludeInternalPaymentsWhere } from "@/lib/cash-control-internal-payments";
 import { activePaidPaymentWhere } from "@/lib/payment-record-status-shared";
@@ -64,7 +65,15 @@ export async function loadRealizedFxDifferenceReport(scope: CountryScope): Promi
         businessType: true,
         countryCode: true,
         methodAllocations: { select: { method: true, currency: true, sourceAmount: true, amountUsd: true } },
-        customer: { select: { customerCode: true } },
+        customer: {
+          select: {
+            customerCode: true,
+            displayName: true,
+            nameAr: true,
+            nameEn: true,
+            nameHe: true,
+          },
+        },
         order: {
           select: {
             orderNumber: true,
@@ -88,6 +97,14 @@ export async function loadRealizedFxDifferenceReport(scope: CountryScope): Promi
     paymentNumber: row.paymentNumber,
     customerId: row.customerId,
     customerCode: row.customer?.customerCode ?? row.order?.customerCodeSnapshot ?? null,
+    customerName: row.customer
+      ? primaryCustomerDisplayName({
+          nameAr: row.customer.nameAr,
+          nameEn: row.customer.nameEn,
+          nameHe: row.customer.nameHe,
+          displayName: row.customer.displayName ?? "",
+        })
+      : null,
     orderId: row.orderId,
     orderNumber: row.order?.orderNumber ?? null,
     weekCode: row.weekCode,

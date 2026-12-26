@@ -9,6 +9,8 @@ import { endOfLocalDay, formatLocalYmd, parseLocalDate } from "@/lib/work-week";
 import { getCustomerBalancesReport, getCustomerBalancesReportWhereClauses } from "@/lib/customer-balances-report";
 import { fetchCustomerOpenOrderEnrichment } from "@/lib/customer-balance-order-status";
 import { normalizeOrderSourceCountry } from "@/lib/order-countries";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
+import { readReportsDashboardCache, writeReportsDashboardCache } from "@/lib/reports-dashboard-cache";
 import { getOrderStatusLabelMap, labelFromMap } from "@/lib/order-status-registry";
 import {
   formatSignedUsdDisplay,
@@ -126,6 +128,7 @@ function paymentIls(p: { totalIlsWithVat: Prisma.Decimal | null; amountIls: Pris
 async function ensureAllowed() {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, ["view_reports"])) throw new Error("אין הרשאה");
+  return me;
 }
 
 async function computeKpis(filters: ReportFilters): Promise<ReportKpis> {
@@ -139,7 +142,9 @@ async function computeKpis(filters: ReportFilters): Promise<ReportKpis> {
     ...(filters.customerId ? { customerId: filters.customerId } : {}),
     ...(filters.status ? { status: filters.status } : {}),
     ...(filters.workWeek ? { weekCode: filters.workWeek } : {}),
-    ...(countryEnum ? { sourceCountry: countryEnum } : {}),
+    ...(countryEnum
+      ? { sourceCountry: countryEnum, countryCode: workCountryFromOrderSourceCountry(countryEnum) }
+      : {}),
   };
   const paymentWhereBase: Prisma.PaymentWhereInput = {
     isPaid: true,
@@ -147,9 +152,10 @@ async function computeKpis(filters: ReportFilters): Promise<ReportKpis> {
     ...(filters.customerId ? { customerId: filters.customerId } : {}),
     ...(filters.paymentMethod ? { paymentMethod: filters.paymentMethod as PaymentMethod } : {}),
     ...(filters.workWeek ? { weekCode: filters.workWeek } : {}),
+    ...(countryEnum ? { countryCode: workCountryFromOrderSourceCountry(countryEnum) } : {}),
   };
-  const [orders, payments, balanceReport] = await Promise.all([
-    prisma.order.findMany({ where: orderWhere, select: { totalIlsWithVat: true, totalIls: true } }),
+  const [orderCount, payments, balanceReport] = await Promise.all([
+    prisma.order.count({ where: orderWhere }),
     prisma.payment.findMany({
       where: paymentWhereBase,
       select: { orderId: true, totalIlsWithVat: true, amountIls: true, amountUsd: true, exchangeRate: true },
@@ -163,7 +169,7 @@ async function computeKpis(filters: ReportFilters): Promise<ReportKpis> {
     .filter((p) => !p.orderId)
     .reduce((sum, p) => sum.add(paymentIls(p)), new Prisma.Decimal(0));
   return {
-    totalOrders: String(orders.length),
+    totalOrders: String(orderCount),
     totalPaymentsLinked: moneyIls(paidLinked),
     totalDebt: moneyIls(balanceReport.totalDebt),
     totalCredit: moneyIls(credits),
@@ -171,11 +177,26 @@ async function computeKpis(filters: ReportFilters): Promise<ReportKpis> {
 }
 
 export async function getReportsDashboardAction(filters: ReportFilters): Promise<ReportPayload> {
-  await ensureAllowed();
+  const me = await ensureAllowed();
+  const cacheKey = JSON.stringify({
+    filters,
+    country: filters.sourceCountry?.trim() || "",
+    userId: me.id,
+    role: me.role,
+    perms: [...me.permissionKeys].sort(),
+  });
+  const cached = readReportsDashboardCache<ReportPayload>(cacheKey);
+  if (cached) return cached;
   const [kpis, customers, statusMap] = await Promise.all([
     computeKpis(filters),
     prisma.customer.findMany({
-      where: { deletedAt: null, isActive: true },
+      where: {
+        deletedAt: null,
+        isActive: true,
+        ...(filters.sourceCountry
+          ? { countryCode: workCountryFromOrderSourceCountry(filters.sourceCountry) }
+          : {}),
+      },
       take: 200,
       orderBy: { displayName: "asc" },
       select: { id: true, displayName: true, nameAr: true, nameEn: true, nameHe: true, customerCode: true },
@@ -197,7 +218,7 @@ export async function getReportsDashboardAction(filters: ReportFilters): Promise
     { id: "customerBalanceReport", title: "יתרות לקוחות", description: "לקוחות, שולם, יתרה פתוחה וסכומים לתשלום.", icon: "scale", preview: `יתרת חוב ${kpis.totalDebt}` },
     { id: "paymentsByMethodReport", title: "תשלומים לפי אמצעי", description: "חלוקת תשלומים לפי מזומן, אשראי, העברה ועוד.", icon: "credit-card", preview: `סה\"כ זיכויים ${kpis.totalCredit}` },
   ];
-  return {
+  const payload: ReportPayload = {
     kpis,
     reports,
     customers: customers.map((c) => {
@@ -215,6 +236,8 @@ export async function getReportsDashboardAction(filters: ReportFilters): Promise
     })),
     paymentMethodOptions: Object.values(PaymentMethod).map((value) => ({ value, label: METHOD_HE[value] ?? value })),
   };
+  writeReportsDashboardCache(cacheKey, payload);
+  return payload;
 }
 
 export async function getReportTableAction(kind: ReportKind, filters: ReportFilters): Promise<ReportTable> {

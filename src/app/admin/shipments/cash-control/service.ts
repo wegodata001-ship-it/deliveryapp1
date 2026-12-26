@@ -442,16 +442,20 @@ export async function loadShipmentCashControl(
   filter: ShipmentCashControlFilter,
 ): Promise<ShipmentCashControlPayload> {
   const workCountry = filter.workCountry;
-  const activeOpenDay = await findActiveOpenShipmentCashDay(workCountry);
-  const dayDate = filter.dayDate?.trim() || activeOpenDay?.dayDate || toYmd(new Date())!;
+  const requestedDay = filter.dayDate?.trim() || "";
+  const activeOpenDay = requestedDay ? null : await findActiveOpenShipmentCashDay(workCountry);
+  const dayDate = requestedDay || activeOpenDay?.dayDate || toYmd(new Date())!;
 
-  const dayRow = await prisma.shipmentCashDay.findUnique({
-    where: { countryCode_dayDate: { countryCode: workCountry, dayDate: parseDayStart(dayDate) } },
-    include: { counts: true, expenses: { select: { paymentMethod: true, amountIls: true } } },
-  });
+  const [resolvedOpenDay, dayRow, collectedByMethod] = await Promise.all([
+    requestedDay ? findActiveOpenShipmentCashDay(workCountry) : Promise.resolve(activeOpenDay),
+    prisma.shipmentCashDay.findUnique({
+      where: { countryCode_dayDate: { countryCode: workCountry, dayDate: parseDayStart(dayDate) } },
+      include: { counts: true, expenses: { select: { paymentMethod: true, amountIls: true } } },
+    }),
+    aggregateCollectedByMethod(dayDate, workCountry),
+  ]);
   const day = dayRow ? mapDay(dayRow) : null;
-
-  const collectedByMethod = await aggregateCollectedByMethod(dayDate, workCountry);
+  const openDay = resolvedOpenDay;
   const countedByMethod = new Map((dayRow?.counts ?? []).map((c) => [c.method, c.countedIls.toNumber()]));
   const expensesByMethod = dayRow ? mapMethodExpenses(dayRow.expenses) : new Map<string, number>();
 
@@ -469,7 +473,7 @@ export async function loadShipmentCashControl(
   const expenses = day ? await listShipmentCashExpenses(day.id) : [];
   const summary = computeCashDaySummary(methods);
 
-  return { day, activeOpenDay, dayDate, methods, expenses, summary };
+  return { day, activeOpenDay: openDay, dayDate, methods, expenses, summary };
 }
 
 // ─── Load Week View ───────────────────────────────────────────────────────────

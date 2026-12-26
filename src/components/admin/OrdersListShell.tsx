@@ -1,6 +1,7 @@
 "use client";
 
 import { startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { OrdersListToolbar, type OrdersListToolbarProps } from "@/components/admin/OrdersListToolbar";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PaymentMethod } from "@prisma/client";
@@ -28,9 +29,8 @@ import { exportOrdersListExcelCsvAction } from "@/app/admin/orders/export-orders
 import { openPdfPreview } from "@/lib/pdf-preview";
 import { OrdersListExportSplitButton } from "@/components/admin/OrdersListExportSplitButton";
 import type { OrdersListExportPreset } from "@/lib/orders-list-export-presets";
-import { OrderEditLockGateModal, type OrderEditLockGatePayload } from "@/components/admin/OrderEditLockGateModal";
+import type { OrderEditLockGatePayload } from "@/components/admin/OrderEditLockGateModal";
 import { CommissionAmountButton } from "@/components/admin/CommissionAmountButton";
-import { OrderCommissionDetailModal } from "@/components/admin/OrderCommissionDetailModal";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
 import { parseMoneyStringOrZero } from "@/lib/money-format";
 import { usePaymentMethodCatalog } from "@/components/admin/PaymentMethodCatalogProvider";
@@ -61,6 +61,15 @@ import { OrderRowActionsMenu } from "@/components/admin/orders/OrderRowActionsMe
 import { WEGO_ORDERS_LIST_REFRESH_EVENT } from "@/lib/orders-list-refresh-bus";
 import { OrdersResultSummaryTable } from "@/components/admin/orders/OrdersResultSummary";
 import type { OrdersResultSummary } from "@/lib/orders-list-result-summary";
+
+const OrderEditLockGateModal = dynamic(
+  () => import("@/components/admin/OrderEditLockGateModal").then((m) => m.OrderEditLockGateModal),
+  { ssr: false },
+);
+const OrderCommissionDetailModal = dynamic(
+  () => import("@/components/admin/OrderCommissionDetailModal").then((m) => m.OrderCommissionDetailModal),
+  { ssr: false },
+);
 
 type CompletedFilter = "not_done" | "done" | "all";
 
@@ -1551,7 +1560,9 @@ export function OrdersListShell({
         payload={lockModal}
         onClose={() => setLockModal(null)}
         onToast={showToast}
-        onAfterRequestSent={() => router.refresh()}
+        onAfterRequestSent={() => {
+          void refreshList();
+        }}
       />
       <OrderCommissionDetailModal
         open={orderCommissionDetail != null}

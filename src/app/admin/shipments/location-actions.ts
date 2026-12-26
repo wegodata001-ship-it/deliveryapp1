@@ -17,6 +17,7 @@ import {
   createAliasMapping,
   purgeAllDistributionZones,
   cleanupMisimportedAreasAndLocations,
+  countAliasMappingRows,
   listAliasMappingRows,
   previewLocationAliasImport,
   commitLocationAliasImportRows,
@@ -38,11 +39,13 @@ import {
 } from "@/app/admin/shipments/location-service";
 import { listZones, createZone, updateZone, setZoneActive, deleteZone } from "@/app/admin/shipments/service";
 import type { ShipmentZoneDto } from "@/app/admin/shipments/types";
+import { invalidateLocationsAdminCache } from "@/lib/locations-admin-cache";
 
 const VIEW_PERMS = ["manage_shipments", "view_shipments"];
 const WRITE_PERMS = ["manage_shipments"];
 
 function revalidateLocations(workCountry: WorkCountryCode) {
+  invalidateLocationsAdminCache(workCountry);
   const slug = shipmentCountrySlugFromWorkCountry(workCountry);
   revalidatePath(`/admin/shipments/${slug}`);
   revalidatePath(`/admin/shipments/${slug}/locations`);
@@ -55,6 +58,7 @@ export async function listDeliveryLocationsAction(
     search?: string;
     areaId?: string;
     includeInactive?: boolean;
+    includeAliases?: boolean;
   },
 ): Promise<{ ok: true; locations: DeliveryLocationDto[] } | { ok: false; error: string }> {
   try {
@@ -237,15 +241,21 @@ export async function listAliasMappingRowsAction(
   opts?: {
     search?: string;
     includeInactive?: boolean;
+    locationId?: string;
+    take?: number;
+    skip?: number;
   },
-): Promise<{ ok: true; rows: AliasMappingRow[] } | { ok: false; error: string }> {
+): Promise<{ ok: true; rows: AliasMappingRow[]; total: number } | { ok: false; error: string }> {
   try {
     const me = await requireAuth();
     if (!isAdminUser(me) && !userHasAnyPermission(me, VIEW_PERMS))
       return { ok: false, error: "אין הרשאה" };
     requireShipmentCountryScope(workCountry);
-    const rows = await listAliasMappingRows(workCountry, opts);
-    return { ok: true, rows };
+    const [rows, total] = await Promise.all([
+      listAliasMappingRows(workCountry, opts),
+      countAliasMappingRows(workCountry, opts),
+    ]);
+    return { ok: true, rows, total };
   } catch (e) {
     return { ok: false, error: String(e) };
   }

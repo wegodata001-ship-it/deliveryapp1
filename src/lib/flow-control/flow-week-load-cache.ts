@@ -7,6 +7,7 @@ import type { FlowWeekPayload } from "@/app/admin/cash-flow/flow-types";
 import { loadFlowWeek } from "@/app/admin/cash-flow/week-flow-service";
 import type { WorkCountryCode } from "@/lib/work-country";
 import type { TurkeyTransferMovementDto } from "@/lib/flow-control/turkey-transfer-balance-types";
+import { invalidateFxDifferenceReportCache } from "@/lib/fx-difference-report-cache";
 
 const TTL_MS = 45_000;
 
@@ -56,6 +57,7 @@ export async function loadTurkeyMovementsUpToWeekCached(
 }
 
 export function invalidateFlowWeekLoadCache(week?: string, workCountry?: WorkCountryCode): void {
+  invalidateFxDifferenceReportCache();
   if (!week && !workCountry) {
     flowCache.clear();
     turkeyCache.clear();

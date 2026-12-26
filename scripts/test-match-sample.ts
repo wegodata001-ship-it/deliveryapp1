@@ -13,7 +13,7 @@ async function main() {
     "Nasrah",
   ];
   for (const s of samples) {
-    const m = await resolveDeliveryLocation({ city: s, address: s });
+    const m = await resolveDeliveryLocation({ city: s, address: s }, "TR");
     console.log(
       JSON.stringify({
         input: s,
