@@ -1458,7 +1458,6 @@ function WorkDialog({
                     <CalcRow label="העברות בנקאיות בשקל" value={money(ilBreakdown.bankIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsBank")} />
                     <CalcRow label="אשראי בשקל" value={money(ilBreakdown.creditIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsCredit")} />
                     <CalcRow label="צ'קים בשקל" value={money(ilBreakdown.checksIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsChecks")} />
-                    <CalcRow label="שקלים שהועברו מ-PS ל-IL" value={money(ilBreakdown.psToIlIls, "ILS")} onOpen={() => onOpen("IL", "ilIlsPs")} />
                   </>
                 ) : null}
                 {row.activity.psToIlUsd !== 0 ? <CalcRow label="דולרים שהועברו מ-PS ל-IL" value={money(row.activity.psToIlUsd, "USD")} /> : null}
