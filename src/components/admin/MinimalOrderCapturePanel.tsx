@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { dispatchOrdersListRefresh } from "@/lib/orders-list-refresh-bus";
 import {
   createMinimalOrderAction,
   lookupCustomerByCodeAction,
@@ -17,7 +17,6 @@ type Props = {
 };
 
 export function MinimalOrderCapturePanel({ onToast, canCreateOrders, onClose }: Props) {
-  const router = useRouter();
   const { runWithLoading, isLoading } = useAdminLoading();
 
   const codeRef = useRef<HTMLInputElement>(null);
@@ -95,7 +94,8 @@ export function MinimalOrderCapturePanel({ onToast, canCreateOrders, onClose }: 
       return;
     }
     onToast("הזמנה נשמרה");
-    router.refresh();
+    dispatchOrdersListRefresh();
+    window.dispatchEvent(new CustomEvent("wego:balances-refresh"));
     onClose();
   }
 

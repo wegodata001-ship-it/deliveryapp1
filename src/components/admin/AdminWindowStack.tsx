@@ -3,7 +3,11 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef } from "react";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
+import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
 import { CreateCustomerWindowBody } from "@/components/admin/AdminWindowBodies";
+import { preloadCustomerCaptureIndex } from "@/lib/customer-capture-index";
+import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
+import { loadFinancialSettingsForCaptureAction } from "@/app/admin/financial/actions";
 
 const OrderCreatePanel = dynamic(
   () => import("@/components/admin/OrderCreatePanel").then((m) => ({ default: m.OrderCreatePanel })),
@@ -92,8 +96,21 @@ export function AdminWindowStack({
   viewerIsAdmin,
 }: Props) {
   const { stack, closeWindow, closeTop } = useAdminWindows();
+  const { globalWeek, globalCountry } = useAdminGlobal();
   const topBodyRef = useRef<HTMLDivElement | null>(null);
   const topId = stack[stack.length - 1]?.id ?? null;
+
+  useEffect(() => {
+    void import("@/components/admin/OrderCreatePanel");
+    const workCountry = workCountryFromOrderSourceCountry(globalCountry);
+    void preloadCustomerCaptureIndex(workCountry);
+    void fetch("/api/orders/boot", { credentials: "include" });
+    void fetch(
+      `/api/orders/next-number?weekCode=${encodeURIComponent(globalWeek)}&country=${encodeURIComponent(workCountry)}`,
+      { credentials: "include" },
+    );
+    void loadFinancialSettingsForCaptureAction();
+  }, [globalCountry, globalWeek]);
 
   useEffect(() => {
     if (stack.length === 0) return;

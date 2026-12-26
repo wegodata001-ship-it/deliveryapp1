@@ -79,6 +79,7 @@ import {
   previewOrderNumberAfter,
   previewNextOrderNumberForWeek,
 } from "@/lib/orders-next-number";
+import { createCaptureOrderAtomic } from "@/lib/order-capture-atomic-create";
 import { isDebtWithdrawalOrderStatus } from "@/lib/debt-withdrawal-order";
 import { prisma } from "@/lib/prisma";
 import { allocateNextPaymentCapture, resolvePaymentWorkCountry } from "@/lib/payment-capture-code";
@@ -1489,79 +1490,20 @@ async function captureOrderActionInner(
   const requestedOrderNumber = form.orderNumber?.trim() || "";
   const countriesFromClient = parseEnabledCountriesFromForm(form.enabledCountries);
 
-  const autoAllocateNumber = !requestedOrderNumber || requestedOrderNumber === "—";
-  const [ratesResult, phase1, resolvedLoc, , allocated] = await Promise.all([
+  const [ratesResult, allowedCountriesPre, resolvedLoc] = await Promise.all([
     perf.time("exchangeRateMs", () => resolveCaptureRatesForSave(form)),
-    perf.time("phase1Ms", () =>
-      capturePerfTimed("capture.phase1", () =>
-        Promise.all([
-          loadCustomerForCapture(form.customerId, form.customerSnapshot, {
-            draftNameAr: form.draftNameAr,
-            draftNameEn: form.draftNameEn,
-          }, me.id),
-          countriesFromClient
-            ? Promise.resolve(countriesFromClient)
-            : loadCaptureSettingsCountries(),
-          requestedOrderNumber && requestedOrderNumber !== "—"
-            ? prisma.order.findUnique({
-                where: { orderNumber: requestedOrderNumber },
-                select: { id: true, isActive: true },
-              }).then((o) => (o?.isActive ? o : null))
-            : Promise.resolve(null),
-        ]),
-      ),
-    ),
+    countriesFromClient
+      ? Promise.resolve(countriesFromClient)
+      : loadCaptureSettingsCountries(),
     resolveOrderIntakeLocationColumnValue({
       fieldId: (form.paymentPointId?.trim() || form.locationId?.trim() || "") || undefined,
       draftName: form.intakeLocationDraftName,
     }),
     ensureOrderCommissionPercentColumn(),
-    autoAllocateNumber
-      ? capturePerfTimed("capture.generateOrderNumber", () =>
-          generateNextOrderNumber(
-            wcEarly,
-            workCountryFromOrderSourceCountry(form.sourceCountry),
-          ),
-        )
-      : Promise.resolve(null),
   ]);
   if (!ratesResult.ok) return { ok: false, error: ratesResult.error };
   const ratesResolved = ratesResult.rates;
-  const [customerResolved, allowedCountriesPre, requestedExists] = phase1;
-  if (!customerResolved) return { ok: false, error: "לקוח לא נמצא" };
-  const customer = customerResolved.customer;
-  if (customerResolved.created) {
-    capturePerfLog({
-      customerCreatedOnOrderSave: true,
-      customerId: customer.id,
-      customerCode: customer.customerCode,
-      customerName: customer.displayName,
-    });
-    scheduleCaptureAuditInsert(() =>
-      prisma.auditLog.create({
-        data: {
-          userId: me.id,
-          actionType: "CUSTOMER_CREATED",
-          entityType: "Customer",
-          entityId: customer.id,
-          metadata: { source: "order_capture_ensure" } as Prisma.InputJsonValue,
-        },
-      }),
-    );
-  }
   if (!resolvedLoc.ok) return { ok: false, error: resolvedLoc.error };
-
-  // Apply Ar/En name drafts only if needed — fire-and-forget; result already known locally.
-  const namePatchesCreate = computeCustomerNamePatches(
-    { nameAr: customer.nameAr, nameEn: customer.nameEn },
-    form.draftNameAr ?? "",
-    form.draftNameEn ?? "",
-  );
-  if (Object.keys(namePatchesCreate).length > 0) {
-    await perf.time("updateCustomerMs", () =>
-      prisma.customer.update({ where: { id: customer.id }, data: namePatchesCreate }).catch(() => {}),
-    );
-  }
 
   const base = ratesResolved.base;
   const fee = ratesResolved.fee;
@@ -1623,35 +1565,18 @@ async function captureOrderActionInner(
   const datesResolved = resolveOrderCaptureDates(form);
   if (!datesResolved.ok) return datesResolved;
   const { orderExecutionDate, intakeDateTime, orderDate, weekCode } = datesResolved;
-  const typeSnap = (form.customerTypeSnapshot?.trim() || customer.customerType || "רגיל").trim() || "רגיל";
+  const typeSnap = (form.customerTypeSnapshot?.trim() || "").trim();
 
-  let orderNumber: string;
-  let oldOrderNumber: string;
-  let sequenceForPreview = 0;
-
+  let requestedOldOrderNumber = "";
+  let requestedSequence = 0;
   if (requestedOrderNumber && requestedOrderNumber !== "—") {
     const normalized = requestedOrderNumber.trim();
     if (!orderNumberMatchesWeekFormat(normalized, wcEarly)) {
       return { ok: false, error: "פורמט מספר הזמנה לא תקין (נדרש: קודשבוע-0001)" };
     }
-    if (requestedExists) return { ok: false, error: "מספר הזמנה זה כבר קיים במערכת" };
-    orderNumber = normalized;
-    oldOrderNumber = normalized.slice(wcEarly.length + 1);
-    const m = oldOrderNumber.match(/^\d{4}$/);
-    if (m) sequenceForPreview = parseInt(oldOrderNumber, 10);
-  } else {
-    if (!allocated) {
-      const fresh = await capturePerfTimed("capture.generateOrderNumber", () =>
-        generateNextOrderNumber(weekCode, workCountryFromOrderSourceCountry(form.sourceCountry)),
-      );
-      orderNumber = fresh.orderNumber;
-      oldOrderNumber = fresh.oldOrderNumber;
-      sequenceForPreview = fresh.sequence;
-    } else {
-      orderNumber = allocated.orderNumber;
-      oldOrderNumber = allocated.oldOrderNumber;
-      sequenceForPreview = allocated.sequence;
-    }
+    requestedOldOrderNumber = normalized.slice(wcEarly.length + 1);
+    const m = requestedOldOrderNumber.match(/^\d{4}$/);
+    if (m) requestedSequence = parseInt(requestedOldOrderNumber, 10);
   }
 
   const rawCountry = form.sourceCountry?.trim();
@@ -1665,156 +1590,182 @@ async function captureOrderActionInner(
     return { ok: false, error: "מדינה זו אינה מופעלת בהגדרות המערכת" };
   }
   const sourceCountryCreate = rawCountry as OrderCountryCode;
+  const workCountryCreate = workCountryFromOrderSourceCountry(sourceCountryCreate);
 
-  // האם המספר הופק אוטומטית (ולכן מותר להפיק מחדש בעת התנגשות)
+  const writeFreshBreakdown =
+    breakdownRows.length > 0 && !isDebtWithdrawalOrderStatus(status);
+  let plannedUsd = 0;
+  if (writeFreshBreakdown) {
+    for (const row of breakdownRows) plannedUsd += Number(row.amount.toString());
+    plannedUsd = Math.round(plannedUsd * 100) / 100;
+  }
+  const planStatus = derivePaymentPlanStatus({
+    remainingUsd: freshCapturePaymentPlanRemainingUsd(Number(totalUsd)),
+    paidUsd: 0,
+    plannedUsd,
+  });
+  const atomicBreakdownRows = writeFreshBreakdown
+    ? breakdownRows.map((row) => {
+        const plannedNative = Number(row.amount.toString());
+        const remainingAmount = Math.max(0, Math.round(plannedNative * 100) / 100);
+        return {
+          paymentMethod: row.paymentMethod,
+          amount: row.amount,
+          currency: row.currency,
+          remainingAmount: new Prisma.Decimal(remainingAmount.toFixed(4)),
+        };
+      })
+    : [];
+
   const autoOrderNumber = !(requestedOrderNumber && requestedOrderNumber !== "—");
   const ORDER_NUMBER_MAX_ATTEMPTS = 5;
   let orderNumberCollisionRecovered = false;
+  let customerEnsured = false;
 
   capturePerfTimeStart("capture.insertOrder");
-  const runCreateTransaction = () =>
-    prisma.$transaction(async (tx) => {
-      const tOrder = Date.now();
-      const writeFreshBreakdown =
-        breakdownRows.length > 0 && !isDebtWithdrawalOrderStatus(status);
-      let plannedUsd = 0;
-      if (writeFreshBreakdown) {
-        for (const row of breakdownRows) plannedUsd += Number(row.amount.toString());
-        plannedUsd = Math.round(plannedUsd * 100) / 100;
-      }
-      const planStatus = derivePaymentPlanStatus({
-        remainingUsd: freshCapturePaymentPlanRemainingUsd(Number(totalUsd)),
-        paidUsd: 0,
-        plannedUsd,
-      });
-      const created = await tx.order.create({
-        data: {
-          orderNumber,
-          oldOrderNumber,
-          customerId: customer.id,
-          customerCodeSnapshot: customer.customerCode,
-          customerNameSnapshot: customer.displayName,
-          customerTypeSnapshot: typeSnap,
-          weekCode,
-          sourceCountry: sourceCountryCreate,
-          countryCode: workCountryFromOrderSourceCountry(sourceCountryCreate),
-          orderDate,
-          orderExecutionDate,
-          intakeDateTime,
-          status,
-          paymentMethod: form.paymentMethod,
-          paymentPointId: resolvedLoc.paymentPointIdForPrisma,
-          amountUsd: deal,
-          commissionUsd,
-          totalUsd,
-          exchangeRate: finalRate,
-          commissionPercent: commissionPercentDec,
-          vatRate,
-          amountWithoutVat: totals.totalIlsWithoutVat,
-          snapshotBaseDollarRate: totals.snapshotBaseDollarRate,
-          snapshotDollarFee: totals.snapshotDollarFee,
-          snapshotFinalDollarRate: totals.snapshotFinalDollarRate,
-          totalIlsWithVat: totals.totalIlsWithVat,
-          totalIlsWithoutVat: totals.totalIlsWithoutVat,
-          vatAmount: totals.vatAmount,
-          totalIls: totals.totalIlsWithVat,
-          amountIls: dealIlsGross,
-          commissionIls: commissionIlsGross,
-          notes: form.notes?.trim() || null,
-          locationId: resolvedLoc.locationId ?? null,
-          createdById: me.id,
-          ...(writeFreshBreakdown
-            ? {
-                paymentBreakdown: {
-                  create: breakdownRows.map((row) => {
-                    const plannedNative = Number(row.amount.toString());
-                    const remainingAmount = Math.max(0, Math.round(plannedNative * 100) / 100);
-                    return {
-                      paymentMethod: row.paymentMethod,
-                      amount: row.amount,
-                      currency: row.currency,
-                      paidAmount: new Prisma.Decimal("0.0000"),
-                      remainingAmount: new Prisma.Decimal(remainingAmount.toFixed(4)),
-                    };
-                  }),
-                },
-                paymentPlan: {
-                  create: {
-                    customerId: customer.id,
-                    sourceWeekCode: weekCode,
-                    createdInWeekCode: weekCode,
-                    status: planStatus as PaymentPlanStatus,
-                    createdById: me.id,
-                  },
-                },
-              }
-            : {}),
-        },
-        select: {
-          id: true,
-          orderNumber: true,
-          paymentPlan: { select: { id: true } },
-        },
-      });
-      console.log("[order.save]", {
-        orderNumber,
-        exchangeRate: finalRate.toFixed(4),
-        commissionPercent: commissionPercentDec.toFixed(2),
-      });
-      perf.add("createOrderMs", Date.now() - tOrder);
-
-      if (writeFreshBreakdown && created.paymentPlan?.id && me.id) {
-        await tx.auditLog.create({
-          data: {
-            userId: me.id,
-            actionType: "PAYMENT_PLAN_CREATED",
-            entityType: "PaymentPlan",
-            entityId: created.paymentPlan.id,
-            newValue: {
-              orderId: created.id,
-              sourceWeekCode: weekCode,
-              createdInWeekCode: weekCode,
-              status: planStatus,
-            },
-          },
-        });
-      }
-
-      return created;
-    });
-
-  // Retry על התנגשות מספר הזמנה (P2002): מפיקים מספר חדש (מסונכרן מול ה-MAX)
-  // ומנסים שוב עד 5 פעמים — בלי להקריס את המסך.
-  let createdOrderResult: Awaited<ReturnType<typeof runCreateTransaction>> | null = null;
+  let createdAtomic: Extract<Awaited<ReturnType<typeof createCaptureOrderAtomic>>, { ok: true }> | null = null;
   for (let attempt = 1; attempt <= ORDER_NUMBER_MAX_ATTEMPTS; attempt++) {
-    try {
-      createdOrderResult = await capturePerfTimed("capture.insertOrderRow", runCreateTransaction);
-      break;
-    } catch (e) {
-      if (!isUniqueOrderNumberError(e)) throw e;
-      if (!autoOrderNumber) {
-        capturePerfTimeEnd("capture.insertOrder");
-        return { ok: false, error: "מספר הזמנה זה כבר קיים במערכת" };
-      }
-      if (attempt >= ORDER_NUMBER_MAX_ATTEMPTS) {
-        capturePerfTimeEnd("capture.insertOrder");
-        return { ok: false, error: "מספר הזמנה כבר קיים במערכת — נסו לשמור שוב" };
-      }
-      const fresh = await regenerateOrderNumberAfterCollision(
+    const tOrder = Date.now();
+    const atomic = await capturePerfTimed("capture.insertOrderRow", () =>
+      createCaptureOrderAtomic({
+        customerId: form.customerId.trim(),
+        autoAllocateNumber: autoOrderNumber,
+        requestedOrderNumber: autoOrderNumber ? null : requestedOrderNumber.trim(),
+        requestedOldOrderNumber: autoOrderNumber ? null : requestedOldOrderNumber,
+        requestedSequence,
         weekCode,
-        workCountryFromOrderSourceCountry(form.sourceCountry),
-      );
-      orderNumber = fresh.orderNumber;
-      oldOrderNumber = fresh.oldOrderNumber;
-      sequenceForPreview = fresh.sequence;
-      orderNumberCollisionRecovered = true;
+        workCountry: workCountryCreate,
+        sourceCountry: sourceCountryCreate,
+        typeSnap,
+        orderDate,
+        orderExecutionDate,
+        intakeDateTime,
+        status,
+        paymentMethod: form.paymentMethod,
+        paymentPointId: resolvedLoc.paymentPointIdForPrisma,
+        locationId: resolvedLoc.locationId ?? null,
+        amountUsd: deal,
+        commissionUsd,
+        totalUsd,
+        exchangeRate: finalRate,
+        commissionPercent: commissionPercentDec,
+        vatRate,
+        amountWithoutVat: totals.totalIlsWithoutVat,
+        snapshotBaseDollarRate: totals.snapshotBaseDollarRate,
+        snapshotDollarFee: totals.snapshotDollarFee,
+        snapshotFinalDollarRate: totals.snapshotFinalDollarRate,
+        totalIlsWithVat: totals.totalIlsWithVat,
+        totalIlsWithoutVat: totals.totalIlsWithoutVat,
+        vatAmount: totals.vatAmount,
+        amountIls: dealIlsGross,
+        commissionIls: commissionIlsGross,
+        notes: form.notes?.trim() || null,
+        createdById: me.id,
+        writeFreshBreakdown,
+        breakdownRows: atomicBreakdownRows,
+        planStatus: planStatus as PaymentPlanStatus,
+      }),
+    );
+    perf.add("createOrderMs", Date.now() - tOrder);
+
+    if (atomic.ok) {
+      createdAtomic = atomic;
+      break;
     }
+    if (atomic.reason === "customer_missing") {
+      if (customerEnsured) {
+        capturePerfTimeEnd("capture.insertOrder");
+        return { ok: false, error: "לקוח לא נמצא" };
+      }
+      const customerResolved = await loadCustomerForCapture(
+        form.customerId,
+        form.customerSnapshot,
+        {
+          draftNameAr: form.draftNameAr,
+          draftNameEn: form.draftNameEn,
+        },
+        me.id,
+      );
+      if (!customerResolved) {
+        capturePerfTimeEnd("capture.insertOrder");
+        return { ok: false, error: "לקוח לא נמצא" };
+      }
+      if (customerResolved.created) {
+        capturePerfLog({
+          customerCreatedOnOrderSave: true,
+          customerId: customerResolved.customer.id,
+          customerCode: customerResolved.customer.customerCode,
+          customerName: customerResolved.customer.displayName,
+        });
+        scheduleCaptureAuditInsert(() =>
+          prisma.auditLog.create({
+            data: {
+              userId: me.id,
+              actionType: "CUSTOMER_CREATED",
+              entityType: "Customer",
+              entityId: customerResolved.customer.id,
+              metadata: { source: "order_capture_ensure" } as Prisma.InputJsonValue,
+            },
+          }),
+        );
+      }
+      customerEnsured = true;
+      continue;
+    }
+    if (atomic.reason === "counter_missing") {
+      continue;
+    }
+    if (!autoOrderNumber) {
+      capturePerfTimeEnd("capture.insertOrder");
+      return { ok: false, error: "מספר הזמנה זה כבר קיים במערכת" };
+    }
+    if (attempt >= ORDER_NUMBER_MAX_ATTEMPTS) {
+      capturePerfTimeEnd("capture.insertOrder");
+      return { ok: false, error: "מספר הזמנה כבר קיים במערכת — נסו לשמור שוב" };
+    }
+    await regenerateOrderNumberAfterCollision(weekCode, workCountryCreate);
+    orderNumberCollisionRecovered = true;
   }
   capturePerfTimeEnd("capture.insertOrder");
-  if (!createdOrderResult) {
+  if (!createdAtomic) {
     return { ok: false, error: "שמירת ההזמנה נכשלה" };
   }
-  const order = createdOrderResult;
+  const order = {
+    id: createdAtomic.orderId,
+    orderNumber: createdAtomic.orderNumber,
+    paymentPlan: createdAtomic.paymentPlanId ? { id: createdAtomic.paymentPlanId } : null,
+  };
+  const customer = createdAtomic.customer;
+  const orderNumber = createdAtomic.orderNumber;
+  const sequenceForPreview = createdAtomic.sequence;
+
+  const namePatchesCreate = computeCustomerNamePatches(
+    { nameAr: customer.nameAr, nameEn: customer.nameEn },
+    form.draftNameAr ?? "",
+    form.draftNameEn ?? "",
+  );
+  if (Object.keys(namePatchesCreate).length > 0) {
+    void prisma.customer.update({ where: { id: customer.id }, data: namePatchesCreate }).catch(() => {});
+  }
+
+  if (writeFreshBreakdown && createdAtomic.paymentPlanId && me.id) {
+    scheduleCaptureAuditInsert(() =>
+      prisma.auditLog.create({
+        data: {
+          userId: me.id,
+          actionType: "PAYMENT_PLAN_CREATED",
+          entityType: "PaymentPlan",
+          entityId: createdAtomic.paymentPlanId!,
+          newValue: {
+            orderId: createdAtomic.orderId,
+            sourceWeekCode: weekCode,
+            createdInWeekCode: weekCode,
+            status: planStatus,
+          },
+        },
+      }),
+    );
+  }
 
   if (isDebtWithdrawalOrderStatus(status)) {
     const dw = await applyDebtWithdrawalForOrder({

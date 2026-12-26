@@ -167,6 +167,7 @@ async function loadCustomerExtrasFast(
 
 import {
   prependCustomerToCaptureIndex,
+  isCustomerCaptureIndexReady,
   preloadCustomerCaptureIndex,
   searchCustomerCaptureIndexLocal,
 } from "@/lib/customer-capture-index";
@@ -572,6 +573,7 @@ export function OrderCreatePanel({
   const [isSaving, setIsSaving] = useState(false);
   const saveLockRef = useRef(false);
   const [err, setErr] = useState<string | null>(null);
+  const [docLinkStatus, setDocLinkStatus] = useState<string | null>(null);
   const [docDraftKey, setDocDraftKey] = useState(() => `draft-${crypto.randomUUID()}`);
   const docDraftKeyRef = useRef(docDraftKey);
   docDraftKeyRef.current = docDraftKey;
@@ -1119,11 +1121,14 @@ export function OrderCreatePanel({
     setIsSearching(true);
     try {
       const localRows = searchCustomerCaptureIndexLocal(query, "code");
-      const remoteRows = await searchCustomerSuggestionsClient(query, {
-        field: "code",
-        workCountry: previewWorkCountry,
-        limit: 10,
-      });
+      const remoteRows =
+        localRows.length > 0
+          ? []
+          : await searchCustomerSuggestionsClient(query, {
+              field: "code",
+              workCountry: previewWorkCountry,
+              limit: 10,
+            });
       if (enterGen !== customerCodeEnterGenRef.current) return;
       if (codeStrRef.current.trim() !== query) return;
 
@@ -1199,8 +1204,11 @@ export function OrderCreatePanel({
       return;
     }
 
-    const debounceMs =
-      field === "code" ? CUSTOMER_CODE_SEARCH_DEBOUNCE_MS : CUSTOMER_NAME_SEARCH_DEBOUNCE_MS;
+    const debounceMs = isCustomerCaptureIndexReady(previewWorkCountry)
+      ? 0
+      : field === "code"
+        ? CUSTOMER_CODE_SEARCH_DEBOUNCE_MS
+        : CUSTOMER_NAME_SEARCH_DEBOUNCE_MS;
     const gen = ++searchGenRef.current;
     const abort = new AbortController();
     setIsSearching(true);
@@ -1211,6 +1219,15 @@ export function OrderCreatePanel({
         if (useConsoleTimer) console.time("customer-search");
         try {
           const localRows: CustomerSearchRow[] = searchCustomerCaptureIndexLocal(trimmed, field);
+          if (localRows.length > 0) {
+            if (searchGenRef.current !== gen) return;
+            setHits(prioritizeCustomerSearchRows(localRows, trimmed, 10));
+            setActiveHitIndex(-1);
+            setDropdownField(field);
+            setCustomerCodeMissing(false);
+            setIsSearching(false);
+            return;
+          }
 
           const searchWc = previewWorkCountry;
           const remoteRows = await searchCustomerSuggestionsClient(trimmed, {
@@ -1259,6 +1276,7 @@ export function OrderCreatePanel({
     setDocDraftKey(nextDraft);
     orderDocsLinkedRef.current = false;
     draftDocCountRef.current = 0;
+    setDocLinkStatus(null);
     skipSearchRef.current = true;
     customerExtrasReqRef.current += 1;
     setSelectedCustomer(null);
@@ -1606,13 +1624,17 @@ export function OrderCreatePanel({
 
           const res = await saveCaptureFast(payload);
           if (!res.ok) throw new Error(res.error);
-          if (canAttachDraftDocuments(docDraftKeyRef.current, res.saved?.orderId)) {
-            const linked = await attachDraftDocumentsAction(docDraftKeyRef.current, res.saved!.orderId, "ORDER");
-            if (!linked.ok) throw new Error("ההזמנה נשמרה, אך שיוך המסמכים נכשל");
-          }
+          const draftKey = docDraftKeyRef.current;
+          const savedOrderId = res.saved?.orderId;
           orderDocsLinkedRef.current = true;
           setIsSaving(false);
           onToast("ההזמנה נשמרה");
+          if (canAttachDraftDocuments(draftKey, savedOrderId)) {
+            setDocLinkStatus("משייך מסמכים…");
+            void attachDraftDocumentsAction(draftKey, savedOrderId!, "ORDER").then((linked) => {
+              setDocLinkStatus(linked.ok ? "המסמכים שויכו להזמנה" : "שיוך המסמכים נכשל");
+            });
+          }
           if (keepOpen) {
             /* stay open */
           } else {
@@ -1630,16 +1652,20 @@ export function OrderCreatePanel({
           const feeStr = s.commissionUsdCalc.toFixed(2);
           const res = await saveCaptureFast(savePayload(feeStr));
           if (!res.ok) throw new Error(res.error);
-          if (
+          const draftKey = docDraftKeyRef.current;
+          const savedOrderId = res.saved?.orderId;
+          const shouldAttach =
             shouldAttachDraftDocumentsAfterSave(draftDocCountRef.current) &&
-            canAttachDraftDocuments(docDraftKeyRef.current, res.saved?.orderId)
-          ) {
-            const linked = await attachDraftDocumentsAction(docDraftKeyRef.current, res.saved!.orderId, "ORDER");
-            if (!linked.ok) throw new Error("ההזמנה נשמרה, אך שיוך המסמכים נכשל");
-          }
+            canAttachDraftDocuments(draftKey, savedOrderId);
           orderDocsLinkedRef.current = true;
           setIsSaving(false);
           onToast("ההזמנה נשמרה");
+          if (shouldAttach) {
+            setDocLinkStatus("משייך מסמכים…");
+            void attachDraftDocumentsAction(draftKey, savedOrderId!, "ORDER").then((linked) => {
+              setDocLinkStatus(linked.ok ? "המסמכים שויכו להזמנה" : "שיוך המסמכים נכשל");
+            });
+          }
           if (res.notice) {
             onToast(res.notice);
           }
@@ -1899,6 +1925,7 @@ export function OrderCreatePanel({
               draftDocCountRef.current += docs.length;
             }}
           />
+          {docLinkStatus ? <p className="adm-win-meta">{docLinkStatus}</p> : null}
         <div className="adm-oc-legacy-topbar adm-oc-pro-topbar">
           <span className="adm-oc-legacy-topbar-item adm-oc-pro-item adm-oc-pro-week-cell">
             <label htmlFor={idp("week-inp")} className="adm-oc-legacy-micro-label adm-oc-pro-mlbl">

@@ -260,3 +260,15 @@ export async function warmOrderWeekCounter(
 ): Promise<void> {
   await peekNextOrderNumberFromCounter(weekCode, workCountry);
 }
+
+/** יוצר שורת מונה חסרה לפני ניסיון שמירה חוזר */
+export async function ensureWeekCounterRowReady(
+  weekCode: string,
+  workCountry: WorkCountryCode,
+): Promise<void> {
+  const wc = weekCode.trim() || DEFAULT_WEEK_CODE;
+  await ensureOrderWeekCounterTable();
+  await prisma.$transaction(async (tx) => {
+    await ensureWeekCounterRow(workCountry, wc, tx);
+  });
+}

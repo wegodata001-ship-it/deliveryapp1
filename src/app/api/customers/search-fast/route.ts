@@ -4,6 +4,24 @@ import { searchCustomersPrisma } from "@/lib/customer-search-prisma";
 import { perfError } from "@/lib/perf-log";
 import { searchPerfLog, searchPerfTimeEnd, searchPerfTimeStart } from "@/lib/search-fast-perf";
 import { adminSessionCookieName, verifySessionToken } from "@/lib/session";
+import type { CustomerSearchRow } from "@/app/admin/capture/actions";
+
+const SEARCH_FAST_CACHE_TTL_MS = 15_000;
+const searchFastCache = new Map<string, { expires: number; rows: CustomerSearchRow[] }>();
+
+function readSearchFastCache(key: string): CustomerSearchRow[] | null {
+  const hit = searchFastCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expires) {
+    searchFastCache.delete(key);
+    return null;
+  }
+  return hit.rows;
+}
+
+function writeSearchFastCache(key: string, rows: CustomerSearchRow[]): void {
+  searchFastCache.set(key, { expires: Date.now() + SEARCH_FAST_CACHE_TTL_MS, rows });
+}
 
 /** Node runtime — ללא middleware (/api לא ב-matcher). */
 export const runtime = "nodejs";
@@ -28,12 +46,17 @@ export async function GET(req: Request) {
 
     searchPerfTimeStart("searchFast.db");
     const country = (url.searchParams.get("country") ?? "").trim() || null;
-    const rows = await searchCustomersPrisma(q, {
-      limit: exactOnly ? 1 : 20,
-      exactOnly,
-      workCountry: country,
-      liveBalance: false,
-    });
+    const cacheKey = `${country ?? ""}|${exactOnly ? "e" : "s"}|${q.toLowerCase()}`;
+    const cached = readSearchFastCache(cacheKey);
+    const rows =
+      cached ??
+      (await searchCustomersPrisma(q, {
+        limit: exactOnly ? 1 : 20,
+        exactOnly,
+        workCountry: country,
+        liveBalance: false,
+      }));
+    if (!cached) writeSearchFastCache(cacheKey, rows);
     searchPerfTimeEnd("searchFast.db");
 
     searchPerfTimeStart("searchFast.response");

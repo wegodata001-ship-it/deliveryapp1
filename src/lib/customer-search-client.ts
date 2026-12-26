@@ -1,9 +1,9 @@
 import type { CustomerSearchRow } from "@/app/admin/capture/actions";
 import { CUSTOMER_SEARCH_UUID_RE } from "@/lib/customer-search-shared";
 
-export const CUSTOMER_SEARCH_DEBOUNCE_MS = 200;
-export const CUSTOMER_CODE_SEARCH_DEBOUNCE_MS = 250;
-export const CUSTOMER_NAME_SEARCH_DEBOUNCE_MS = 220;
+export const CUSTOMER_SEARCH_DEBOUNCE_MS = 80;
+export const CUSTOMER_CODE_SEARCH_DEBOUNCE_MS = 60;
+export const CUSTOMER_NAME_SEARCH_DEBOUNCE_MS = 80;
 export const CUSTOMER_SEARCH_CACHE_TTL_MS = 30_000;
 
 type CacheEntry = { expires: number; data: CustomerSearchRow[] };

@@ -168,17 +168,17 @@ export function warmCaptureHotPathCaches(): void {
         statusWarmInFlight = null;
       });
     }
-    await statusWarmInFlight;
-
     if (!paymentMethodWarmInFlight) {
       paymentMethodWarmInFlight = getActivePaymentMethodIdsCached().finally(() => {
         paymentMethodWarmInFlight = null;
       });
     }
-    await paymentMethodWarmInFlight;
-
-    await getCaptureFinancialSettingsCached();
-    await getSelectedCountriesForCaptureCached();
+    await Promise.all([
+      statusWarmInFlight,
+      paymentMethodWarmInFlight,
+      getCaptureFinancialSettingsCached(),
+      getSelectedCountriesForCaptureCached(),
+    ]);
   })().finally(() => {
     hotPathWarmInFlight = null;
   });

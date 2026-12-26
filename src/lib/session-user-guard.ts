@@ -32,11 +32,13 @@ export async function assertCreatedByUserExists(
     select: { id: true, username: true, fullName: true, isActive: true },
   });
 
-  console.log("[AUTH CHECK]", {
-    createdById,
-    userExists: !!currentUser,
-    username: currentUser?.username,
-  });
+  if (process.env.AUTH_DEBUG === "1") {
+    console.log("[AUTH CHECK]", {
+      createdById,
+      userExists: !!currentUser,
+      username: currentUser?.username,
+    });
+  }
 
   if (!currentUser || !currentUser.isActive) {
     throw new SessionUserInvalidError(createdById);

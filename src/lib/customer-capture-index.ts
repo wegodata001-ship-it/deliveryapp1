@@ -75,6 +75,11 @@ function rowMatchesField(row: CustomerSearchRow, q: string, field: CustomerCaptu
   );
 }
 
+export function isCustomerCaptureIndexReady(workCountry?: string | null): boolean {
+  const wc = resolveWorkCountryOrDefault(workCountry);
+  return Boolean(indexRows && indexCountryKey === wc);
+}
+
 export function findCustomerCaptureIndexExact(q: string): CustomerSearchRow | null {
   const list = indexRows;
   if (!list?.length) return null;

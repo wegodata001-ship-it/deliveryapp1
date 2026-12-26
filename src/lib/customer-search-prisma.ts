@@ -80,6 +80,7 @@ function baseWhere(workCountry?: string | null, countryScoped = true): Prisma.Cu
 }
 
 function logFoundCustomer(row: CustomerSearchRow): void {
+  if (process.env.SEARCH_DEBUG !== "1") return;
   console.log("FOUND CUSTOMER:", {
     id: row.id,
     customerCode: row.code,
@@ -243,19 +244,17 @@ async function searchCustomersExact(
   liveBalance = true,
 ): Promise<CustomerSearchRow[]> {
   const country = resolveSearchWorkCountry(workCountry);
-  console.log({ q, country, exact: true });
+  if (process.env.SEARCH_DEBUG === "1") console.log({ q, country, exact: true });
 
   let row = await findExactCustomerRow(q, workCountry, true);
   if (row) {
     const mapped = toSearchRow(row);
-    console.log({ customersFound: 1 });
     logFoundCustomer(mapped);
     return finishSearchRows([mapped], workCountry, liveBalance);
   }
 
   const partial = await findPartialCustomers(q, Math.max(limit, 5), workCountry);
   if (partial.length > 0) {
-    console.log({ customersFound: partial.length, fallback: "contains" });
     logFoundCustomer(partial[0]!);
     return finishSearchRows(partial.slice(0, limit), workCountry, liveBalance);
   }
@@ -263,18 +262,11 @@ async function searchCustomersExact(
   row = await findExactCustomerRow(q, workCountry, false);
   if (row) {
     const mapped = toSearchRow(row);
-    console.log({
-      customersFound: 1,
-      fallback: "cross-country",
-      requestedCountry: country,
-      foundCountry: mapped.countryCode,
-    });
     logFoundCustomer(mapped);
     return finishSearchRows([mapped], workCountry, liveBalance);
   }
 
   const digitHits = await searchByNormalizedCodeDigits(q, limit, workCountry);
-  console.log({ customersFound: digitHits.length, fallback: digitHits.length ? "digits" : "none" });
   if (digitHits[0]) logFoundCustomer(digitHits[0]);
   return finishSearchRows(digitHits.slice(0, limit), workCountry, liveBalance);
 }

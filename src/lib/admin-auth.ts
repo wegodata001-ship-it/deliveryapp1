@@ -115,6 +115,7 @@ export function appUserFromSessionPayload(session: SessionPayload): AppUser {
 }
 
 export function logSessionPayload(session: SessionPayload | null | undefined): void {
+  if (process.env.AUTH_DEBUG !== "1") return;
   if (!session) {
     console.log("[SESSION]", null, null);
     return;
