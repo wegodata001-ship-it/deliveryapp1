@@ -1,7 +1,7 @@
 /**
- * התאמת שער קליטת תשלום לשער ההזמנה.
- * משנה רק את שער הקליטה ואת שווי השקלים בדולר.
- * סכום השקלים, תשלומי דולר, שערי הזמנה ורכישת מט״ח נשארים כמו שהם.
+ * התאמת שער הזמנה לשער קליטת התשלום.
+ * שער הקליטה וסכום הכסף שהתקבל נשארים.
+ * הזמנה שמשולמת במלואה מתעדכנת, ותשלום חלקי מפצל את ההזמנה.
  */
 
 import { projectCustomerNetBalanceUsd } from "@/lib/customer-account-balances-shared";
@@ -12,6 +12,7 @@ import {
   selectPaymentIntakeFxOrders,
 } from "@/lib/payment-intake-fx-detail";
 import { formatPaymentIntakeDollarRate } from "@/lib/payment-intake-dollar-rate";
+import { planOrderRateSplits, type RateSplitPlan } from "@/lib/payment-intake-rate-split";
 import {
   calculateTotals,
   DEFAULT_VAT_RATE,
@@ -25,6 +26,10 @@ export type PaymentRateReconciliationOrder = {
   id: string;
   orderNumber: string | null;
   rate: string;
+  totalUsd?: number;
+  paidUsd?: number;
+  remainingUsd?: number;
+  commissionUsd?: number;
 };
 
 export type PaymentRateReconciliationOrderRow = {
@@ -52,6 +57,7 @@ export type PaymentRateReconciliationPreview = {
   netBalanceBefore: number;
   netBalanceAfter: number | null;
   needsOrderSelection: boolean;
+  plan: RateSplitPlan;
 };
 
 export type PaymentRateReconciliationAudit = {
@@ -140,32 +146,43 @@ export function previewPaymentRateReconciliation(input: {
   });
 
   const mixed = distinctRates.length > 1;
-  const selected =
-    input.selectedOrderId != null
-      ? orders.find((row) => row.orderId === input.selectedOrderId && row.orderRate != null) ?? null
-      : null;
-  const uniformRate = !mixed && distinctRates.length === 1 ? distinctRates[0]! : null;
-  const proposedRate = mixed ? (selected?.orderRate ?? null) : uniformRate;
-  const canReconcile = ilsReceived > 0.001 && intakeRate > 0 && differing.length > 0;
+  const canReconcile = (ilsReceived > 0.001 || usdReceived > 0.001) && intakeRate > 0 && differing.length > 0;
   const mode: PaymentRateReconciliationMode = !canReconcile ? "none" : mixed ? "mixed" : "uniform";
-
-  let usdAfter: number | null = null;
-  let differenceUsd: number | null = null;
-  let netBalanceAfter: number | null = null;
-  if (canReconcile && proposedRate != null && proposedRate > 0) {
-    usdAfter = calculateTotals(input.lines, proposedRate, vatRate).totalUsd;
-    differenceUsd = roundMoney2(usdAfter - usdBefore);
-    const applyAfter = computePaymentIntakeApplyUsd({
-      isExistingPayment: Boolean(input.isExistingPayment),
-      formTotalUsd: usdAfter,
-      savedBaselineTotalUsd: Number(input.savedBaselineTotalUsd) || 0,
-    });
-    netBalanceAfter = projectCustomerNetBalanceUsd({
-      openDebtUsd: input.openDebtUsd,
-      availableCreditUsd: input.availableCreditUsd,
-      applyUsd: applyAfter,
-    });
+  const proposedRate = canReconcile ? intakeRate : null;
+  const allocated = new Map<string, number>();
+  let paymentLeft = usdBefore;
+  for (const order of associated) {
+    if (paymentLeft <= 0.001) break;
+    const remaining = roundMoney2(
+      order.remainingUsd ??
+        Math.max(0, (order.totalUsd ?? input.openDebtUsd) - (order.paidUsd ?? 0)),
+    );
+    const take = roundMoney2(Math.min(paymentLeft, remaining > 0 ? remaining : paymentLeft));
+    if (take <= 0.001) continue;
+    allocated.set(order.id, take);
+    paymentLeft = roundMoney2(paymentLeft - take);
   }
+  const plan = planOrderRateSplits({
+    orders: associated.map((order) => {
+      const totalUsd = roundMoney2(order.totalUsd ?? order.remainingUsd ?? input.openDebtUsd);
+      const paidUsd = roundMoney2(order.paidUsd ?? 0);
+      return {
+        id: order.id,
+        orderNumber: order.orderNumber?.trim() || order.id,
+        totalUsd,
+        paidUsd,
+        remainingUsd: roundMoney2(order.remainingUsd ?? Math.max(0, totalUsd - paidUsd)),
+        commissionUsd: roundMoney2(order.commissionUsd ?? 0),
+        rate: parsePaymentIntakeOrderRate(order.rate) ?? 0,
+      };
+    }),
+    allocatedUsdByOrderId: allocated,
+    paymentRate: intakeRate,
+  });
+
+  const usdAfter = canReconcile ? usdBefore : null;
+  const differenceUsd = canReconcile ? 0 : null;
+  const netBalanceAfter = canReconcile ? netBalanceBefore : null;
 
   return {
     canReconcile,
@@ -175,13 +192,14 @@ export function previewPaymentRateReconciliation(input: {
     usdReceived,
     intakeRate,
     proposedRate,
-    selectedOrderId: selected?.orderId ?? null,
+    selectedOrderId: null,
     usdBefore,
     usdAfter,
     differenceUsd,
     netBalanceBefore,
     netBalanceAfter,
-    needsOrderSelection: mode === "mixed" && proposedRate == null,
+    needsOrderSelection: false,
+    plan,
   };
 }
 
@@ -205,8 +223,8 @@ export function applyPaymentRateReconciliation(input: {
       audit: input.previousAudit ?? null,
     };
   }
-  const adjusted = input.preview.proposedRate;
-  if (!paymentIntakeRatesDiffer(input.preview.intakeRate, adjusted) && input.previousAudit) {
+  const adjusted = input.preview.intakeRate;
+  if (input.previousAudit && input.preview.plan.actions.length === 0) {
     return {
       applied: false,
       dollarRate: formatPaymentIntakeDollarRate(adjusted),

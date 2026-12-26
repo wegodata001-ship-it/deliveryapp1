@@ -108,6 +108,7 @@ import {
   PAYMENT_RATE_RECONCILIATION_ACTION,
   paymentRateReconciliationAuditForSave,
 } from "@/lib/payment-intake-rate-reconciliation";
+import { applyOrderRateSplitPlanInTx } from "@/lib/payment-intake-rate-split-persist";
 import {
   activePaidPaymentWhere,
   ensurePaymentRecordStatusColumns,
@@ -310,6 +311,8 @@ export type PaymentUpdatedSaveInput = {
   existingPaymentId?: string | null;
   /** התאמת שער קליטה לשער הזמנה — נשמרת ביומן רק יחד עם שמירת התשלום */
   rateReconciliation?: import("@/lib/payment-intake-rate-reconciliation").PaymentRateReconciliationAudit | null;
+  /** מזהה אישור התאמת שער — מונע פיצול כפול בניסיון חוזר */
+  rateSplitRequestId?: string | null;
 };
 
 const ALLOC_EPS = 0.02;
@@ -1479,6 +1482,17 @@ export async function savePaymentUpdatedAction(
     await prisma.$transaction(async (tx) => {
       if (existingCapture) {
         await removeCaptureForReplacement(tx, existingCapture);
+      }
+      if (form.rateReconciliation && allocationEntries.length > 0) {
+        const split = await applyOrderRateSplitPlanInTx(tx, {
+          customerId: cid,
+          workCountry: payWorkCountry,
+          paymentRate: rateN,
+          allocationEntries,
+          saveRequestId: form.rateSplitRequestId?.trim() || "",
+          userId: me.id,
+        });
+        allocationEntries = split.allocationEntries;
       }
       if (pendingAutoAdjustChanges.length > 0) {
         for (const affected of pendingAutoAdjustChanges) {

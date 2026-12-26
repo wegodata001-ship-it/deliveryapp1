@@ -1,6 +1,5 @@
 "use client";
 
-import { formatCustomerNetBalanceUsd } from "@/lib/customer-account-balances-shared";
 import { formatMoneyRate, formatUsdDisplay } from "@/lib/money-format";
 import type { PaymentRateReconciliationPreview } from "@/lib/payment-intake-rate-reconciliation";
 
@@ -11,19 +10,20 @@ function moneyIls(n: number): string {
 export function PaymentRateReconciliationModal({
   open,
   preview,
-  onSelectOrder,
   onConfirm,
   onCancel,
 }: {
   open: boolean;
   preview: PaymentRateReconciliationPreview;
-  onSelectOrder: (orderId: string) => void;
+  onSelectOrder?: (orderId: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   if (!open) return null;
   const primary = preview.orders.find((row) => row.differs) ?? preview.orders[0] ?? null;
-  const canConfirm = preview.canReconcile && preview.proposedRate != null && preview.usdAfter != null;
+  const planOrder = preview.plan.orders.find((row) => row.action !== "none") ?? preview.plan.orders[0] ?? null;
+  const canConfirm = preview.canReconcile && preview.plan.actions.length > 0;
+  const splitUsd = preview.plan.actions.reduce((sum, action) => sum + (action.kind === "split" ? action.splitAmountUsd : 0), 0);
 
   return (
     <div className="payment-rate-reconcile-backdrop" role="presentation" onClick={onCancel}>
@@ -43,84 +43,77 @@ export function PaymentRateReconciliationModal({
         </header>
         <dl className="payment-rate-reconcile-modal__grid">
           <div>
-            <dt>מספר הזמנה</dt>
-            <dd dir="ltr">{preview.mode === "mixed" ? "מספר הזמנות" : primary?.orderNumber ?? "—"}</dd>
+            <dt>מספר הזמנה מקורית</dt>
+            <dd dir="ltr">{preview.orders.length > 1 ? "מספר הזמנות" : primary?.orderNumber ?? "—"}</dd>
           </div>
           <div>
-            <dt>שער ההזמנה המקורי</dt>
+            <dt>סכום ההזמנה</dt>
+            <dd dir="ltr">{planOrder ? formatUsdDisplay(planOrder.before.amountUsd) : "—"}</dd>
+          </div>
+          <div>
+            <dt>חוב פתוח</dt>
+            <dd dir="ltr">{planOrder ? formatUsdDisplay(planOrder.before.remainingUsd) : "—"}</dd>
+          </div>
+          <div>
+            <dt>שער הזמנה</dt>
             <dd dir="ltr">{primary?.orderRate != null ? formatMoneyRate(primary.orderRate) : "—"}</dd>
           </div>
           <div>
-            <dt>שער קליטת התשלום הנוכחי</dt>
+            <dt>שער קליטת תשלום</dt>
             <dd dir="ltr">{formatMoneyRate(preview.intakeRate)}</dd>
           </div>
           <div>
-            <dt>סכום השקלים שהתקבל</dt>
-            <dd dir="ltr">{moneyIls(preview.ilsReceived)}</dd>
-          </div>
-          <div>
-            <dt>שווי התשלום בדולר לפני התאמה</dt>
+            <dt>סכום לתשלום</dt>
             <dd dir="ltr">{formatUsdDisplay(preview.usdBefore)}</dd>
           </div>
           <div>
-            <dt>שער מוצע לאחר התאמה</dt>
-            <dd dir="ltr">{preview.proposedRate != null ? formatMoneyRate(preview.proposedRate) : "בחרו הזמנה"}</dd>
-          </div>
-          <div>
-            <dt>שווי התשלום בדולר לאחר התאמה</dt>
-            <dd dir="ltr">{preview.usdAfter != null ? formatUsdDisplay(preview.usdAfter) : "—"}</dd>
-          </div>
-          <div>
-            <dt>הפרש כספי</dt>
-            <dd dir="ltr">{preview.differenceUsd != null ? formatUsdDisplay(preview.differenceUsd) : "—"}</dd>
-          </div>
-          <div>
-            <dt>יתרת הלקוח הצפויה לאחר השינוי</dt>
-            <dd dir="ltr">
-              {preview.netBalanceAfter != null ? formatCustomerNetBalanceUsd(preview.netBalanceAfter) : "—"}
-            </dd>
+            <dt>סכום שמיועד לפיצול</dt>
+            <dd dir="ltr">{formatUsdDisplay(splitUsd)}</dd>
           </div>
         </dl>
-        {preview.orders.length > 0 ? (
-          <div className="payment-rate-reconcile-modal__orders">
-            <table>
-              <thead>
-                <tr>
-                  {preview.mode === "mixed" ? <th>בחירה</th> : null}
-                  <th>הזמנה</th>
-                  <th>שער הזמנה</th>
-                  <th>שער קליטה</th>
-                </tr>
-              </thead>
-              <tbody>
-                {preview.orders.map((row) => (
-                  <tr key={row.orderId}>
-                    {preview.mode === "mixed" ? (
-                      <td>
-                        <input
-                          type="radio"
-                          name="payment-rate-reconcile-order"
-                          checked={preview.selectedOrderId === row.orderId}
-                          onChange={() => onSelectOrder(row.orderId)}
-                          disabled={row.orderRate == null}
-                        />
-                      </td>
-                    ) : null}
+        {preview.plan.message ? <p>{preview.plan.message}</p> : null}
+        <div className="payment-rate-reconcile-modal__orders">
+          <table>
+            <thead>
+              <tr>
+                <th>מצב</th>
+                <th>מספר הזמנה</th>
+                <th>סכום בדולר</th>
+                <th>שער דולר</th>
+                <th>שווי בשקלים</th>
+                <th>סכום לתשלום</th>
+                <th>יתרה</th>
+              </tr>
+            </thead>
+            <tbody>
+              {preview.plan.orders.flatMap((order) => [
+                <tr key={`${order.orderId}-before`}>
+                  <td>לפני</td>
+                  <td dir="ltr">{order.before.orderNumber}</td>
+                  <td dir="ltr">{formatUsdDisplay(order.before.amountUsd)}</td>
+                  <td dir="ltr">{formatMoneyRate(order.before.rate)}</td>
+                  <td dir="ltr">{moneyIls(order.before.ilsValue)}</td>
+                  <td dir="ltr">{formatUsdDisplay(order.before.paymentUsd)}</td>
+                  <td dir="ltr">{formatUsdDisplay(order.before.remainingUsd)}</td>
+                </tr>,
+                ...order.after.map((row) => (
+                  <tr key={`${order.orderId}-${row.orderNumber}-after`}>
+                    <td>אחרי</td>
                     <td dir="ltr">{row.orderNumber}</td>
-                    <td dir="ltr">{row.orderRate != null ? formatMoneyRate(row.orderRate) : "—"}</td>
-                    <td dir="ltr">{formatMoneyRate(row.intakeRate)}</td>
+                    <td dir="ltr">{formatUsdDisplay(row.amountUsd)}</td>
+                    <td dir="ltr">{formatMoneyRate(row.rate)}</td>
+                    <td dir="ltr">{moneyIls(row.ilsValue)}</td>
+                    <td dir="ltr">{formatUsdDisplay(row.paymentUsd)}</td>
+                    <td dir="ltr">{formatUsdDisplay(row.remainingUsd)}</td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            {preview.mode === "mixed" ? (
-              <p>לכל הזמנה שער נפרד. יש לבחור שער הזמנה לפני האישור.</p>
-            ) : null}
-          </div>
-        ) : null}
+                )),
+              ])}
+            </tbody>
+          </table>
+        </div>
         <footer className="payment-rate-reconcile-modal__actions">
           <button type="button" className="payment-rate-reconcile-modal__confirm" disabled={!canConfirm} onClick={onConfirm}>
-            אשר התאמת שער
+            אשר התאמה ופיצול
           </button>
           <button type="button" className="payment-rate-reconcile-modal__cancel" onClick={onCancel}>
             ביטול

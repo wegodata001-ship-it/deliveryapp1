@@ -308,8 +308,15 @@ model Order {
   editUnlockedUntil     DateTime?
   editUnlockedFor       User?              @relation("OrderEditUnlockFor", fields: [editUnlockedForUserId], references: [id])
   editRequests          OrderEditRequest[]
+  /** הזמנת המקור של פיצול פיננסי להתאמת שער. ריק בהזמנה המסחרית. */
+  rateSplitRootOrderId  String?
+  rateSplitRoot         Order?   @relation("OrderRateSplits", fields: [rateSplitRootOrderId], references: [id], onDelete: Restrict)
+  rateSplitChildren     Order[]  @relation("OrderRateSplits")
+  rateSplitSequence     Int?
+  rateSplitReason       String?
 
   @@index([oldOrderNumber])
+  @@index([rateSplitRootOrderId])
   @@index([externalOrderId])
   @@index([weekCode])
   @@index([orderDate])

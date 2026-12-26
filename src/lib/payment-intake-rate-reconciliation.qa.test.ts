@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { projectCustomerNetBalanceUsd } from "@/lib/customer-account-balances-shared";
 import {
   applyPaymentRateReconciliation,
   paymentRateReconciliationAuditForSave,
   previewPaymentRateReconciliation,
 } from "@/lib/payment-intake-rate-reconciliation";
-import { realizedFxFromAllocatedIls } from "@/lib/realized-fx-difference";
 import { calculateTotals, type PaymentLine } from "@/lib/payment-updated";
 
 function ilsLine(amount: number, extra?: Partial<PaymentLine>): PaymentLine {
@@ -22,70 +20,74 @@ function ilsLine(amount: number, extra?: Partial<PaymentLine>): PaymentLine {
   };
 }
 
-function order(id: string, rate: string, orderNumber = id) {
-  return { id, orderNumber, rate };
+function order(
+  id: string,
+  rate: string,
+  orderNumber = id,
+  extra?: { totalUsd?: number; paidUsd?: number; remainingUsd?: number; commissionUsd?: number },
+) {
+  return { id, orderNumber, rate, ...extra };
 }
 
 describe("payment intake rate reconciliation", () => {
-  it("TEST 01: 3500 ILS at 3.60 leaves 27.78 debt, then 3.50 balances to zero", () => {
+  it("keeps the payment rate and splits a partial shekel payment", () => {
     const lines = [ilsLine(3500)];
-    const before = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000", "TR-1")],
+    const preview = previewPaymentRateReconciliation({
+      orders: [order("o1", "3.5000", "TR-1", { totalUsd: 1000, remainingUsd: 1000 })],
       includedIds: ["o1"],
       lines,
       intakeRate: 3.6,
       openDebtUsd: 1000,
       availableCreditUsd: 0,
     });
-    assert.equal(before.usdBefore, 972.22);
-    assert.equal(before.netBalanceBefore, -27.78);
-    assert.equal(before.proposedRate, 3.5);
-    assert.equal(before.usdAfter, 1000);
-    assert.equal(before.netBalanceAfter, 0);
-    const applied = applyPaymentRateReconciliation({
-      preview: before,
-      lines,
-      countryCode: "TR",
-    });
+    assert.equal(preview.usdBefore, 972.22);
+    assert.equal(preview.proposedRate, 3.6);
+    assert.equal(preview.usdAfter, 972.22);
+    assert.equal(preview.plan.requiresSplit, true);
+    assert.equal(preview.plan.orders[0]?.after[1]?.amountUsd, 972.22);
+    assert.equal(preview.plan.orders[0]?.after[1]?.rate, 3.6);
+    assert.equal(preview.plan.totalUsdAfter, 1000);
+    const applied = applyPaymentRateReconciliation({ preview, lines, countryCode: "TR" });
     assert.equal(applied.applied, true);
-    assert.equal(applied.dollarRate, "3.5000");
+    assert.equal(applied.dollarRate, "3.6000");
     assert.equal(applied.lines[0]?.ilsAmount, 3500);
-    assert.equal(calculateTotals(applied.lines, 3.5).totalUsd, 1000);
+    assert.equal(calculateTotals(applied.lines, 3.6).totalUsd, 972.22);
   });
 
-  it("TEST 02: a partial payment recalculates only the received shekels", () => {
+  it("TEST 01: a full payment updates the order rate and does not split", () => {
     const preview = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000")],
+      orders: [order("o1", "3.6000", "TR-1", { totalUsd: 1000, remainingUsd: 1000 })],
       includedIds: ["o1"],
-      lines: [ilsLine(1750)],
-      intakeRate: 3.6,
+      lines: [ilsLine(3800)],
+      intakeRate: 3.8,
       openDebtUsd: 1000,
       availableCreditUsd: 0,
     });
-    assert.equal(preview.ilsReceived, 1750);
-    assert.equal(preview.usdBefore, 486.11);
-    assert.equal(preview.usdAfter, 500);
-    assert.equal(preview.netBalanceAfter, -500);
+    assert.equal(preview.usdBefore, 1000);
+    assert.equal(preview.plan.requiresSplit, false);
+    assert.equal(preview.plan.actions[0]?.kind, "update-rate");
+    assert.equal(preview.plan.orders[0]?.after[0]?.rate, 3.8);
+    assert.equal(preview.plan.orders[0]?.after[0]?.ilsValue, 3800);
   });
 
-  it("TEST 03: an overpayment becomes credit after the rate is aligned", () => {
+  it("TEST 02: 2500 dollars at 3.80 split a 5000 order", () => {
     const preview = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000")],
+      orders: [order("o1", "3.6000", "TR-1", { totalUsd: 5000, remainingUsd: 5000 })],
       includedIds: ["o1"],
-      lines: [ilsLine(4000)],
-      intakeRate: 3.6,
-      openDebtUsd: 1000,
+      lines: [ilsLine(9500)],
+      intakeRate: 3.8,
+      openDebtUsd: 5000,
       availableCreditUsd: 0,
     });
-    assert.equal(preview.usdAfter, 1142.86);
-    assert.equal(preview.netBalanceAfter, 142.86);
-    assert.equal(
-      projectCustomerNetBalanceUsd({ openDebtUsd: 1000, availableCreditUsd: 0, applyUsd: 1142.86 }),
-      142.86,
-    );
+    assert.equal(preview.usdBefore, 2500);
+    assert.equal(preview.plan.orders[0]?.after[0]?.amountUsd, 2500);
+    assert.equal(preview.plan.orders[0]?.after[0]?.rate, 3.6);
+    assert.equal(preview.plan.orders[0]?.after[1]?.orderNumber, "TR-1-1");
+    assert.equal(preview.plan.orders[0]?.after[1]?.amountUsd, 2500);
+    assert.equal(preview.plan.totalUsdAfter, 5000);
   });
 
-  it("TEST 04: a combined USD and ILS payment keeps the dollar amount", () => {
+  it("TEST 04: a combined USD and ILS payment keeps both received amounts", () => {
     const lines: PaymentLine[] = [
       {
         id: "mix",
@@ -97,7 +99,7 @@ describe("payment intake rate reconciliation", () => {
       },
     ];
     const preview = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000")],
+      orders: [order("o1", "3.5000", "TR-1", { totalUsd: 1200, remainingUsd: 1200 })],
       includedIds: ["o1"],
       lines,
       intakeRate: 3.6,
@@ -107,76 +109,35 @@ describe("payment intake rate reconciliation", () => {
     assert.equal(preview.usdReceived, 200);
     assert.equal(preview.ilsReceived, 3500);
     assert.equal(preview.usdBefore, 1172.22);
-    assert.equal(preview.usdAfter, 1200);
     const applied = applyPaymentRateReconciliation({ preview, lines, countryCode: "TR" });
+    assert.equal(applied.dollarRate, "3.6000");
     assert.equal(applied.lines[0]?.usdAmount, 200);
     assert.equal(applied.lines[0]?.ilsAmount, 3500);
   });
 
-  it("TEST 05: different order rates stay separate and are not applied automatically", () => {
+  it("TEST 07: FIFO plans each differing order without changing the payment rate", () => {
     const preview = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000", "TR-1"), order("o2", "3.7000", "TR-2")],
+      orders: [
+        order("o1", "3.5000", "TR-1", { totalUsd: 500, remainingUsd: 500 }),
+        order("o2", "3.7000", "TR-2", { totalUsd: 500, remainingUsd: 500 }),
+      ],
       includedIds: ["o1", "o2"],
-      lines: [ilsLine(3500)],
+      lines: [ilsLine(3600)],
       intakeRate: 3.6,
       openDebtUsd: 1000,
       availableCreditUsd: 0,
     });
-    assert.equal(preview.mode, "mixed");
-    assert.equal(preview.needsOrderSelection, true);
-    assert.equal(preview.proposedRate, null);
-    assert.equal(preview.orders[0]?.orderRate, 3.5);
-    assert.equal(preview.orders[1]?.orderRate, 3.7);
-    const selected = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000", "TR-1"), order("o2", "3.7000", "TR-2")],
-      includedIds: ["o1", "o2"],
-      lines: [ilsLine(3500)],
-      intakeRate: 3.6,
-      selectedOrderId: "o2",
-      openDebtUsd: 1000,
-      availableCreditUsd: 0,
-    });
-    assert.equal(selected.proposedRate, 3.7);
-    assert.equal(selected.needsOrderSelection, false);
+    assert.equal(preview.proposedRate, 3.6);
+    assert.equal(preview.needsOrderSelection, false);
+    assert.equal(preview.plan.orders[0]?.action, "update-rate");
+    assert.equal(preview.plan.orders[1]?.action, "update-rate");
   });
 
-  it("TEST 06: confirming the same reconciliation again does not duplicate the change", () => {
-    const lines = [ilsLine(3500)];
-    const firstPreview = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000")],
-      includedIds: ["o1"],
-      lines,
-      intakeRate: 3.6,
-      openDebtUsd: 1000,
-      availableCreditUsd: 0,
-    });
-    const first = applyPaymentRateReconciliation({ preview: firstPreview, lines, countryCode: "TR" });
-    const secondPreview = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000")],
-      includedIds: ["o1"],
-      lines: first.lines,
-      intakeRate: 3.5,
-      openDebtUsd: 1000,
-      availableCreditUsd: 0,
-    });
-    assert.equal(secondPreview.canReconcile, false);
-    const second = applyPaymentRateReconciliation({
-      preview: secondPreview,
-      lines: first.lines,
-      previousAudit: first.audit,
-      countryCode: "TR",
-    });
-    assert.equal(second.applied, false);
-    assert.equal(second.audit?.originalIntakeRate, 3.6);
-    assert.equal(second.audit?.adjustedIntakeRate, 3.5);
-    assert.equal(second.dollarRate, "3.5000");
-  });
-
-  it("TEST 07: cancelling leaves the capture rate and amounts unchanged", () => {
+  it("TEST 12: cancelling leaves the capture rate and amounts unchanged", () => {
     const lines = [ilsLine(3500)];
     const snapshot = JSON.stringify(lines);
     previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000")],
+      orders: [order("o1", "3.5000", "TR-1", { totalUsd: 1000, remainingUsd: 1000 })],
       includedIds: ["o1"],
       lines,
       intakeRate: 3.6,
@@ -187,82 +148,33 @@ describe("payment intake rate reconciliation", () => {
     assert.equal(calculateTotals(lines, 3.6).totalUsd, 972.22);
   });
 
-  it("TEST 08: save keeps the adjusted intake rate and the original shekel amount", () => {
-    const lines = [ilsLine(3500)];
-    const preview = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000")],
+  it("TEST 14: confirming the same reconciliation again keeps the payment rate", () => {
+    const lines = [ilsLine(3800)];
+    const firstPreview = previewPaymentRateReconciliation({
+      orders: [order("o1", "3.6000", "TR-1", { totalUsd: 1000, remainingUsd: 1000 })],
       includedIds: ["o1"],
       lines,
-      intakeRate: 3.6,
+      intakeRate: 3.8,
       openDebtUsd: 1000,
       availableCreditUsd: 0,
     });
-    const applied = applyPaymentRateReconciliation({ preview, lines, countryCode: "TR" });
+    const first = applyPaymentRateReconciliation({ preview: firstPreview, lines, countryCode: "TR" });
     const saved = paymentRateReconciliationAuditForSave({
-      audit: applied.audit,
-      savedRate: 3.5,
+      audit: first.audit,
+      savedRate: 3.8,
       savedPaymentUsd: 1000,
     });
-    assert.equal(applied.dollarRate, "3.5000");
-    assert.equal(saved?.adjustedIntakeRate, 3.5);
-    assert.equal(saved?.ilsReceived, 3500);
+    assert.equal(first.dollarRate, "3.8000");
+    assert.equal(saved?.adjustedIntakeRate, 3.8);
+    assert.equal(saved?.ilsReceived, 3800);
+    assert.equal(saved?.countryCode, "TR");
   });
 
-  it("TEST 09: the audit keeps original rate, adjusted rate, order rate, amounts, and country", () => {
+  it("does not reconcile when every order rate already matches the payment rate", () => {
     const preview = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000", "TR-1")],
+      orders: [order("o1", "3.6000", "TR-1", { totalUsd: 1000, remainingUsd: 1000 })],
       includedIds: ["o1"],
-      lines: [ilsLine(3500)],
-      intakeRate: 3.6,
-      openDebtUsd: 1000,
-      availableCreditUsd: 0,
-    });
-    const applied = applyPaymentRateReconciliation({
-      preview,
-      lines: [ilsLine(3500)],
-      countryCode: "CN",
-    });
-    assert.equal(applied.audit?.originalIntakeRate, 3.6);
-    assert.equal(applied.audit?.adjustedIntakeRate, 3.5);
-    assert.equal(applied.audit?.orderRates[0]?.orderRate, 3.5);
-    assert.equal(applied.audit?.originalPaymentUsd, 972.22);
-    assert.equal(applied.audit?.adjustedPaymentUsd, 1000);
-    assert.equal(applied.audit?.differenceBeforeUsd, 27.78);
-    assert.equal(applied.audit?.differenceAfterUsd, 0);
-    assert.equal(applied.audit?.countryCode, "CN");
-  });
-
-  it("TEST 10: realized FX purchase profit uses the adjusted payment rate", () => {
-    const before = realizedFxFromAllocatedIls(3500, 3.6, 3.2);
-    const after = realizedFxFromAllocatedIls(3500, 3.5, 3.2);
-    assert.equal(before.referenceUsd, 972.22);
-    assert.equal(after.referenceUsd, 1000);
-    assert.notEqual(before.differenceUsd, after.differenceUsd);
-    const preview = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000")],
-      includedIds: ["o1"],
-      lines: [ilsLine(3500)],
-      intakeRate: 3.6,
-      openDebtUsd: 1000,
-      availableCreditUsd: 0,
-    });
-    assert.equal(preview.usdAfter, after.referenceUsd);
-  });
-
-  it("does not reconcile a dollar-only payment", () => {
-    const preview = previewPaymentRateReconciliation({
-      orders: [order("o1", "3.5000")],
-      includedIds: ["o1"],
-      lines: [
-        {
-          id: "usd",
-          vatMode: "EXEMPT",
-          usdAmount: 1000,
-          ilsAmount: "",
-          usdPaymentMethod: "CASH",
-          ilsPaymentMethod: "CASH",
-        },
-      ],
+      lines: [ilsLine(3600)],
       intakeRate: 3.6,
       openDebtUsd: 1000,
       availableCreditUsd: 0,

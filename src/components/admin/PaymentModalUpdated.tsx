@@ -747,6 +747,7 @@ export function PaymentModalUpdated({
   const [rateReconcileOpen, setRateReconcileOpen] = useState(false);
   const [rateReconcileOrderId, setRateReconcileOrderId] = useState<string | null>(null);
   const [rateReconciliationAudit, setRateReconciliationAudit] = useState<PaymentRateReconciliationAudit | null>(null);
+  const [rateSplitRequestId, setRateSplitRequestId] = useState("");
   const [paymentCardOpenIds, setPaymentCardOpenIds] = useState<Record<string, boolean>>({});
   /** רענון מקור ההזמנות המשותף (טבלה ראשית + חלון מתוכננים) */
   const [sharedOrdersRefreshing, setSharedOrdersRefreshing] = useState(false);
@@ -1498,7 +1499,15 @@ export function PaymentModalUpdated({
   const rateReconcilePreview = useMemo(
     () =>
       previewPaymentRateReconciliation({
-        orders,
+        orders: orders.map((order) => ({
+          id: order.id,
+          orderNumber: order.orderNumber,
+          rate: String(order.rate ?? ""),
+          totalUsd: Number(order.totalAmountUsd) || 0,
+          paidUsd: Number(order.dbPaidUsd) || 0,
+          remainingUsd: Number(order.dbRemainingUsd) || 0,
+          commissionUsd: Number(order.commissionUsd) || 0,
+        })),
         includedIds,
         allocatedOrderIds: isExistingPayment
           ? (loadedPayment.orderAllocations ?? []).map((row) => row.orderId)
@@ -3327,6 +3336,7 @@ export function PaymentModalUpdated({
       autoAdjustIntents: options?.autoAdjustIntents ?? null,
       existingPaymentId: isExistingPayment ? savedCapturePaymentId : null,
       rateReconciliation: rateReconciliationAudit,
+      rateSplitRequestId: rateSplitRequestId || null,
     });
     } catch (error) {
       saveLockRef.current = false;
@@ -5358,11 +5368,14 @@ export function PaymentModalUpdated({
                       setRateReconcileOpen(false);
                       return;
                     }
-                    dollarRateTouchedRef.current = true;
-                    setDollarRate(applied.dollarRate);
                     setRateReconciliationAudit(applied.audit);
+                    setRateSplitRequestId((current) => current || crypto.randomUUID());
                     setRateReconcileOpen(false);
-                    onToast("שער קליטת התשלום הותאם לשער ההזמנה");
+                    onToast(
+                      rateReconcilePreview.plan.requiresSplit
+                        ? "ההתאמה אושרה. הפיצול יישמר יחד עם התשלום."
+                        : "ההתאמה אושרה. שער ההזמנה יעודכן יחד עם שמירת התשלום.",
+                    );
                   }}
                 />
 
