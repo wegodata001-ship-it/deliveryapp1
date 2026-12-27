@@ -8,6 +8,7 @@ import {
 } from "@/lib/kpi-cache-tags";
 import { invalidateReportsDashboardCache } from "@/lib/reports-dashboard-cache";
 import { invalidateFxDifferenceReportCache } from "@/lib/fx-difference-report-cache";
+import { invalidateOrdersListDataCache } from "@/lib/orders-list-data";
 
 /** Server-only — אל תייבא מרכיבי client */
 export function revalidateAllKpiCaches(): void {
@@ -18,4 +19,5 @@ export function revalidateAllKpiCaches(): void {
   revalidateTag(CUSTOMERS_SOURCE_KPIS_TAG_EXPORT);
   invalidateReportsDashboardCache();
   invalidateFxDifferenceReportCache();
+  invalidateOrdersListDataCache();
 }

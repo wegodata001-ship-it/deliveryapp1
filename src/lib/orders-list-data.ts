@@ -12,7 +12,6 @@ import { formatLocalYmd, parseOrdersListDateFilterFromSearchParams } from "@/lib
 import { buildOrdersListWhereFromSearchParams } from "@/app/admin/orders/orders-list-where";
 import { normalizeOrderSourceCountry, orderCountryLabel } from "@/lib/order-countries";
 import { formatMoneyAmount } from "@/lib/money-format";
-import { ensureOrderCompletionColumnOnce } from "@/lib/order-completion";
 import {
   computeOrderLedgerView,
 } from "@/lib/order-remaining-debt";
@@ -275,7 +274,6 @@ export async function fetchOrdersListPageData(
 ): Promise<OrdersListPageData> {
   logDbEnvDiagnostics("server /admin/orders fetchOrdersListPageData");
   const perfT0 = Date.now();
-  await ensureOrderCompletionColumnOnce();
   let ordersQueryMs = 0;
   let ordersCountMs = 0;
   let statsMs = 0;
@@ -482,8 +480,7 @@ export async function fetchOrdersListPageData(
 
   const editTake = Math.min(Math.max(pageOrderIds.length, 1) * 4, 400);
   const ids = rows.map((r) => r.id);
-  const summaryIds = summaryLean.map((r) => r.id);
-  const paymentIds = summaryIds.length > 0 ? summaryIds : ids;
+  const hasFilteredOrders = summaryLean.length > 0 || ids.length > 0;
   const [editRequests, paySums, collectibleRemainingByOrderId, commissionFees] = await Promise.all([
     pageOrderIds.length > 0
       ? cachedTimed(
@@ -506,7 +503,7 @@ export async function fetchOrdersListPageData(
           },
         )
       : Promise.resolve({ pendingRows: [], recentRequests: [] }),
-    paymentIds.length > 0
+    hasFilteredOrders
       ? cachedTimed(
           "ordersPaymentSumsStore",
           ordersPaymentSumsStore,
@@ -516,7 +513,7 @@ export async function fetchOrdersListPageData(
             (await groupByActivePayments(
               "orderId",
               {
-                orderId: { in: paymentIds },
+                order: listWhere,
                 amountUsd: { not: null },
                 NOT: { businessType: { in: ["ADJUSTMENT_FEE", "CUSTOMER_CREDIT"] } },
               },

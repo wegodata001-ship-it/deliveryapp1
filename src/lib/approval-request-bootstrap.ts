@@ -1,9 +1,11 @@
 import { prisma } from "@/lib/prisma";
 import { ensureOnce } from "@/lib/ensure-tables-once";
+import { pgTableExists } from "@/lib/pg-catalog";
 
 /** DDL חד-פעמי לבקשות אישור (ביטול חשבונית וכו׳) */
 export async function ensureApprovalRequestTablesOnce(): Promise<void> {
   await ensureOnce("approval-request-tables", async () => {
+    if (await pgTableExists("ApprovalRequest")) return;
     await prisma.$executeRaw`
       DO $$
       BEGIN

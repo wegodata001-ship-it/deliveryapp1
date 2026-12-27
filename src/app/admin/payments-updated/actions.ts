@@ -108,7 +108,10 @@ import {
   PAYMENT_RATE_RECONCILIATION_ACTION,
   paymentRateReconciliationAuditForSave,
 } from "@/lib/payment-intake-rate-reconciliation";
-import { applyOrderRateSplitPlanInTx } from "@/lib/payment-intake-rate-split-persist";
+import {
+  applyOrderRateSplitPlanInTx,
+  syncOrderBreakdownFromPaymentsInTx,
+} from "@/lib/payment-intake-rate-split-persist";
 import {
   activePaidPaymentWhere,
   ensurePaymentRecordStatusColumns,
@@ -1386,18 +1389,19 @@ export async function savePaymentUpdatedAction(
 
   const allocOrderIds = [...new Set(allocationEntries.map(([id]) => id))];
   const closureBefore = allocOrderIds.length > 0 ? await loadOrderClosureSnapshot(allocOrderIds) : [];
+  const allocOrderSelect = {
+    id: true,
+    orderNumber: true,
+    paymentMethod: true,
+    countryCode: true,
+    paymentBreakdown: { select: { paymentMethod: true } },
+  } as const;
   const allocOrdersById = new Map(
     (
       allocOrderIds.length > 0
         ? await prisma.order.findMany({
             where: { id: { in: allocOrderIds }, customerId: cid, deletedAt: null, countryCode: payWorkCountry },
-            select: {
-              id: true,
-              orderNumber: true,
-              paymentMethod: true,
-              countryCode: true,
-              paymentBreakdown: { select: { paymentMethod: true } },
-            },
+            select: allocOrderSelect,
           })
         : []
     ).map((o) => [o.id, o] as const),
@@ -1483,7 +1487,9 @@ export async function savePaymentUpdatedAction(
       if (existingCapture) {
         await removeCaptureForReplacement(tx, existingCapture);
       }
+      let rateSplitSyncOrderIds: string[] = [];
       if (form.rateReconciliation && allocationEntries.length > 0) {
+        const preSplitOrderIds = allocationEntries.map(([id]) => id);
         const split = await applyOrderRateSplitPlanInTx(tx, {
           customerId: cid,
           workCountry: payWorkCountry,
@@ -1493,6 +1499,28 @@ export async function savePaymentUpdatedAction(
           userId: me.id,
         });
         allocationEntries = split.allocationEntries;
+        rateSplitSyncOrderIds = [
+          ...new Set([
+            ...preSplitOrderIds,
+            ...allocationEntries.map(([id]) => id),
+            ...split.plan.actions.map((action) => action.orderId),
+          ]),
+        ];
+        const splitOrderIds = [...new Set(allocationEntries.map(([id]) => id))];
+        const splitOrders =
+          splitOrderIds.length > 0
+            ? await tx.order.findMany({
+                where: {
+                  id: { in: splitOrderIds },
+                  customerId: cid,
+                  deletedAt: null,
+                  countryCode: payWorkCountry,
+                },
+                select: allocOrderSelect,
+              })
+            : [];
+        allocOrdersById.clear();
+        for (const order of splitOrders) allocOrdersById.set(order.id, order);
       }
       if (pendingAutoAdjustChanges.length > 0) {
         for (const affected of pendingAutoAdjustChanges) {
@@ -2057,6 +2085,10 @@ export async function savePaymentUpdatedAction(
             } as Prisma.InputJsonValue,
           });
         }
+      }
+
+      if (rateSplitSyncOrderIds.length > 0) {
+        await syncOrderBreakdownFromPaymentsInTx(tx, rateSplitSyncOrderIds, payWorkCountry);
       }
 
       if (commissionResetOrdersPrefetch.length > 0) {

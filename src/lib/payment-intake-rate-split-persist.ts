@@ -17,6 +17,98 @@ import { roundMoney2 } from "@/lib/payment-updated";
 
 type Tx = Prisma.TransactionClient;
 
+export async function syncOrderBreakdownFromPaymentsInTx(
+  tx: Tx,
+  orderIds: string[],
+  countryCode: string,
+): Promise<void> {
+  const ids = [...new Set(orderIds.filter(Boolean))];
+  if (ids.length === 0) return;
+  const scope = requireExplicitCountryScope(countryCode);
+  const orders = await tx.order.findMany({
+    where: { id: { in: ids }, deletedAt: null, countryCode: scope.workCountry },
+    select: {
+      id: true,
+      totalUsd: true,
+      totalIls: true,
+      totalIlsWithVat: true,
+      paymentMethod: true,
+      paymentBreakdown: {
+        select: {
+          id: true,
+          paymentMethod: true,
+          amount: true,
+          currency: true,
+          paidAmount: true,
+        },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+  });
+  const paidRows = await tx.payment.groupBy({
+    by: ["orderId"],
+    where: { orderId: { in: ids }, ...activePaidPaymentWhere },
+    _sum: { amountUsd: true },
+  });
+  const paidByOrder = new Map(paidRows.map((row) => [row.orderId ?? "", Number(row._sum.amountUsd ?? 0)]));
+
+  for (const order of orders) {
+    const totalUsd = roundMoney2(Number(order.totalUsd ?? 0));
+    const paidUsd = roundMoney2(Math.max(0, paidByOrder.get(order.id) ?? 0));
+    const lines = order.paymentBreakdown;
+    if (lines.length === 0) {
+      const paid = Math.min(totalUsd, paidUsd);
+      await tx.orderPaymentBreakdown.create({
+        data: {
+          orderId: order.id,
+          paymentMethod: order.paymentMethod || "CASH",
+          amount: dec(totalUsd),
+          currency: "USD",
+          paidAmount: dec(paid),
+          remainingAmount: dec(Math.max(0, totalUsd - paid)),
+        },
+      });
+      continue;
+    }
+    if (lines.length === 1) {
+      const line = lines[0]!;
+      const currency = line.currency?.toUpperCase() === "ILS" ? "ILS" : "USD";
+      const amount =
+        currency === "ILS"
+          ? roundMoney2(Number(order.totalIlsWithVat ?? order.totalIls ?? line.amount ?? 0))
+          : totalUsd;
+      const paid =
+        currency === "ILS"
+          ? Math.min(amount, roundMoney2(Number(line.paidAmount ?? 0)))
+          : Math.min(amount, paidUsd);
+      await tx.orderPaymentBreakdown.update({
+        where: { id: line.id },
+        data: {
+          amount: dec(amount),
+          paidAmount: dec(paid),
+          remainingAmount: dec(Math.max(0, amount - paid)),
+        },
+      });
+      continue;
+    }
+    let remainingPaidUsd = paidUsd;
+    for (const line of lines) {
+      const currency = line.currency?.toUpperCase() === "ILS" ? "ILS" : "USD";
+      const amount = roundMoney2(Number(line.amount ?? 0));
+      if (currency !== "USD") continue;
+      const paid = Math.min(amount, remainingPaidUsd);
+      remainingPaidUsd = roundMoney2(Math.max(0, remainingPaidUsd - paid));
+      await tx.orderPaymentBreakdown.update({
+        where: { id: line.id },
+        data: {
+          paidAmount: dec(paid),
+          remainingAmount: dec(Math.max(0, amount - paid)),
+        },
+      });
+    }
+  }
+}
+
 function dec(value: number, places = 4): Prisma.Decimal {
   return new Prisma.Decimal(roundMoney2(value).toFixed(places));
 }
@@ -120,6 +212,7 @@ export async function applyOrderRateSplitPlanInTx(
   });
 
   const nextAllocation = new Map(input.allocationEntries);
+  const createdSplitIds: string[] = [];
   for (const action of plan.actions) {
     if (action.kind === "update-rate") {
       const source = rows.find((row) => row.id === action.orderId);
@@ -131,6 +224,7 @@ export async function applyOrderRateSplitPlanInTx(
       continue;
     }
     const createdId = await createSplitOrder(tx, action, rows.find((row) => row.id === action.orderId), scope.workCountry);
+    createdSplitIds.push(createdId);
     const current = nextAllocation.get(action.orderId) ?? 0;
     const moved = roundMoney2(Math.min(current, action.splitAmountUsd));
     nextAllocation.set(action.orderId, roundMoney2(Math.max(0, current - moved)));
@@ -138,6 +232,15 @@ export async function applyOrderRateSplitPlanInTx(
   }
 
   const allocationEntries = [...nextAllocation.entries()].filter(([, amount]) => amount > 0.001);
+  const splitSyncIds = [
+    ...orderIds,
+    ...createdSplitIds,
+    ...allocationEntries.map(([id]) => id),
+    ...plan.actions.map((action) => action.orderId),
+  ];
+  if (plan.actions.length > 0) {
+    await syncOrderBreakdownFromPaymentsInTx(tx, splitSyncIds, scope.workCountry);
+  }
   if (plan.actions.length > 0) {
     await tx.auditLog.create({
       data: {

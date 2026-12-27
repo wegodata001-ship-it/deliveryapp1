@@ -4,6 +4,10 @@ import { unstable_noStore as noStore } from "next/cache";
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@prisma/client";
 import { fetchOrdersListPageData } from "@/lib/orders-list-data";
+import {
+  logOrdersListLoadFailure,
+  publicOrdersListLoadError,
+} from "@/lib/orders-list-load-error";
 import { requireRoutePermission } from "@/lib/route-access";
 import { isAdminUser } from "@/lib/admin-auth";
 import { ensureOrderCompletionColumnOnce } from "@/lib/order-completion";
@@ -15,8 +19,14 @@ export async function refreshOrdersListAction(
   sp: Record<string, string | string[] | undefined>,
 ) {
   noStore();
-  const me = await requireRoutePermission(["view_orders"]);
-  return fetchOrdersListPageData(sp, me, { bypassCache: true, refreshStats: true });
+  try {
+    const me = await requireRoutePermission(["view_orders"]);
+    const data = await fetchOrdersListPageData(sp, me, { bypassCache: true, refreshStats: true });
+    return { ok: true as const, data };
+  } catch (err) {
+    logOrdersListLoadFailure("refreshOrdersListAction failed", err);
+    return { ok: false as const, error: publicOrdersListLoadError(err) };
+  }
 }
 
 export async function updateOrderCompletedFlagAction(

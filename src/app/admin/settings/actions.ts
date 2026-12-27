@@ -252,6 +252,8 @@ export async function saveAdminSettingsAction(input: AdminSettingsPayload): Prom
 
   invalidateCaptureHotPathCache();
   revalidateTag(FINANCIAL_LAYOUT_CACHE_TAG);
+  const { invalidateOrdersListDataCache } = await import("@/lib/orders-list-data");
+  invalidateOrdersListDataCache();
   revalidatePath("/admin", "layout");
   revalidatePath("/admin");
   revalidatePath("/admin/settings");

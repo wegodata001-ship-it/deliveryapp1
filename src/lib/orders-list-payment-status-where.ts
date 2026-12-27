@@ -41,13 +41,12 @@ export async function resolveOrderIdsForPaymentStatusFilter(
   });
   if (orders.length === 0) return [];
 
-  const ids = orders.map((o) => o.id);
   const paySums =
-    ids.length > 0
+    orders.length > 0
       ? ((await groupByActivePayments(
           "orderId",
           {
-            orderId: { in: ids },
+            order: baseWhere,
             amountUsd: { not: null },
             NOT: { businessType: { in: ["ADJUSTMENT_FEE", "CUSTOMER_CREDIT"] } },
           },

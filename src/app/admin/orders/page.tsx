@@ -1,6 +1,10 @@
 import { OrdersListShell } from "@/components/admin/OrdersListShell";
 import { isAdminUser, userHasAnyPermission } from "@/lib/admin-auth";
 import { fetchOrdersListPageData } from "@/lib/orders-list-data";
+import {
+  logOrdersListLoadFailure,
+  publicOrdersListLoadError,
+} from "@/lib/orders-list-load-error";
 import { readMultiParam } from "@/lib/orders-list-filter-params";
 import { perfEnabled } from "@/lib/perf-log";
 import { requireRoutePermission } from "@/lib/route-access";
@@ -43,6 +47,7 @@ export default async function OrdersListPage({
   };
   let resultSummary: Awaited<ReturnType<typeof fetchOrdersListPageData>>["resultSummary"] = null;
   let loadError: string | null = null;
+  let loadFailed = false;
 
   try {
     const data = await fetchOrdersListPageData(sp, me);
@@ -54,16 +59,17 @@ export default async function OrdersListPage({
     pagination = data.pagination;
     resultSummary = data.resultSummary;
   } catch (err) {
-    loadError = err instanceof Error ? err.message : "שגיאה בטעינת רשימת ההזמנות";
-    console.error("[orders-list] fetchOrdersListPageData failed", err);
+    loadFailed = true;
+    loadError = publicOrdersListLoadError(err);
+    logOrdersListLoadFailure("fetchOrdersListPageData failed", err);
     statusSummary = {
-      all: { count: "0", totalUsd: "0.00" },
-      open: { count: "0", totalUsd: "0.00" },
-      inProgress: { count: "0", totalUsd: "0.00" },
-      completed: { count: "0", totalUsd: "0.00" },
-      cancelled: { count: "0", totalUsd: "0.00" },
-      debtWithdrawal: { count: "0", totalUsd: "0.00" },
-      operationalCompleted: { count: "0", totalUsd: "0.00" },
+      all: { count: "—", totalUsd: "—" },
+      open: { count: "—", totalUsd: "—" },
+      inProgress: { count: "—", totalUsd: "—" },
+      completed: { count: "—", totalUsd: "—" },
+      cancelled: { count: "—", totalUsd: "—" },
+      debtWithdrawal: { count: "—", totalUsd: "—" },
+      operationalCompleted: { count: "—", totalUsd: "—" },
     };
   }
   const fetchMs = Date.now() - fetchT0;
@@ -110,6 +116,7 @@ export default async function OrdersListPage({
         canReceivePayments={canReceivePayments}
         canViewCustomerCard={canViewCustomerCard}
         loadError={loadError}
+        loadFailed={loadFailed}
         dateRange={range}
         paymentLocationOptions={paymentLocationOptions}
         toolbarProps={toolbarProps}

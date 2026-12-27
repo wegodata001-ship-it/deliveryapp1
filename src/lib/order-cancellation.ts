@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { recordActivityAudit } from "@/lib/activity-audit";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { isDebtWithdrawalOrderStatus } from "@/lib/debt-withdrawal-order";
 import {
   getCustomerInternalBalanceUsd,
@@ -8,6 +9,7 @@ import {
 } from "@/lib/customer-open-debt";
 import { orderCancellationReversalInternalUsd } from "@/lib/order-cancellation-math";
 import { revalidateAllKpiCaches } from "@/lib/kpi-cache-revalidate";
+import { invalidateOrdersListDataCache } from "@/lib/orders-list-data";
 import { OS } from "@/lib/order-status-slugs";
 import { prisma } from "@/lib/prisma";
 
@@ -59,9 +61,12 @@ export async function executeOrderCancellation(params: {
       amountUsd: true,
       commissionUsd: true,
       debtWithdrawalUsd: true,
+      sourceCountry: true,
     },
   });
   if (!row?.customerId) throw new Error("הזמנה לא נמצאה");
+  const countryScope = requireExplicitCountryScope(row.sourceCountry);
+  const balanceScope = { sourceCountry: countryScope.sourceCountry };
   if (row.status === OS.CANCELLED && !params.statusAlreadyCancelled) {
     throw new Error("ההזמנה כבר מבוטלת");
   }
@@ -85,7 +90,7 @@ export async function executeOrderCancellation(params: {
   if (params.balanceBeforeInternalUsd != null) {
     balanceBefore = new Prisma.Decimal(String(params.balanceBeforeInternalUsd)).toDecimalPlaces(2, 4);
   } else if (!params.statusAlreadyCancelled) {
-    balanceBefore = await getCustomerInternalBalanceUsd(row.customerId);
+    balanceBefore = await getCustomerInternalBalanceUsd(row.customerId, balanceScope);
   } else {
     throw new Error("חסרה יתרה לפני ביטול");
   }
@@ -147,7 +152,7 @@ export async function executeOrderCancellation(params: {
     await run(prisma);
   }
 
-  const balanceAfter = await getCustomerInternalBalanceUsd(row.customerId);
+  const balanceAfter = await getCustomerInternalBalanceUsd(row.customerId, balanceScope);
   const expectedAfter = balanceBefore.add(orderAmountDec).toDecimalPlaces(2, 4);
   const delta = expectedAfter.sub(balanceAfter).abs();
   if (delta.gt(BALANCE_EPS)) {
@@ -181,6 +186,7 @@ export async function executeOrderCancellation(params: {
   });
 
   revalidateAllKpiCaches();
+  invalidateOrdersListDataCache();
   revalidatePath("/admin/orders");
   revalidatePath("/admin/balances");
   revalidatePath("/admin/source-tables/customers");

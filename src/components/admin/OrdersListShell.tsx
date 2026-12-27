@@ -58,7 +58,15 @@ import {
 } from "@/lib/orders-status-kpi-filter";
 import { adjustStatusSummaryForStatusChange } from "@/lib/orders-status-kpi-optimistic";
 import { OrderRowActionsMenu } from "@/components/admin/orders/OrderRowActionsMenu";
-import { WEGO_ORDERS_LIST_REFRESH_EVENT } from "@/lib/orders-list-refresh-bus";
+import {
+  dispatchOrdersListRefresh,
+  WEGO_ORDERS_LIST_REFRESH_EVENT,
+} from "@/lib/orders-list-refresh-bus";
+import {
+  ORDERS_LIST_LOAD_ERROR_HE,
+  ORDERS_LIST_STALE_ERROR_HE,
+  publicOrdersListLoadError,
+} from "@/lib/orders-list-load-error";
 import { OrdersResultSummaryTable } from "@/components/admin/orders/OrdersResultSummary";
 import type { OrdersResultSummary } from "@/lib/orders-list-result-summary";
 
@@ -299,6 +307,7 @@ type Props = {
   canReceivePayments: boolean;
   canViewCustomerCard: boolean;
   loadError?: string | null;
+  loadFailed?: boolean;
   dateRange: ParsedDateFilter;
   paymentLocationOptions: { id: string; label: string }[];
   toolbarProps: OrdersListToolbarProps;
@@ -315,6 +324,7 @@ export function OrdersListShell({
   canReceivePayments,
   canViewCustomerCard,
   loadError = null,
+  loadFailed = false,
   dateRange,
   paymentLocationOptions,
   toolbarProps,
@@ -341,6 +351,12 @@ export function OrdersListShell({
   const [busyId, setBusyId] = useState<string | null>(null);
   const recentLocalStatusRef = useRef(new Map<string, { status: string; isCompleted: boolean; at: number }>());
   const [listErr, setListErr] = useState<string | null>(loadError);
+  const [listStale, setListStale] = useState(false);
+  const [loadFailedLive, setLoadFailedLive] = useState(loadFailed);
+  const refreshInFlightRef = useRef(false);
+  const refreshQueuedRef = useRef(false);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const [lockModal, setLockModal] = useState<OrderEditLockGatePayload | null>(null);
   const [orderCommissionDetail, setOrderCommissionDetail] = useState<{
     orderId: string;
@@ -501,17 +517,20 @@ export function OrdersListShell({
 
   const paginationLabel = useMemo(() => {
     const { page, pageSize, totalCount } = paginationLive;
+    if (loadFailedLive && rows.length === 0) return "לא ניתן לטעון הזמנות";
     if (totalCount === 0) return "אין הזמנות בתצוגה";
     const from = (page - 1) * pageSize + 1;
     const to = Math.min(page * pageSize, totalCount);
     const base = `מציג ${from.toLocaleString("he-IL")}–${to.toLocaleString("he-IL")} מתוך ${totalCount.toLocaleString("he-IL")}`;
     if (activeKpiFilters.length === 0) return base;
     return `${base} · ${tableRows.length.toLocaleString("he-IL")} לאחר סינון ריבועים בעמוד`;
-  }, [paginationLive, activeKpiFilters.length, tableRows.length]);
+  }, [paginationLive, activeKpiFilters.length, tableRows.length, loadFailedLive, rows.length]);
 
   useEffect(() => {
     setListErr(loadError);
-  }, [loadError]);
+    setLoadFailedLive(loadFailed);
+    if (!loadFailed) setListStale(false);
+  }, [loadError, loadFailed]);
 
   useEffect(() => {
     if (loadError) return;
@@ -576,32 +595,65 @@ export function OrdersListShell({
     window.setTimeout(() => setToastMsg(null), 3800);
   }, []);
 
-  const refreshList = useCallback(async () => {
-    if (refreshLoading) return;
-    setRefreshLoading(true);
-    setListErr(null);
-    try {
-      const data = await refreshOrdersListAction(readExportSearchParams());
-      setRows(data.orders);
-      setStatusSummaryLive(data.statusSummary);
-      setPaginationLive(data.pagination);
-      setResultSummaryLive(data.resultSummary);
-      setFilterOptionsLive({
-        createdByOptions: data.createdByOptions,
-        countryFilterOptions: data.countryFilterOptions,
-        paymentLocationOptions: data.paymentLocationOptions,
-      });
-      showToast("הנתונים עודכנו");
-    } catch {
-      setListErr("שגיאה ברענון הרשימה");
-    } finally {
-      setRefreshLoading(false);
-    }
-  }, [refreshLoading, readExportSearchParams, showToast]);
+  const refreshList = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (refreshInFlightRef.current) {
+        refreshQueuedRef.current = true;
+        return;
+      }
+      refreshInFlightRef.current = true;
+      setRefreshLoading(true);
+      try {
+        const result = await refreshOrdersListAction(readExportSearchParams());
+        if (!result.ok) {
+          const message = publicOrdersListLoadError(result.error);
+          if (rowsRef.current.length > 0) {
+            setListStale(true);
+            setListErr(ORDERS_LIST_STALE_ERROR_HE);
+          } else {
+            setLoadFailedLive(true);
+            setListErr(message);
+          }
+          return;
+        }
+        const data = result.data;
+        setRows(data.orders);
+        setStatusSummaryLive(data.statusSummary);
+        setPaginationLive(data.pagination);
+        setResultSummaryLive(data.resultSummary);
+        setFilterOptionsLive({
+          createdByOptions: data.createdByOptions,
+          countryFilterOptions: data.countryFilterOptions,
+          paymentLocationOptions: data.paymentLocationOptions,
+        });
+        setListErr(null);
+        setListStale(false);
+        setLoadFailedLive(false);
+        if (!opts?.silent) showToast("הנתונים עודכנו");
+      } catch (err) {
+        const message = publicOrdersListLoadError(err);
+        if (rowsRef.current.length > 0) {
+          setListStale(true);
+          setListErr(ORDERS_LIST_STALE_ERROR_HE);
+        } else {
+          setLoadFailedLive(true);
+          setListErr(message || ORDERS_LIST_LOAD_ERROR_HE);
+        }
+      } finally {
+        refreshInFlightRef.current = false;
+        setRefreshLoading(false);
+        if (refreshQueuedRef.current) {
+          refreshQueuedRef.current = false;
+          void refreshList({ silent: true });
+        }
+      }
+    },
+    [readExportSearchParams, showToast],
+  );
 
   useEffect(() => {
     const onOrdersRefresh = () => {
-      void refreshList();
+      void refreshList({ silent: true });
     };
     window.addEventListener(WEGO_ORDERS_LIST_REFRESH_EVENT, onOrdersRefresh);
     return () => window.removeEventListener(WEGO_ORDERS_LIST_REFRESH_EVENT, onOrdersRefresh);
@@ -730,8 +782,9 @@ export function OrdersListShell({
         }),
       );
       statusUpdateUiMs += now() - uiDwT0;
-      window.dispatchEvent(new CustomEvent("wego:balances-refresh"));
     }
+    window.dispatchEvent(new CustomEvent("wego:balances-refresh"));
+    dispatchOrdersListRefresh({ orderId });
 
     const totalMs = Math.round(now() - t0);
     if (process.env.NODE_ENV === "development" || totalMs > 300) {
@@ -786,6 +839,7 @@ export function OrdersListShell({
         setListErr(res.error);
       } else {
         showToast(next ? "ההזמנה סומנה כהושלמה" : "סימון הושלם בוטל");
+        dispatchOrdersListRefresh({ orderId });
       }
     },
     [rows, completedFilter, showToast],
@@ -835,6 +889,7 @@ export function OrdersListShell({
         return;
       }
 
+      dispatchOrdersListRefresh({ orderId });
       requestAnimationFrame(() => {
         const totalMs = Math.round(now() - t0);
         if (process.env.NODE_ENV === "development" || totalMs > 500) {
@@ -848,7 +903,7 @@ export function OrdersListShell({
         }
       });
     },
-    [rows],
+    [rows, refreshList],
   );
 
   const onRowPaymentLocationChange = useCallback(
@@ -870,9 +925,11 @@ export function OrdersListShell({
       if (!res.ok) {
         setRows(prevSnapshot);
         setListErr(res.error);
+      } else {
+        void refreshList({ silent: true });
       }
     },
-    [rows, paymentLocationLabelById],
+    [rows, paymentLocationLabelById, refreshList],
   );
 
   const exportFilenameBase = useMemo(() => {
@@ -1036,11 +1093,11 @@ export function OrdersListShell({
   }, []);
 
   const listEmptyContent = useMemo((): ListEmptyContent | null => {
-    if (listErr && rows.length === 0) {
+    if ((listErr || loadFailedLive) && rows.length === 0) {
       return {
         kind: "error",
         title: "לא ניתן לטעון את הזמנות השבוע.",
-        body: listErr,
+        body: listErr || ORDERS_LIST_LOAD_ERROR_HE,
         action: () => {
           void refreshList();
         },
@@ -1081,6 +1138,7 @@ export function OrdersListShell({
     return null;
   }, [
     listErr,
+    loadFailedLive,
     refreshLoading,
     weekDataPending,
     rows.length,
@@ -1205,9 +1263,15 @@ export function OrdersListShell({
           </div>
         ) : null}
 
-        {listErr && rows.length > 0 ? (
+        {(listErr || listStale) && rows.length > 0 ? (
           <div className="adm-orders-inline-err adm-orders-inline-err--block" role="alert">
-            <strong>לא ניתן לטעון את הזמנות השבוע.</strong>
+            <strong>
+              {listStale
+                ? "הנתונים טרם עודכנו."
+                : loadFailedLive
+                  ? "לא ניתן לטעון את הזמנות השבוע."
+                  : "הפעולה לא הושלמה."}
+            </strong>
             <p>{listErr}</p>
             <button type="button" className="adm-btn adm-btn--ghost adm-btn--dense" onClick={() => void refreshList()}>
               נסה שוב

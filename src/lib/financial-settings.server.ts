@@ -98,7 +98,7 @@ export async function persistFinanceSettingsRow(input: PersistFinanceSettingsInp
     commission: input.defaultCommissionPercent.toString(),
   });
   const final = finalRateFromBaseAndFee(input.baseDollarRate, input.dollarFee);
-  return prisma.financialSettings.create({
+  const saved = await prisma.financialSettings.create({
     data: {
       baseDollarRate: input.baseDollarRate,
       dollarFee: input.dollarFee,
@@ -109,6 +109,9 @@ export async function persistFinanceSettingsRow(input: PersistFinanceSettingsInp
     },
     select: financialSelect,
   });
+  const { invalidateOrdersListDataCache } = await import("@/lib/orders-list-data");
+  invalidateOrdersListDataCache();
+  return saved;
 }
 
 export async function ensureDefaultFinancialSettings(): Promise<FinancialSettings> {

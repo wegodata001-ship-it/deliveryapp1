@@ -37,6 +37,7 @@ function afterFinancialSettingsChanged(): void {
   revalidateTag(FINANCIAL_LAYOUT_CACHE_TAG);
   revalidatePath("/admin", "layout");
   revalidatePath("/admin/settings");
+  revalidatePath("/admin/orders");
 }
 
 /** טעינת הגדרות למודאל — query אחד, ללא cache */

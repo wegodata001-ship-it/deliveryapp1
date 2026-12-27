@@ -16,6 +16,7 @@ import {
 import { orderEditDiffRequiresApproval } from "@/lib/order-edit-approval";
 import { writeOrderUpdateAuditLog } from "@/lib/order-update-audit";
 import { paymentMethodCurrencyError } from "@/lib/payment-method-currency-rules";
+import { requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { getCustomerInternalBalanceUsd } from "@/lib/customer-open-debt";
 import { executeOrderCancellation } from "@/lib/order-cancellation";
 import {
@@ -2222,12 +2223,16 @@ export async function updateOrderListStatusAction(
     if (!exists.customerId) {
       return { ok: false, error: "אי אפשר לבטל — להזמנה אין לקוח משויך" };
     }
-    await executeOrderCancellation({
-      orderId: id,
-      actorUserId: me.id,
-      actorFullName: me.fullName,
-      directByAdmin: true,
-    });
+    try {
+      await executeOrderCancellation({
+        orderId: id,
+        actorUserId: me.id,
+        actorFullName: me.fullName,
+        directByAdmin: true,
+      });
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "ביטול הזמנה נכשל" };
+    }
     invalidateOrdersListDataCache();
     revalidatePath("/admin");
     revalidatePath(`/admin/orders/${id}`);
@@ -2370,12 +2375,16 @@ export async function updateOrderListStatusActionForApi(
       return { ok: false, error: "אי אפשר לבטל — להזמנה אין לקוח משויך" };
     }
     const cancelT0 = performance.now();
-    await executeOrderCancellation({
-      orderId: id,
-      actorUserId: me.id,
-      actorFullName: me.fullName,
-      directByAdmin: true,
-    });
+    try {
+      await executeOrderCancellation({
+        orderId: id,
+        actorUserId: me.id,
+        actorFullName: me.fullName,
+        directByAdmin: true,
+      });
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "ביטול הזמנה נכשל" };
+    }
     await prisma.order.update({ where: { id }, data: { isCompleted: false } });
     updateOrderMs = Math.round(performance.now() - cancelT0);
     logOrderStatusUpdatePerf({
@@ -2860,7 +2869,9 @@ async function updateOrderWorkPanelActionInner(
   const transitioningToCancel = status === OS.CANCELLED && existing.status !== OS.CANCELLED;
   let balanceBeforeCancel: Prisma.Decimal | undefined;
   if (transitioningToCancel) {
-    balanceBeforeCancel = await getCustomerInternalBalanceUsd(customer.id);
+    balanceBeforeCancel = await getCustomerInternalBalanceUsd(customer.id, {
+      sourceCountry: requireExplicitCountryScope(existing.sourceCountry).sourceCountry,
+    });
   }
 
   if (options?.dryRun) {
@@ -3045,6 +3056,9 @@ async function updateOrderWorkPanelActionInner(
   }));
   capturePerfTimeEnd("capture.response");
   perf.logSummary({ mode: "update", orderId: existing.id, orderNumber: existing.orderNumber });
+  invalidateOrdersListDataCache();
+  revalidatePath("/admin/orders");
+  revalidatePath("/admin/balances");
   return out;
 }
 

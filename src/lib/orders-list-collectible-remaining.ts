@@ -1,4 +1,3 @@
-import { calculateCustomerBalances } from "@/lib/customer-balance-calculator";
 import { getCustomerCreditBalancesUsdMany } from "@/lib/customer-credit-balance";
 import { isDebtWithdrawalOrderStatus } from "@/lib/debt-withdrawal-order";
 import {
@@ -13,13 +12,24 @@ import { prisma } from "@/lib/prisma";
 
 /**
  * יתרה לגבייה לפי הזמנה — אחרי תשלומים + משיכת חוב FIFO + זכות לקוח זמינה.
- * לקוחות עם משיכה או זכות נטענים; בלי שניהם המפה ריקה והרשימה נשארת על total−paid.
+ * בלי משיכה ובלי זכות היתרה נשארת total−paid. המפה ממולאת לכל הזמנה פתוחה.
  */
 const COLLECTIBLE_CACHE_TTL_MS = 45_000;
 const collectibleCache = new Map<string, { expiresAt: number; value: Map<string, number> }>();
 
 export function invalidateCollectibleRemainingCache(): void {
   collectibleCache.clear();
+}
+
+function withdrawalUsd(order: {
+  debtWithdrawalUsd: unknown;
+  totalUsd: unknown;
+  amountUsd: unknown;
+  commissionUsd: unknown;
+}): number {
+  const stored = Number(order.debtWithdrawalUsd ?? 0);
+  if (Number.isFinite(stored) && stored > 0) return stored;
+  return resolveOrderTotalUsd(order);
 }
 
 export async function loadCollectibleRemainingUsdByOrderId(
@@ -35,8 +45,7 @@ export async function loadCollectibleRemainingUsdByOrderId(
   const cached = collectibleCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return new Map(cached.value);
 
-  const [balances, credits, orders, paidSums] = await Promise.all([
-    calculateCustomerBalances(ids, { sourceCountry: scope.sourceCountry }),
+  const [credits, orders, paidSums] = await Promise.all([
     getCustomerCreditBalancesUsdMany(ids, { sourceCountry: scope.sourceCountry }),
     prisma.order.findMany({
       where: {
@@ -53,6 +62,7 @@ export async function loadCollectibleRemainingUsdByOrderId(
         totalUsd: true,
         amountUsd: true,
         commissionUsd: true,
+        debtWithdrawalUsd: true,
         orderDate: true,
         createdAt: true,
       },
@@ -69,8 +79,20 @@ export async function loadCollectibleRemainingUsdByOrderId(
     ),
   ]);
 
+  const withdrawalsByCustomer = new Map<string, number>();
+  for (const order of orders) {
+    if (!order.customerId || !isDebtWithdrawalOrderStatus(order.status)) continue;
+    withdrawalsByCustomer.set(
+      order.customerId,
+      (withdrawalsByCustomer.get(order.customerId) ?? 0) + withdrawalUsd(order),
+    );
+  }
+
   const regular = orders.filter((o) => !isDebtWithdrawalOrderStatus(o.status));
-  if (regular.length === 0) return out;
+  if (regular.length === 0) {
+    collectibleCache.set(cacheKey, { expiresAt: Date.now() + COLLECTIBLE_CACHE_TTL_MS, value: new Map(out) });
+    return out;
+  }
   const paidByOrder = new Map<string, number>();
   for (const row of paidSums) {
     if (row.orderId) paidByOrder.set(row.orderId, Number(row._sum.amountUsd ?? 0));
@@ -99,7 +121,7 @@ export async function loadCollectibleRemainingUsdByOrderId(
           paidByOrder.get(order.id) ?? 0,
         ),
       })),
-      Number(balances.get(customerId)?.totalWithdrawals ?? 0),
+      withdrawalsByCustomer.get(customerId) ?? 0,
       credits.get(customerId) ?? 0,
     );
     for (const [orderId, usd] of remaining) out.set(orderId, usd);
