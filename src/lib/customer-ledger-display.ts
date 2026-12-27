@@ -1,4 +1,4 @@
-import type { CustomerLedgerRow } from "@/lib/customer-account-ledger";
+import type { CustomerLedgerPayload, CustomerLedgerRow } from "@/lib/customer-account-ledger";
 
 export type CustomerLedgerQuickFilter = "all" | "payments" | "orders";
 export type CustomerLedgerDateSort = "new_old" | "old_new";
@@ -75,4 +75,33 @@ export function prepareLedgerRowsForDisplay(
   sort: CustomerLedgerDateSort = DEFAULT_CUSTOMER_LEDGER_DATE_SORT,
 ): CustomerLedgerRow[] {
   return sortLedgerRowsForDisplay(filterLedgerRowsForDisplay(rows ?? [], filter), sort);
+}
+
+export const CUSTOMER_LEDGER_PAGE_SIZE = 50;
+
+export function pageCustomerLedgerPayload(
+  ledger: CustomerLedgerPayload,
+  options?: {
+    quickFilter?: CustomerLedgerQuickFilter;
+    dateSort?: CustomerLedgerDateSort;
+    offset?: number;
+    limit?: number | null;
+    allRows?: boolean;
+  },
+): CustomerLedgerPayload {
+  const filter = options?.quickFilter ?? "all";
+  const sort = options?.dateSort ?? DEFAULT_CUSTOMER_LEDGER_DATE_SORT;
+  const prepared = prepareLedgerRowsForDisplay(ledger.rows, filter, sort);
+  const allRows = options?.allRows === true || options?.limit == null;
+  const offset = Math.max(0, Math.floor(options?.offset ?? 0));
+  const limit = allRows ? prepared.length : Math.max(1, Math.floor(options?.limit ?? CUSTOMER_LEDGER_PAGE_SIZE));
+  const rows = allRows ? prepared : prepared.slice(offset, offset + limit);
+  return {
+    ...ledger,
+    rows,
+    totalRows: prepared.length,
+    offset: allRows ? 0 : offset,
+    limit: allRows ? null : limit,
+    hasMore: allRows ? false : offset + rows.length < prepared.length,
+  };
 }

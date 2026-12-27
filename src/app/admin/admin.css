@@ -22337,6 +22337,12 @@ select.payment-modal-inline-input {
   margin-bottom: 10px;
 }
 
+.adm-cust-ledger-more {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0 4px;
+}
+
 .adm-ledger-error-boundary__msg {
   font-size: 13px;
   margin: 8px 0;

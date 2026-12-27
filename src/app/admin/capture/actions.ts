@@ -1212,6 +1212,12 @@ export async function getCustomerLedgerAction(params: {
   fromYmd?: string | null;
   toYmd?: string | null;
   sourceCountry?: string | null;
+  quickFilter?: "all" | "payments" | "orders";
+  dateSort?: "new_old" | "old_new";
+  offset?: number;
+  limit?: number | null;
+  allRows?: boolean;
+  rebuild?: boolean;
 }): Promise<CustomerLedgerPayload | null> {
   const me = await requireAuth();
   if (!userHasAnyPermission(me, ["view_customer_card", "view_customers", "create_orders", "edit_orders"])) {
@@ -1221,8 +1227,8 @@ export async function getCustomerLedgerAction(params: {
   const id = params.customerId.trim();
   if (!id) return null;
 
-  const { buildCustomerAccountLedger } = await import("@/lib/customer-account-ledger");
-  return buildCustomerAccountLedger(params);
+  const { loadCustomerLedgerPayload } = await import("@/lib/customer-ledger-load");
+  return loadCustomerLedgerPayload(params);
 }
 
 export async function previewOrderNumberAction(weekCode: string, workCountry?: string | null): Promise<string> {

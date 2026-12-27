@@ -102,6 +102,7 @@ export function AdminWindowStack({
 
   useEffect(() => {
     void import("@/components/admin/OrderCreatePanel");
+    void import("@/components/admin/AdminWindowBodies");
     const workCountry = workCountryFromOrderSourceCountry(globalCountry);
     void preloadCustomerCaptureIndex(workCountry);
     void fetch("/api/orders/boot", { credentials: "include" });

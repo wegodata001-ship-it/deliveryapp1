@@ -1,6 +1,5 @@
 import { Prisma, type OrderSourceCountry } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { calculateCustomerBalance } from "@/lib/customer-balance-calculator";
 import { getCustomerAccountBalances } from "@/lib/customer-account-balances";
 import {
   BALANCE_RESET_LEDGER_LABEL,
@@ -37,7 +36,6 @@ import {
   computeOrderOpenDebtUsd,
   resolveOrderTotalUsd,
 } from "@/lib/order-remaining-debt";
-import { getCustomerCreditBalanceUsd } from "@/lib/customer-credit-balance";
 import { paymentRecordUsdEquivalent as paymentUsdEquivalent } from "@/lib/payment-usd-equivalent";
 import { bindSkippedBalanceResetReceipts } from "@/lib/ledger-running-balance";
 import {
@@ -143,6 +141,10 @@ export type CustomerLedgerPayload = {
   openDebtUsd: string;
   availableCreditUsd: string;
   commissionBalanceUsd: string;
+  totalRows?: number;
+  offset?: number;
+  limit?: number | null;
+  hasMore?: boolean;
   perf?: {
     fetchOrdersMs: number;
     fetchPaymentsMs: number;
@@ -345,11 +347,6 @@ export async function buildCustomerAccountLedger(params: {
         customerId: id,
         isPaid: true,
       } satisfies Prisma.PaymentWhereInput);
-  const sharedBalancePromise = calculateCustomerBalance(id, {
-    from: fromFilterSet ? from : null,
-    to,
-    sourceCountry,
-  });
   const accountBalancesPromise = getCustomerAccountBalances(
     id,
     params.toYmd?.trim()
@@ -367,11 +364,10 @@ export async function buildCustomerAccountLedger(params: {
     prePayments,
     orders,
     payments,
-    closureAuditLogs,
     customerBulkResets,
     customerCreditResets,
-    orderCancelAuditLogs,
-    orderUpdateAuditLogs,
+    customerOrderIdRows,
+    accountBalances,
   ] = await Promise.all([
     fromFilterSet
       ? timed((ms) => (fetchOrdersMs += ms), () =>
@@ -458,25 +454,6 @@ export async function buildCustomerAccountLedger(params: {
     timed((ms) => (fetchPaymentsMs += ms), () =>
       prisma.auditLog.findMany({
         where: {
-          actionType: { in: [...COMMISSION_CLOSURE_AUDIT_TYPES] },
-          entityType: "Order",
-          createdAt: { gte: from, lte: to },
-        },
-        orderBy: { createdAt: "asc" },
-        select: {
-          id: true,
-          actionType: true,
-          entityId: true,
-          createdAt: true,
-          oldValue: true,
-          newValue: true,
-          metadata: true,
-        },
-      }),
-    ),
-    timed((ms) => (fetchPaymentsMs += ms), () =>
-      prisma.auditLog.findMany({
-        where: {
           actionType: "CUSTOMER_BALANCES_RESET",
           entityType: "Customer",
           entityId: id,
@@ -513,41 +490,77 @@ export async function buildCustomerAccountLedger(params: {
       }),
     ),
     timed((ms) => (fetchOrdersMs += ms), () =>
-      prisma.auditLog.findMany({
-        where: {
-          actionType: ORDER_CANCELLED_AUDIT_ACTION,
-          entityType: "Order",
-          createdAt: { gte: from, lte: to },
-        },
-        orderBy: { createdAt: "asc" },
-        select: {
-          id: true,
-          entityId: true,
-          createdAt: true,
-          metadata: true,
-        },
+      prisma.order.findMany({
+        where: orderScopeWhere,
+        select: { id: true },
       }),
     ),
-    timed((ms) => (fetchOrdersMs += ms), () =>
-      prisma.auditLog.findMany({
-        where: {
-          actionType: "ORDER_UPDATED",
-          entityType: "Order",
-          createdAt: { gte: from, lte: to },
-        },
-        orderBy: { createdAt: "asc" },
-        select: {
-          id: true,
-          entityId: true,
-          createdAt: true,
-          metadata: true,
-        },
-      }),
-    ),
-  ]);
-  const [sharedBalance, accountBalances] = await Promise.all([
-    sharedBalancePromise,
     accountBalancesPromise,
+  ]);
+  const customerOrderIds = customerOrderIdRows.map((row) => row.id);
+  const scopedOrderAuditWhere =
+    customerOrderIds.length > 0
+      ? {
+          entityType: "Order" as const,
+          entityId: { in: customerOrderIds },
+          createdAt: { gte: from, lte: to },
+        }
+      : null;
+  const [closureAuditLogs, orderCancelAuditLogs, orderUpdateAuditLogs] = await Promise.all([
+    scopedOrderAuditWhere
+      ? timed((ms) => (fetchPaymentsMs += ms), () =>
+          prisma.auditLog.findMany({
+            where: {
+              ...scopedOrderAuditWhere,
+              actionType: { in: [...COMMISSION_CLOSURE_AUDIT_TYPES] },
+            },
+            orderBy: { createdAt: "asc" },
+            select: {
+              id: true,
+              actionType: true,
+              entityId: true,
+              createdAt: true,
+              oldValue: true,
+              newValue: true,
+              metadata: true,
+            },
+          }),
+        )
+      : Promise.resolve([]),
+    scopedOrderAuditWhere
+      ? timed((ms) => (fetchOrdersMs += ms), () =>
+          prisma.auditLog.findMany({
+            where: {
+              ...scopedOrderAuditWhere,
+              actionType: ORDER_CANCELLED_AUDIT_ACTION,
+            },
+            orderBy: { createdAt: "asc" },
+            select: {
+              id: true,
+              entityId: true,
+              createdAt: true,
+              metadata: true,
+            },
+          }),
+        )
+      : Promise.resolve([]),
+    scopedOrderAuditWhere
+      ? timed((ms) => (fetchOrdersMs += ms), () =>
+          prisma.auditLog.findMany({
+            where: {
+              ...scopedOrderAuditWhere,
+              actionType: "ORDER_UPDATED",
+            },
+            orderBy: { createdAt: "asc" },
+            select: {
+              id: true,
+              entityId: true,
+              createdAt: true,
+              metadata: true,
+            },
+          }),
+        )
+      : Promise.resolve([]),
   ]);
 
   const remainingSourceOrders = [...preOrders, ...orders]
@@ -572,11 +585,7 @@ export async function buildCustomerAccountLedger(params: {
       if (row.orderId) remainingPaidByOrder.set(row.orderId, Number(row._sum.amountUsd ?? 0));
     }
   }
-  const availableCreditUsd = await getCustomerCreditBalanceUsd(id, {
-    from: fromFilterSet ? from : null,
-    to,
-    sourceCountry,
-  });
+  const availableCreditUsd = accountBalances.availableCreditUsd;
   const collectibleRemainingByOrderId = collectibleRemainingUsdByOrderId(
     remainingSourceOrders.map((o) => ({
       orderId: o.id,
@@ -585,7 +594,7 @@ export async function buildCustomerAccountLedger(params: {
         remainingPaidByOrder.get(o.id) ?? 0,
       ),
     })),
-    Number(sharedBalance.totalWithdrawals),
+    Number(accountBalances.totalWithdrawalsUsd),
     availableCreditUsd,
   );
 
@@ -600,7 +609,7 @@ export async function buildCustomerAccountLedger(params: {
   ];
   if (paymentOrderIds.length > 0) {
     const extraOrders = await prisma.order.findMany({
-      where: { id: { in: paymentOrderIds }, customerId: id, deletedAt: null },
+      where: { id: { in: paymentOrderIds }, customerId: id, deletedAt: null, countryCode: workCountry },
       select: { id: true, orderNumber: true },
     });
     for (const o of extraOrders) {
@@ -1328,11 +1337,11 @@ export async function buildCustomerAccountLedger(params: {
     sourceCountry: sourceCountry ?? null,
     fromYmd: params.fromYmd?.trim() || null,
     toYmd: params.toYmd?.trim() || null,
-    ordersCount: sharedBalance.ordersCount,
-    ordersTotal: sharedBalance.totalOrders.toFixed(2),
-    withdrawalsTotal: sharedBalance.totalWithdrawals.toFixed(2),
-    paymentsTotal: sharedBalance.totalPayments.toFixed(2),
-    balance: sharedBalance.balance.toFixed(2),
+    ordersCount: accountBalances.ordersCount,
+    ordersTotal: accountBalances.totalOrdersUsd.toFixed(2),
+    withdrawalsTotal: accountBalances.totalWithdrawalsUsd.toFixed(2),
+    paymentsTotal: accountBalances.totalPaymentsUsd.toFixed(2),
+    balance: accountBalances.openDebtUsd.toFixed(2),
   });
   if (perf.totalMs > 500) {
     console.table({
@@ -1351,9 +1360,9 @@ export async function buildCustomerAccountLedger(params: {
 
   return {
     rows,
-    totalChargesUsd: sharedBalance.totalOrders.toFixed(2),
-    totalPaymentsUsd: sharedBalance.totalPayments.toFixed(2),
-    totalWithdrawalsUsd: sharedBalance.totalWithdrawals.toFixed(2),
+    totalChargesUsd: accountBalances.totalOrdersUsd.toFixed(2),
+    totalPaymentsUsd: accountBalances.totalPaymentsUsd.toFixed(2),
+    totalWithdrawalsUsd: accountBalances.totalWithdrawalsUsd.toFixed(2),
     balanceUsd: headerSigned.toFixed(2),
     openDebtUsd: accountBalances.openDebtUsd.toFixed(2),
     availableCreditUsd: accountBalances.availableCreditUsd.toFixed(2),

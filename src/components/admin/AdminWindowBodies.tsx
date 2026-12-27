@@ -21,12 +21,13 @@ import {
 import { useFormEnterNavigation } from "@/hooks/useFormEnterNavigation";
 import { consumePrefetchedCustomerCode, prefetchNextCustomerCode } from "@/lib/customer-code-prefetch.client";
 import {
-  getCustomerLedgerAction,
   updateCustomerCardDetailsAction,
   type CustomerCardSnapshot,
   type CustomerLedgerPayload,
   type CustomerLedgerRow,
 } from "@/app/admin/capture/actions";
+import { fetchCustomerLedgerClient } from "@/lib/customer-ledger-client";
+import { CUSTOMER_LEDGER_PAGE_SIZE } from "@/lib/customer-ledger-display";
 import {
   WEGO_CUSTOMER_CREATED_EVENT,
   type CustomerCreatedDetail,
@@ -54,17 +55,12 @@ import {
   LEDGER_PDF_FAILED_MESSAGE,
   buildLedgerExportFilename,
   buildLedgerPdfDownloadFilename,
-  exportCustomerLedgerExcel,
-  exportCustomerLedgerManualPdf,
-  exportCustomerLedgerPdf,
-  exportCustomerStatementPdf,
   formatLedgerRunningBalance,
   ledgerHasExportRows,
   type CustomerLedgerExportMeta,
 } from "@/lib/customer-ledger-export";
 import {
   DEFAULT_CUSTOMER_LEDGER_DATE_SORT,
-  prepareLedgerRowsForDisplay,
   type CustomerLedgerDateSort,
   type CustomerLedgerQuickFilter,
 } from "@/lib/customer-ledger-display";
@@ -216,6 +212,12 @@ export function CustomerCardWindowBody({
   const [activeTab, setActiveTab] = useState<TabKey>(() => (initialTab === "ledger" ? "ledger" : "details"));
   const [loading, setLoading] = useState(() => !!(customerId?.trim() && !initialSnap));
   const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [ledgerLoadingMore, setLedgerLoadingMore] = useState(false);
+  const ledgerAbortRef = useRef<AbortController | null>(null);
+  const ledgerMoreAbortRef = useRef<AbortController | null>(null);
+  const ledgerCacheIdentityRef = useRef("");
+  const customerIdRef = useRef(customerId);
+  customerIdRef.current = customerId;
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -327,24 +329,41 @@ export function CustomerCardWindowBody({
   }, [customerId, initialSnap]);
 
   useEffect(() => {
-    if (!customerId?.trim() || activeTab !== "ledger") return;
-    let cancelled = false;
+    if (!customerId?.trim()) return;
+    ledgerAbortRef.current?.abort();
+    ledgerMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    ledgerAbortRef.current = controller;
+    const cid = customerId.trim();
+    const cacheIdentity = [cid, fromYmd, toYmd, effectiveLedgerCountry].join("|");
+    const rebuild = ledgerCacheIdentityRef.current !== cacheIdentity;
+    ledgerCacheIdentityRef.current = cacheIdentity;
     setLedgerLoading(true);
+    setLedgerLoadingMore(false);
     const ledgerT0 = now();
-    void getCustomerLedgerAction({
-      customerId,
-      fromYmd,
-      toYmd,
-      sourceCountry: effectiveLedgerCountry,
-    }).then((row) => {
-      if (!cancelled) {
+    void fetchCustomerLedgerClient(
+      {
+        customerId: cid,
+        fromYmd,
+        toYmd,
+        sourceCountry: effectiveLedgerCountry,
+        quickFilter: ledgerQuickFilter,
+        dateSort: ledgerSort,
+        offset: 0,
+        limit: CUSTOMER_LEDGER_PAGE_SIZE,
+        rebuild,
+      },
+      controller.signal,
+    )
+      .then((row) => {
+        if (controller.signal.aborted || cid !== customerId.trim()) return;
         setLedger(row);
         setLedgerLoading(false);
         if (!row) {
           console.error("[CustomerLedger] fetch returned null", { customerId, fromYmd, toYmd });
         }
         const perf = (window as any).__WEGO_CUSTCARD_PERF;
-        if (perf?.startedAt && perf.customerId === customerId.trim()) {
+        if (perf?.startedAt && perf.customerId === cid) {
           const ledgerPerf = row?.perf;
           perf.fetchOrdersMs = Math.round(ledgerPerf?.fetchOrdersMs ?? 0);
           perf.fetchPaymentsMs = Math.round(ledgerPerf?.fetchPaymentsMs ?? 0);
@@ -352,7 +371,7 @@ export function CustomerCardWindowBody({
           perf.fetchLedgerTotalMs = Math.round(now() - ledgerT0);
           requestAnimationFrame(() => {
             const perf2 = (window as any).__WEGO_CUSTCARD_PERF;
-            if (!perf2?.startedAt || perf2.customerId !== customerId.trim()) return;
+            if (!perf2?.startedAt || perf2.customerId !== cid) return;
             if (!perf2.renderModalMs) perf2.renderModalMs = Math.round(now() - perf2.startedAt);
             const totalMs = Math.round(now() - perf2.startedAt);
             console.table({
@@ -367,33 +386,48 @@ export function CustomerCardWindowBody({
             });
           });
         }
-      }
-    });
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        console.error("[CustomerLedger] fetch failed", error);
+        setLedgerLoading(false);
+      });
     return () => {
-      cancelled = true;
+      controller.abort();
+      ledgerMoreAbortRef.current?.abort();
     };
-  }, [customerId, activeTab, fromYmd, toYmd, effectiveLedgerCountry]);
+  }, [customerId, fromYmd, toYmd, effectiveLedgerCountry, ledgerQuickFilter, ledgerSort]);
 
   useEffect(() => {
     if (!customerId?.trim()) return;
-    let gen = 0;
     const onBalancesRefresh = () => {
       const cid = customerId.trim();
       if (!cid) return;
-      const thisGen = ++gen;
-      void getCustomerLedgerAction({
-        customerId: cid,
-        fromYmd,
-        toYmd,
-        sourceCountry: effectiveLedgerCountry,
-      }).then((row) => {
-        if (thisGen !== gen) return;
+      ledgerAbortRef.current?.abort();
+      ledgerMoreAbortRef.current?.abort();
+      const controller = new AbortController();
+      ledgerAbortRef.current = controller;
+      void fetchCustomerLedgerClient(
+        {
+          customerId: cid,
+          fromYmd,
+          toYmd,
+          sourceCountry: effectiveLedgerCountry,
+          quickFilter: ledgerQuickFilter,
+          dateSort: ledgerSort,
+          offset: 0,
+          limit: CUSTOMER_LEDGER_PAGE_SIZE,
+          rebuild: true,
+        },
+        controller.signal,
+      ).then((row) => {
+        if (controller.signal.aborted) return;
         if (row) setLedger(row);
       });
     };
     window.addEventListener("wego:balances-refresh", onBalancesRefresh);
     return () => window.removeEventListener("wego:balances-refresh", onBalancesRefresh);
-  }, [customerId, fromYmd, toYmd, effectiveLedgerCountry]);
+  }, [customerId, fromYmd, toYmd, effectiveLedgerCountry, ledgerQuickFilter, ledgerSort]);
 
   useEffect(() => {
     if (!customerId?.trim() || activeTab !== "ledger") return;
@@ -413,10 +447,7 @@ export function CustomerCardWindowBody({
   }, [customerId, activeTab]);
 
   /** חייב להיות לפני כל early return — אחרת React #310 ב-production */
-  const displayLedgerRows = useMemo(
-    () => prepareLedgerRowsForDisplay(ledger?.rows ?? [], ledgerQuickFilter, ledgerSort),
-    [ledger?.rows, ledgerQuickFilter, ledgerSort],
-  );
+  const displayLedgerRows = ledger?.rows ?? [];
   const displayLedgerRowIds = useMemo(() => displayLedgerRows.map((r) => r.id), [displayLedgerRows]);
   const selectedVisibleCount = useMemo(
     () => selectedLedgerRowIds.filter((id) => displayLedgerRowIds.includes(id)).length,
@@ -458,9 +489,21 @@ export function CustomerCardWindowBody({
   }
 
   function selectManualPdfKind(kind: ManualLedgerPickKind) {
-    const ids = displayLedgerRows.filter((row) => ledgerRowMatchesManualPick(row, kind)).map((row) => row.id);
-    setSelectedLedgerRowIds(ids);
-    lastManualPdfClickId.current = ids[ids.length - 1] ?? null;
+    if (!customerId?.trim()) return;
+    void fetchCustomerLedgerClient({
+      customerId: customerId.trim(),
+      fromYmd,
+      toYmd,
+      sourceCountry: effectiveLedgerCountry,
+      quickFilter: ledgerQuickFilter,
+      dateSort: ledgerSort,
+      allRows: true,
+      rebuild: false,
+    }).then((full) => {
+      const ids = (full?.rows ?? []).filter((row) => ledgerRowMatchesManualPick(row, kind)).map((row) => row.id);
+      setSelectedLedgerRowIds(ids);
+      lastManualPdfClickId.current = ids[ids.length - 1] ?? null;
+    });
   }
 
   useEffect(() => {
@@ -733,7 +776,7 @@ export function CustomerCardWindowBody({
 
   async function runLedgerExport(kind: "pdf" | "excel") {
     if (exportBusy || ledgerLoading) return;
-    if (!ledger || !exportMeta || !ledgerHasExportRows(ledger)) {
+    if (!ledger || !exportMeta || (!ledgerHasExportRows(ledger) && !(ledger.totalRows && ledger.totalRows > 0))) {
       setLedgerGateToast("אין נתונים לייצוא");
       window.setTimeout(() => setLedgerGateToast(null), 3200);
       return;
@@ -741,11 +784,26 @@ export function CustomerCardWindowBody({
     setExportBusy(kind);
     setLedgerGateToast(kind === "pdf" ? "מוריד PDF..." : "מייצא Excel…");
     try {
+      const fullLedger = await fetchCustomerLedgerClient({
+        customerId: customerId!.trim(),
+        fromYmd,
+        toYmd,
+        sourceCountry: effectiveLedgerCountry,
+        quickFilter: ledgerQuickFilter,
+        dateSort: ledgerSort,
+        allRows: true,
+        rebuild: false,
+      });
+      if (!fullLedger || !ledgerHasExportRows(fullLedger)) {
+        setLedgerGateToast("אין נתונים לייצוא");
+        return;
+      }
+      const exportApi = await import("@/lib/customer-ledger-export");
       if (kind === "pdf") {
-        await exportCustomerLedgerPdf(exportMeta, { ...ledger, rows: displayLedgerRows });
+        await exportApi.exportCustomerLedgerPdf(exportMeta, fullLedger);
         setLedgerGateToast("הקובץ הורד");
       } else {
-        await exportCustomerLedgerExcel(exportMeta, { ...ledger, rows: displayLedgerRows });
+        await exportApi.exportCustomerLedgerExcel(exportMeta, fullLedger);
         setLedgerGateToast("Excel הורד בהצלחה");
       }
     } catch (e) {
@@ -767,7 +825,8 @@ export function CustomerCardWindowBody({
     setExportBusy("customer-pdf");
     setLedgerGateToast("מוריד PDF...");
     try {
-      await exportCustomerStatementPdf({
+      const exportApi = await import("@/lib/customer-ledger-export");
+      await exportApi.exportCustomerStatementPdf({
         customerId,
         fromYmd,
         toYmd,
@@ -791,7 +850,7 @@ export function CustomerCardWindowBody({
       window.setTimeout(() => setLedgerGateToast(null), 3200);
       return;
     }
-    const validSelectedRowIds = selectedLedgerRowIds.filter((id) => displayLedgerRowIds.includes(id));
+    const validSelectedRowIds = selectedLedgerRowIds.filter(Boolean);
     if (validSelectedRowIds.length === 0) {
       setLedgerGateToast("לא נבחרו שורות");
       window.setTimeout(() => setLedgerGateToast(null), 3200);
@@ -800,7 +859,8 @@ export function CustomerCardWindowBody({
     setExportBusy("manual-pdf");
     setLedgerGateToast("מוריד PDF...");
     try {
-      await exportCustomerLedgerManualPdf({
+      const exportApi = await import("@/lib/customer-ledger-export");
+      await exportApi.exportCustomerLedgerManualPdf({
         customerId: resolvedCustomerId,
         selectedRowIds: validSelectedRowIds,
         fromYmd,
@@ -1255,7 +1315,23 @@ export function CustomerCardWindowBody({
                             checked={allVisibleSelected}
                             disabled={displayLedgerRowIds.length === 0}
                             onChange={() => {
-                              setSelectedLedgerRowIds(allVisibleSelected ? [] : [...displayLedgerRowIds]);
+                              if (allVisibleSelected) {
+                                setSelectedLedgerRowIds([]);
+                                return;
+                              }
+                              if (!customerId?.trim()) return;
+                              void fetchCustomerLedgerClient({
+                                customerId: customerId.trim(),
+                                fromYmd,
+                                toYmd,
+                                sourceCountry: effectiveLedgerCountry,
+                                quickFilter: ledgerQuickFilter,
+                                dateSort: ledgerSort,
+                                allRows: true,
+                                rebuild: false,
+                              }).then((full) => {
+                                setSelectedLedgerRowIds((full?.rows ?? []).map((row) => row.id));
+                              });
                             }}
                             aria-label="בחר הכל"
                           />
@@ -1469,6 +1545,59 @@ export function CustomerCardWindowBody({
                 </tbody>
               </table>
             </div>
+            {ledger?.hasMore ? (
+              <div className="adm-cust-ledger-more">
+                <button
+                  type="button"
+                  className="adm-btn adm-btn--ghost adm-btn--xs"
+                  disabled={ledgerLoadingMore || ledgerLoading}
+                  onClick={() => {
+                    if (!customerId?.trim() || ledgerLoadingMore) return;
+                    const cid = customerId.trim();
+                    const nextOffset = ledger.rows.length;
+                    ledgerMoreAbortRef.current?.abort();
+                    const controller = new AbortController();
+                    ledgerMoreAbortRef.current = controller;
+                    setLedgerLoadingMore(true);
+                    void fetchCustomerLedgerClient(
+                      {
+                        customerId: cid,
+                        fromYmd,
+                        toYmd,
+                        sourceCountry: effectiveLedgerCountry,
+                        quickFilter: ledgerQuickFilter,
+                        dateSort: ledgerSort,
+                        offset: nextOffset,
+                        limit: CUSTOMER_LEDGER_PAGE_SIZE,
+                        rebuild: false,
+                      },
+                      controller.signal,
+                    )
+                      .then((page) => {
+                        if (controller.signal.aborted || customerIdRef.current?.trim() !== cid) return;
+                        if (!page) return;
+                        setLedger((current) =>
+                          current
+                            ? {
+                                ...page,
+                                rows: [...current.rows, ...page.rows],
+                              }
+                            : page,
+                        );
+                      })
+                      .catch((error) => {
+                        if (controller.signal.aborted) return;
+                        console.error("[CustomerLedger] load more failed", error);
+                      })
+                      .finally(() => {
+                        if (!controller.signal.aborted) setLedgerLoadingMore(false);
+                      });
+                  }}
+                >
+                  {ledgerLoadingMore ? "טוען…" : "טען עוד תנועות"}
+                </button>
+              </div>
+            ) : null}
             {summaryGrid}
             {manualPdfMode ? (
               <div className="adm-ledger-manual-pdf-footer" role="status">
