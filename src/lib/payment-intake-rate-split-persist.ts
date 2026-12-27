@@ -176,6 +176,7 @@ export async function applyOrderRateSplitPlanInTx(
 
   const rows = await tx.order.findMany({
     where: { id: { in: orderIds }, customerId: input.customerId, deletedAt: null, countryCode: scope.workCountry },
+    orderBy: [{ orderDate: "asc" }, { orderNumber: "asc" }],
   });
   const rootIds = [
     ...new Set(rows.map((row) => row.rateSplitRootOrderId || row.id).filter(Boolean)),

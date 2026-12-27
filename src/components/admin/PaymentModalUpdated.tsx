@@ -747,6 +747,7 @@ export function PaymentModalUpdated({
   const [rateReconcileOpen, setRateReconcileOpen] = useState(false);
   const [rateReconcileOrderId, setRateReconcileOrderId] = useState<string | null>(null);
   const [rateReconciliationAudit, setRateReconciliationAudit] = useState<PaymentRateReconciliationAudit | null>(null);
+  const [rateReconcileAllocations, setRateReconcileAllocations] = useState<Record<string, number> | null>(null);
   const [rateSplitRequestId, setRateSplitRequestId] = useState("");
   const [paymentCardOpenIds, setPaymentCardOpenIds] = useState<Record<string, boolean>>({});
   /** רענון מקור ההזמנות המשותף (טבלה ראשית + חלון מתוכננים) */
@@ -1511,6 +1512,7 @@ export function PaymentModalUpdated({
           commissionUsd: Number(order.commissionUsd) || 0,
           rootOrderId: order.rateSplitRootOrderId,
           splitSequence: order.rateSplitSequence,
+          dateYmd: order.dateYmd,
         })),
         includedIds,
         allocatedOrderIds: isExistingPayment
@@ -1523,6 +1525,7 @@ export function PaymentModalUpdated({
         availableCreditUsd: displayCreditBalanceUsd,
         isExistingPayment,
         savedBaselineTotalUsd: savedBaselinePaymentTotalUsd,
+        allocationOverrides: rateReconcileAllocations,
       }),
     [
       orders,
@@ -1532,6 +1535,7 @@ export function PaymentModalUpdated({
       payments,
       rateN,
       rateReconcileOrderId,
+      rateReconcileAllocations,
       customerBalanceResetPending,
       customerOpenDebtSignedUsd,
       displayCreditBalanceUsd,
@@ -2053,6 +2057,7 @@ export function PaymentModalUpdated({
         setDollarRate(snap.dollarRate.trim());
       }
       setRateReconciliationAudit(null);
+      setRateReconcileAllocations(null);
       setCommissionPercentStr(
         snap.commissionPercent?.trim() ? snap.commissionPercent.trim() : systemCommissionPercentStr,
       );
@@ -2105,6 +2110,7 @@ export function PaymentModalUpdated({
         setDollarRate(snap.dollarRate.trim());
       }
       setRateReconciliationAudit(null);
+      setRateReconcileAllocations(null);
       setCommissionPercentStr(
         snap.commissionPercent?.trim() ? snap.commissionPercent.trim() : systemCommissionPercentStr,
       );
@@ -2312,6 +2318,7 @@ export function PaymentModalUpdated({
         setDollarRate(snap.dollarRate);
       }
       setRateReconciliationAudit(null);
+      setRateReconcileAllocations(null);
       setCommissionPercentStr(snap.commissionPercentStr);
       setPayments(
         snap.payments.length > 0
@@ -2719,6 +2726,7 @@ export function PaymentModalUpdated({
     commissionPercentTouchedRef.current = false;
     setDollarRate(defaultRate.toFixed(4));
     setRateReconciliationAudit(null);
+    setRateReconcileAllocations(null);
     setRateReconcileOpen(false);
     setRateReconcileOrderId(null);
     setCommissionPercentStr(systemCommissionPercentStr);
@@ -3356,6 +3364,7 @@ export function PaymentModalUpdated({
       return { ok: false };
     }
     setRateReconciliationAudit(null);
+    setRateReconcileAllocations(null);
     const primaryPaymentCode = res.saved.primaryPaymentCode?.trim() ?? "";
     if (!primaryPaymentCode) {
       saveLockRef.current = false;
@@ -3525,6 +3534,7 @@ export function PaymentModalUpdated({
     if (!cid) return;
     setPayments([createDefaultLine()]);
     setRateReconciliationAudit(null);
+    setRateReconcileAllocations(null);
     setPaymentTimeHm(formatLocalHm(new Date()));
     setIncludedIds(null);
     setCustomerBalanceResetPending(false);
@@ -4149,12 +4159,15 @@ export function PaymentModalUpdated({
                     ⚙ התאמה אוטומטית
                   </button>
                 ) : null}
-                {canEditOrders && rateReconcilePreview.canReconcile ? (
+                {canEditOrders &&
+                rateReconcilePreview.usdBefore > 0.001 &&
+                rateReconcilePreview.orders.some((row) => row.differs) ? (
                   <button
                     type="button"
                     className="payment-upd-rate-reconcile-btn"
                     onClick={() => {
                       setRateReconcileOrderId(null);
+                      setRateReconcileAllocations(null);
                       setRateReconcileOpen(true);
                     }}
                     disabled={!customer || captureReadOnly}
@@ -4192,6 +4205,7 @@ export function PaymentModalUpdated({
                       dollarRateTouchedRef.current = true;
                       setDollarRate(sanitizePaymentIntakeRateInput(e.target.value));
                       setRateReconciliationAudit(null);
+                      setRateReconcileAllocations(null);
                     }}
                     aria-label="שער דולר"
                     readOnly={captureReadOnly}
@@ -5367,6 +5381,19 @@ export function PaymentModalUpdated({
                   preview={rateReconcilePreview}
                   onSelectOrder={setRateReconcileOrderId}
                   onCancel={() => setRateReconcileOpen(false)}
+                  onResetFifo={() => setRateReconcileAllocations(null)}
+                  onAllocationChange={(orderId, amountUsd) => {
+                    setRateReconcileAllocations((current) => {
+                      const next = {
+                        ...(current ??
+                          Object.fromEntries(
+                            rateReconcilePreview.allocations.map((row) => [row.orderId, row.amountUsd]),
+                          )),
+                      };
+                      next[orderId] = Number.isFinite(amountUsd) ? Math.max(0, amountUsd) : 0;
+                      return next;
+                    });
+                  }}
                   onConfirm={() => {
                     const applied = applyPaymentRateReconciliation({
                       preview: rateReconcilePreview,
@@ -5375,7 +5402,6 @@ export function PaymentModalUpdated({
                       countryCode: captureWorkCountry,
                     });
                     if (!applied.applied) {
-                      setRateReconcileOpen(false);
                       return;
                     }
                     setRateReconciliationAudit(applied.audit);

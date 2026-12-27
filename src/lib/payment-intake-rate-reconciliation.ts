@@ -16,6 +16,7 @@ import { planOrderRateSplits, type RateSplitPlan } from "@/lib/payment-intake-ra
 import {
   calculateTotals,
   DEFAULT_VAT_RATE,
+  normalizePaymentLine,
   roundMoney2,
   type PaymentLine,
 } from "@/lib/payment-updated";
@@ -32,6 +33,7 @@ export type PaymentRateReconciliationOrder = {
   commissionUsd?: number;
   rootOrderId?: string | null;
   splitSequence?: number | null;
+  dateYmd?: string | null;
 };
 
 const OPEN_DEBT_EPS = 0.001;
@@ -64,6 +66,26 @@ export function allocatePaymentRateReconciliationFifo(
   return allocated;
 }
 
+export function clampPaymentRateReconciliationAllocations(
+  orders: PaymentRateReconciliationOrder[],
+  paymentUsd: number,
+  overrides?: Record<string, number> | null,
+  openDebtUsd = 0,
+): Map<string, number> {
+  if (!overrides) return allocatePaymentRateReconciliationFifo(orders, paymentUsd, openDebtUsd);
+  const allocated = new Map<string, number>();
+  let paymentLeft = roundMoney2(Math.max(0, paymentUsd));
+  for (const order of orders) {
+    const remaining = paymentRateReconciliationRemainingUsd(order, openDebtUsd);
+    if (remaining <= OPEN_DEBT_EPS) continue;
+    const requested = roundMoney2(Math.max(0, Number(overrides[order.id]) || 0));
+    const take = roundMoney2(Math.min(requested, remaining, paymentLeft));
+    if (take > OPEN_DEBT_EPS) allocated.set(order.id, take);
+    paymentLeft = roundMoney2(Math.max(0, paymentLeft - take));
+  }
+  return allocated;
+}
+
 export type PaymentRateReconciliationOrderRow = {
   orderId: string;
   orderNumber: string;
@@ -74,8 +96,15 @@ export type PaymentRateReconciliationOrderRow = {
 
 export type PaymentRateReconciliationMode = "none" | "uniform" | "mixed";
 
+export type PaymentRateReconciliationAllocation = {
+  orderId: string;
+  amountUsd: number;
+};
+
 export type PaymentRateReconciliationPreview = {
   canReconcile: boolean;
+  canConfirm: boolean;
+  blockReason: string | null;
   mode: PaymentRateReconciliationMode;
   orders: PaymentRateReconciliationOrderRow[];
   ilsReceived: number;
@@ -90,6 +119,9 @@ export type PaymentRateReconciliationPreview = {
   netBalanceAfter: number | null;
   needsOrderSelection: boolean;
   plan: RateSplitPlan;
+  allocations: PaymentRateReconciliationAllocation[];
+  allocatedUsd: number;
+  ilsValueIsReceipt: boolean;
 };
 
 export type PaymentRateReconciliationAudit = {
@@ -101,15 +133,22 @@ export type PaymentRateReconciliationAudit = {
   differenceBeforeUsd: number;
   differenceAfterUsd: number;
   ilsReceived: number;
+  usdReceived?: number;
   countryCode: string;
   selectedOrderId: string | null;
+  allocations?: PaymentRateReconciliationAllocation[];
 };
+
+function receivedAmount(raw: unknown): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 
 function ilsReceivedFromLines(lines: PaymentLine[]): number {
   return roundMoney2(
     lines.reduce((sum, line) => {
-      const amount = typeof line.ilsAmount === "number" ? line.ilsAmount : 0;
-      return sum + (amount > 0 ? amount : 0);
+      const normalized = normalizePaymentLine(line);
+      return sum + receivedAmount(normalized.ilsAmount);
     }, 0),
   );
 }
@@ -117,8 +156,8 @@ function ilsReceivedFromLines(lines: PaymentLine[]): number {
 function usdReceivedFromLines(lines: PaymentLine[]): number {
   return roundMoney2(
     lines.reduce((sum, line) => {
-      const amount = typeof line.usdAmount === "number" ? line.usdAmount : 0;
-      return sum + (amount > 0 ? amount : 0);
+      const normalized = normalizePaymentLine(line);
+      return sum + receivedAmount(normalized.usdAmount);
     }, 0),
   );
 }
@@ -129,6 +168,33 @@ function uniqueRates(rates: number[]): number[] {
     if (!out.some((existing) => !paymentIntakeRatesDiffer(existing, rate))) out.push(rate);
   }
   return out;
+}
+
+function allocationList(allocated: Map<string, number>): PaymentRateReconciliationAllocation[] {
+  return [...allocated.entries()]
+    .filter(([, amountUsd]) => amountUsd > OPEN_DEBT_EPS)
+    .map(([orderId, amountUsd]) => ({ orderId, amountUsd: roundMoney2(amountUsd) }));
+}
+
+export function paymentRateReconciliationBlockReason(input: {
+  paymentUsd: number;
+  ilsReceived: number;
+  usdReceived: number;
+  intakeRate: number;
+  openOrderCount: number;
+  differingCount: number;
+  allocatedUsd: number;
+  actionCount: number;
+}): string | null {
+  if (!(input.intakeRate > 0)) return "יש להזין שער קליטה תקין";
+  if (!(input.paymentUsd > OPEN_DEBT_EPS || input.ilsReceived > OPEN_DEBT_EPS || input.usdReceived > OPEN_DEBT_EPS)) {
+    return "יש להזין סכום תשלום לפני התאמת השער";
+  }
+  if (!(input.openOrderCount > 0)) return "אין הזמנות עם חוב פתוח להתאמת שער";
+  if (!(input.differingCount > 0)) return "שערי ההזמנות הפתוחות תואמים לשער הקליטה";
+  if (!(input.allocatedUsd > OPEN_DEBT_EPS)) return "אין סכום מוקצה להזמנה עם חוב פתוח";
+  if (!(input.actionCount > 0)) return "ההקצאה הנוכחית אינה משנה שער של הזמנה פתוחה";
+  return null;
 }
 
 export function previewPaymentRateReconciliation(input: {
@@ -143,6 +209,7 @@ export function previewPaymentRateReconciliation(input: {
   availableCreditUsd: number;
   isExistingPayment?: boolean;
   savedBaselineTotalUsd?: number;
+  allocationOverrides?: Record<string, number> | null;
 }): PaymentRateReconciliationPreview {
   const intakeRate = Number(input.intakeRate) || 0;
   const vatRate = input.vatRate ?? DEFAULT_VAT_RATE;
@@ -151,9 +218,14 @@ export function previewPaymentRateReconciliation(input: {
     includedIds: input.includedIds,
     allocatedOrderIds: input.allocatedOrderIds,
   });
-  const openOrders = associated.filter(
-    (order) => paymentRateReconciliationRemainingUsd(order, input.openDebtUsd) > OPEN_DEBT_EPS,
-  );
+  const openOrders = associated
+    .filter((order) => paymentRateReconciliationRemainingUsd(order, input.openDebtUsd) > OPEN_DEBT_EPS)
+    .slice()
+    .sort((a, b) => {
+      const dateCmp = String(a.dateYmd ?? "").localeCompare(String(b.dateYmd ?? ""));
+      if (dateCmp !== 0) return dateCmp;
+      return String(a.orderNumber ?? "").localeCompare(String(b.orderNumber ?? ""));
+    });
   const orders = openOrders.map((order) => {
     const orderRate = parsePaymentIntakeOrderRate(order.rate);
     return {
@@ -181,10 +253,18 @@ export function previewPaymentRateReconciliation(input: {
   });
 
   const mixed = distinctRates.length > 1;
-  const canReconcile = (ilsReceived > 0.001 || usdReceived > 0.001) && intakeRate > 0 && differing.length > 0;
+  const paymentReceived = usdBefore > OPEN_DEBT_EPS || ilsReceived > OPEN_DEBT_EPS || usdReceived > OPEN_DEBT_EPS;
+  const canReconcile = paymentReceived && intakeRate > 0 && differing.length > 0;
   const mode: PaymentRateReconciliationMode = !canReconcile ? "none" : mixed ? "mixed" : "uniform";
   const proposedRate = canReconcile ? intakeRate : null;
-  const allocated = allocatePaymentRateReconciliationFifo(openOrders, usdBefore, input.openDebtUsd);
+  const allocated = clampPaymentRateReconciliationAllocations(
+    openOrders,
+    usdBefore,
+    input.allocationOverrides,
+    input.openDebtUsd,
+  );
+  const allocations = allocationList(allocated);
+  const allocatedUsd = roundMoney2(allocations.reduce((sum, row) => sum + row.amountUsd, 0));
   const plan = planOrderRateSplits({
     orders: openOrders.map((order) => {
       const totalUsd = roundMoney2(order.totalUsd ?? order.remainingUsd ?? input.openDebtUsd);
@@ -206,12 +286,25 @@ export function previewPaymentRateReconciliation(input: {
     existingOrderNumbers: input.orders.map((order) => order.orderNumber?.trim() || "").filter(Boolean),
   });
 
+  const blockReason = paymentRateReconciliationBlockReason({
+    paymentUsd: usdBefore,
+    ilsReceived,
+    usdReceived,
+    intakeRate,
+    openOrderCount: openOrders.length,
+    differingCount: differing.length,
+    allocatedUsd,
+    actionCount: plan.actions.length,
+  });
+  const canConfirm = canReconcile && blockReason == null && plan.actions.length > 0;
   const usdAfter = canReconcile ? usdBefore : null;
   const differenceUsd = canReconcile ? 0 : null;
   const netBalanceAfter = canReconcile ? netBalanceBefore : null;
 
   return {
     canReconcile,
+    canConfirm,
+    blockReason,
     mode,
     orders,
     ilsReceived,
@@ -226,6 +319,9 @@ export function previewPaymentRateReconciliation(input: {
     netBalanceAfter,
     needsOrderSelection: false,
     plan,
+    allocations,
+    allocatedUsd,
+    ilsValueIsReceipt: ilsReceived > OPEN_DEBT_EPS,
   };
 }
 
@@ -241,7 +337,7 @@ export function applyPaymentRateReconciliation(input: {
   audit: PaymentRateReconciliationAudit | null;
 } {
   const lines = input.lines.map((line) => ({ ...line }));
-  if (!input.preview.canReconcile || input.preview.proposedRate == null || input.preview.usdAfter == null) {
+  if (!input.preview.canConfirm || input.preview.proposedRate == null || input.preview.usdAfter == null) {
     return {
       applied: false,
       dollarRate: formatPaymentIntakeDollarRate(input.preview.intakeRate),
@@ -279,8 +375,10 @@ export function applyPaymentRateReconciliation(input: {
       differenceBeforeUsd: roundMoney2(input.preview.usdAfter - originalPaymentUsd),
       differenceAfterUsd: 0,
       ilsReceived: input.preview.ilsReceived,
+      usdReceived: input.preview.usdReceived,
       countryCode: input.countryCode,
       selectedOrderId: input.preview.selectedOrderId,
+      allocations: input.preview.allocations,
     },
   };
 }
@@ -295,6 +393,9 @@ export function paymentRateReconciliationAuditForSave(input: {
   if (!(audit.originalIntakeRate > 0) || !(audit.adjustedIntakeRate > 0)) return null;
   if (paymentIntakeRatesDiffer(audit.adjustedIntakeRate, input.savedRate)) return null;
   if (Math.abs(roundMoney2(audit.adjustedPaymentUsd) - roundMoney2(input.savedPaymentUsd)) > 0.02) return null;
-  if (!(audit.ilsReceived > 0)) return null;
+  const receivedIls = Number(audit.ilsReceived) || 0;
+  const receivedUsd = Number(audit.usdReceived) || 0;
+  const paymentUsd = Number(audit.adjustedPaymentUsd) || 0;
+  if (!(receivedIls > 0 || receivedUsd > 0 || paymentUsd > 0)) return null;
   return audit;
 }

@@ -1488,6 +1488,30 @@ export async function savePaymentUpdatedAction(
         await removeCaptureForReplacement(tx, existingCapture);
       }
       let rateSplitSyncOrderIds: string[] = [];
+      if (form.rateReconciliation) {
+        const draftAllocations = (form.rateReconciliation.allocations ?? [])
+          .filter((row) => row.orderId && Number(row.amountUsd) > ALLOC_EPS)
+          .map((row) => [row.orderId, roundMoney2(Number(row.amountUsd))] as [string, number]);
+        if (draftAllocations.length > 0) {
+          allocationEntries = draftAllocations;
+          const allocatedDraft = roundMoney2(
+            allocationEntries.reduce((sum, [, amountUsd]) => sum + amountUsd, 0),
+          );
+          const leftoverUsd = roundMoney2(Math.max(0, totals.totalUsd - allocatedDraft));
+          if (deferSurplus) {
+            deferredSurplusUsd = leftoverUsd;
+            unallocatedUsd = leftoverUsd;
+          } else if (surplusToCommission) {
+            surplusFeeUsd = leftoverUsd;
+            unallocatedUsd = 0;
+          } else if (surplusForfeit) {
+            forfeitToCommissionUsd = leftoverUsd;
+            unallocatedUsd = 0;
+          } else {
+            unallocatedUsd = leftoverUsd;
+          }
+        }
+      }
       if (form.rateReconciliation && allocationEntries.length > 0) {
         const preSplitOrderIds = allocationEntries.map(([id]) => id);
         const split = await applyOrderRateSplitPlanInTx(tx, {
@@ -1680,7 +1704,7 @@ export async function savePaymentUpdatedAction(
       }
 
       if (
-        surplusAsCredit &&
+        (surplusAsCredit || Boolean(form.rateReconciliation)) &&
         !deferSurplus &&
         unallocatedUsd > ALLOC_EPS &&
         !form.applyCustomerBalanceReset &&

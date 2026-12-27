@@ -22,6 +22,19 @@ function ilsLine(amount: number, extra?: Partial<PaymentLine>): PaymentLine {
   };
 }
 
+function usdLine(amount: number, extra?: Partial<PaymentLine>): PaymentLine {
+  return {
+    id: "usd-1",
+    vatMode: "EXEMPT",
+    usdAmount: amount,
+    ilsAmount: "",
+    usdPaymentMethod: "CASH",
+    ilsPaymentMethod: "CASH",
+    paymentMethod: "CASH",
+    ...extra,
+  };
+}
+
 function order(
   id: string,
   rate: string,
@@ -111,6 +124,10 @@ describe("payment intake rate reconciliation", () => {
     assert.equal(preview.usdReceived, 200);
     assert.equal(preview.ilsReceived, 3500);
     assert.equal(preview.usdBefore, 1172.22);
+    assert.equal(preview.canReconcile, true);
+    assert.equal(preview.canConfirm, true);
+    assert.equal(preview.plan.requiresSplit, true);
+    assert.equal(preview.plan.orders[0]?.after[1]?.amountUsd, 1172.22);
     const applied = applyPaymentRateReconciliation({ preview, lines, countryCode: "TR" });
     assert.equal(applied.dollarRate, "3.6000");
     assert.equal(applied.lines[0]?.usdAmount, 200);
@@ -229,9 +246,14 @@ describe("payment intake rate reconciliation", () => {
     assert.match(modal, /ההתאמה אושרה. הפיצול יישמר יחד עם התשלום/);
     assert.match(save, /await prisma\.\$transaction\(async \(tx\) => \{/);
     assert.match(save, /applyOrderRateSplitPlanInTx\(tx/);
+    assert.match(save, /form.rateReconciliation.allocations/);
     assert.match(persist, /FOR UPDATE/);
     assert.match(persist, /countryCode: scope.workCountry/);
     assert.match(persist, /saveRequestId/);
+    const ui = readFileSync(resolve("src/components/admin/PaymentRateReconciliationModal.tsx"), "utf8");
+    assert.equal(ui.includes("<table"), false);
+    assert.match(ui, /יתרה בשער המקורי/);
+    assert.match(ui, /סכום מותאם בשער הקליטה/);
   });
 
   it("does not reconcile when every order rate already matches the payment rate", () => {
@@ -244,5 +266,95 @@ describe("payment intake rate reconciliation", () => {
       availableCreditUsd: 0,
     });
     assert.equal(preview.canReconcile, false);
+    assert.equal(preview.canConfirm, false);
+    assert.equal(preview.blockReason, "שערי ההזמנות הפתוחות תואמים לשער הקליטה");
+  });
+
+  it("reconciles a USD-only payment and keeps the save audit", () => {
+    const lines = [usdLine(10)];
+    const preview = previewPaymentRateReconciliation({
+      orders: [order("o1", "3.5000", "TR-154-0006", { totalUsd: 101, remainingUsd: 101 })],
+      includedIds: ["o1"],
+      lines,
+      intakeRate: 3.8,
+      openDebtUsd: 101,
+      availableCreditUsd: 0,
+    });
+    assert.equal(preview.usdReceived, 10);
+    assert.equal(preview.ilsReceived, 0);
+    assert.equal(preview.usdBefore, 10);
+    assert.equal(preview.canReconcile, true);
+    assert.equal(preview.canConfirm, true);
+    assert.equal(preview.ilsValueIsReceipt, false);
+    assert.equal(preview.plan.requiresSplit, true);
+    assert.equal(preview.plan.orders[0]?.after[1]?.amountUsd, 10);
+    assert.equal(preview.plan.orders[0]?.after[1]?.rate, 3.8);
+    assert.equal(preview.plan.orders[0]?.after[1]?.orderNumber, "TR-154-0006-1");
+    assert.equal(preview.plan.orders[0]?.after[0]?.rate, 3.5);
+    const applied = applyPaymentRateReconciliation({ preview, lines, countryCode: "TR" });
+    assert.equal(applied.applied, true);
+    assert.equal(applied.lines[0]?.usdAmount, 10);
+    assert.equal(applied.dollarRate, "3.8000");
+    const saved = paymentRateReconciliationAuditForSave({
+      audit: applied.audit,
+      savedRate: 3.8,
+      savedPaymentUsd: 10,
+    });
+    assert.equal(saved?.usdReceived, 10);
+    assert.equal(saved?.ilsReceived, 0);
+    assert.equal(saved?.allocations?.[0]?.amountUsd, 10);
+  });
+
+  it("allocates FIFO to the oldest open order even when the list is unsorted", () => {
+    const preview = previewPaymentRateReconciliation({
+      orders: [
+        { ...order("newer", "3.5000", "TR-154-K01006", { totalUsd: 101, remainingUsd: 101 }), dateYmd: "2026-12-20" },
+        { ...order("older", "3.5000", "TR-154-0001", { totalUsd: 101, remainingUsd: 101 }), dateYmd: "2026-12-01" },
+      ],
+      includedIds: null,
+      lines: [usdLine(10)],
+      intakeRate: 3.8,
+      openDebtUsd: 202,
+      availableCreditUsd: 0,
+    });
+    assert.equal(preview.plan.orders[0]?.orderNumber, "TR-154-0001");
+    assert.equal(preview.plan.orders[0]?.allocatedUsd, 10);
+    assert.equal(preview.plan.orders[1]?.allocatedUsd, 0);
+    assert.equal(preview.plan.orders[0]?.after[1]?.orderNumber, "TR-154-0001-1");
+  });
+
+  it("lets a manual allocation replace FIFO without changing the payment amount", () => {
+    const lines = [usdLine(400)];
+    const preview = previewPaymentRateReconciliation({
+      orders: [
+        order("o1", "3.5000", "TR-1", { totalUsd: 500, remainingUsd: 500 }),
+        order("o2", "3.5000", "TR-2", { totalUsd: 500, remainingUsd: 500 }),
+      ],
+      includedIds: ["o1", "o2"],
+      lines,
+      intakeRate: 3.8,
+      openDebtUsd: 1000,
+      availableCreditUsd: 0,
+      allocationOverrides: { o1: 100, o2: 300 },
+    });
+    assert.equal(preview.usdBefore, 400);
+    assert.equal(preview.allocations.find((row) => row.orderId === "o1")?.amountUsd, 100);
+    assert.equal(preview.allocations.find((row) => row.orderId === "o2")?.amountUsd, 300);
+    assert.equal(preview.plan.orders[0]?.allocatedUsd, 100);
+    assert.equal(preview.plan.orders[1]?.allocatedUsd, 300);
+    assert.equal(preview.canConfirm, true);
+  });
+
+  it("shows a clear reason when reconciliation cannot be confirmed", () => {
+    const preview = previewPaymentRateReconciliation({
+      orders: [order("o1", "3.5000", "TR-1", { totalUsd: 100, remainingUsd: 100 })],
+      includedIds: ["o1"],
+      lines: [usdLine(0)],
+      intakeRate: 3.8,
+      openDebtUsd: 100,
+      availableCreditUsd: 0,
+    });
+    assert.equal(preview.canConfirm, false);
+    assert.equal(preview.blockReason, "יש להזין סכום תשלום לפני התאמת השער");
   });
 });

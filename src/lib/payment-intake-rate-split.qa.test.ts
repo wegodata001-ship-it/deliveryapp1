@@ -157,6 +157,20 @@ describe("order rate split", () => {
     assert.equal(plan.actions[0] && plan.actions[0].kind === "split" ? plan.actions[0].rootOrderId : "", "root");
   });
 
+  it("numbers additional splits from the commercial root TR-154-0006", () => {
+    assert.equal(nextRateSplitOrderNumber("TR-154-0006", ["TR-154-0006"]), "TR-154-0006-1");
+    assert.equal(
+      nextRateSplitOrderNumber("TR-154-0006-4", [
+        "TR-154-0006",
+        "TR-154-0006-1",
+        "TR-154-0006-2",
+        "TR-154-0006-3",
+        "TR-154-0006-4",
+      ]),
+      "TR-154-0006-5",
+    );
+  });
+
   it("continues split numbering from the commercial root through -5", () => {
     assert.equal(
       nextRateSplitOrderNumber("TR-154-0005-2", [
