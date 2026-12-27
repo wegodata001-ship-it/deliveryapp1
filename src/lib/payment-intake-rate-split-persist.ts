@@ -177,6 +177,12 @@ export async function applyOrderRateSplitPlanInTx(
   const rows = await tx.order.findMany({
     where: { id: { in: orderIds }, customerId: input.customerId, deletedAt: null, countryCode: scope.workCountry },
   });
+  const rootIds = [
+    ...new Set(rows.map((row) => row.rateSplitRootOrderId || row.id).filter(Boolean)),
+  ];
+  for (const rootId of rootIds) {
+    await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${rootId} FOR UPDATE`;
+  }
   const paid = await tx.payment.groupBy({
     by: ["orderId"],
     where: { orderId: { in: orderIds }, ...activePaidPaymentWhere },
@@ -184,25 +190,27 @@ export async function applyOrderRateSplitPlanInTx(
   });
   const paidById = new Map(paid.map((row) => [row.orderId ?? "", Number(row._sum.amountUsd ?? 0)]));
   const numbers = await tx.order.findMany({
-    where: { customerId: input.customerId, deletedAt: null, countryCode: scope.workCountry, orderNumber: { not: null } },
+    where: { customerId: input.customerId, countryCode: scope.workCountry, orderNumber: { not: null } },
     select: { orderNumber: true },
   });
-  const sources: RateSplitSourceOrder[] = rows.map((row) => {
-    const totalUsd = Number(row.totalUsd ?? 0);
-    const paidUsd = paidById.get(row.id) ?? 0;
-    return {
-      id: row.id,
-      orderNumber: row.orderNumber?.trim() || row.id,
-      totalUsd,
-      paidUsd,
-      remainingUsd: roundMoney2(Math.max(0, totalUsd - paidUsd)),
-      commissionUsd: Number(row.commissionUsd ?? 0),
-      rate: Number(row.usdRateUsed ?? row.exchangeRate ?? 0),
-      vatPercent: Number(row.vatRate ?? 18),
-      rootOrderId: row.rateSplitRootOrderId,
-      splitSequence: row.rateSplitSequence,
-    };
-  });
+  const sources: RateSplitSourceOrder[] = rows
+    .map((row) => {
+      const totalUsd = Number(row.totalUsd ?? 0);
+      const paidUsd = paidById.get(row.id) ?? 0;
+      return {
+        id: row.id,
+        orderNumber: row.orderNumber?.trim() || row.id,
+        totalUsd,
+        paidUsd,
+        remainingUsd: roundMoney2(Math.max(0, totalUsd - paidUsd)),
+        commissionUsd: Number(row.commissionUsd ?? 0),
+        rate: Number(row.usdRateUsed ?? row.exchangeRate ?? 0),
+        vatPercent: Number(row.vatRate ?? 18),
+        rootOrderId: row.rateSplitRootOrderId,
+        splitSequence: row.rateSplitSequence,
+      };
+    })
+    .filter((row) => row.remainingUsd > 0.001);
   const allocated = new Map(input.allocationEntries);
   const plan = planOrderRateSplits({
     orders: sources,
@@ -211,7 +219,8 @@ export async function applyOrderRateSplitPlanInTx(
     existingOrderNumbers: numbers.map((row) => row.orderNumber ?? "").filter(Boolean),
   });
 
-  const nextAllocation = new Map(input.allocationEntries);
+  const openIds = new Set(sources.map((row) => row.id));
+  const nextAllocation = new Map(input.allocationEntries.filter(([id]) => openIds.has(id)));
   const createdSplitIds: string[] = [];
   for (const action of plan.actions) {
     if (action.kind === "update-rate") {
@@ -271,7 +280,7 @@ async function createSplitOrder(
 ): Promise<string> {
   if (!source) throw new Error("הזמנת המקור לפיצול לא נמצאה");
   const duplicate = await tx.order.findFirst({
-    where: { orderNumber: action.splitOrderNumber, deletedAt: null },
+    where: { orderNumber: action.splitOrderNumber },
     select: { id: true },
   });
   if (duplicate) throw new Error("מספר ההזמנה המפוצלת כבר קיים");

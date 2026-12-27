@@ -87,7 +87,7 @@ describe("order rate split", () => {
     assert.equal(second.orders[0]?.after[1]?.orderNumber, "TR-1-2");
     assert.equal(second.orders[0]?.after[1]?.amountUsd, 1000);
     assert.equal(second.orders[0]?.after[1]?.rate, 3.7);
-    assert.equal(second.orders[1]?.action, "none");
+    assert.equal(second.orders.some((row) => row.orderId === "o2"), false);
     assert.equal(
       (second.orders[0]?.after[0]?.amountUsd ?? 0) + 2000 + (second.orders[0]?.after[1]?.amountUsd ?? 0),
       5000,
@@ -155,6 +155,49 @@ describe("order rate split", () => {
     });
     assert.equal(plan.orders[0]?.after[1]?.orderNumber, "TR-154-0005-2");
     assert.equal(plan.actions[0] && plan.actions[0].kind === "split" ? plan.actions[0].rootOrderId : "", "root");
+  });
+
+  it("continues split numbering from the commercial root through -5", () => {
+    assert.equal(
+      nextRateSplitOrderNumber("TR-154-0005-2", [
+        "TR-154-0005",
+        "TR-154-0005-1",
+        "TR-154-0005-2",
+        "TR-154-0005-3",
+        "TR-154-0005-4",
+      ]),
+      "TR-154-0005-5",
+    );
+    const plan = planOrderRateSplits({
+      orders: [
+        order({
+          id: "child",
+          orderNumber: "TR-154-0005-4",
+          totalUsd: 400,
+          rate: 3.7,
+          rootOrderId: "root",
+        }),
+      ],
+      allocatedUsdByOrderId: { child: 150 },
+      paymentRate: 3.8,
+      existingOrderNumbers: [
+        "TR-154-0005",
+        "TR-154-0005-1",
+        "TR-154-0005-2",
+        "TR-154-0005-3",
+        "TR-154-0005-4",
+      ],
+    });
+    assert.equal(plan.orders[0]?.after[1]?.orderNumber, "TR-154-0005-5");
+    assert.equal(plan.orders[0]?.after[1]?.rate, 3.8);
+    assert.equal(plan.orders[0]?.after[0]?.rate, 3.7);
+  });
+
+  it("does not recycle a previously used split number", () => {
+    assert.equal(
+      nextRateSplitOrderNumber("TR-154-0005", ["TR-154-0005", "TR-154-0005-1", "TR-154-0005-3"]),
+      "TR-154-0005-4",
+    );
   });
 
   it("TEST 15: the dollar total of related orders stays unchanged", () => {

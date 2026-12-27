@@ -13577,8 +13577,8 @@ select.payment-modal-inline-input {
 }
 
 .payment-rate-reconcile-modal {
-  width: min(520px, 100%);
-  max-height: min(80vh, 640px);
+  width: min(920px, 100%);
+  max-height: min(86vh, 760px);
   overflow: auto;
   background: #fff;
   border: 1px solid #e1e6ec;
@@ -13636,6 +13636,15 @@ select.payment-modal-inline-input {
   margin: 8px 0 0;
   font-size: 12px;
   color: #5c6b7a;
+}
+
+.payment-rate-reconcile-modal__row--new {
+  background: #ecfdf5;
+}
+
+.payment-rate-reconcile-modal__rate--new {
+  color: #047857;
+  font-weight: 800;
 }
 
 .payment-rate-reconcile-modal__confirm,

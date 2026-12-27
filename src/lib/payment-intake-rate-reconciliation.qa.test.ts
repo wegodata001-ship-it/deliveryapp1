@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   applyPaymentRateReconciliation,
   paymentRateReconciliationAuditForSave,
@@ -168,6 +170,68 @@ describe("payment intake rate reconciliation", () => {
     assert.equal(saved?.adjustedIntakeRate, 3.8);
     assert.equal(saved?.ilsReceived, 3800);
     assert.equal(saved?.countryCode, "TR");
+  });
+
+  it("allocates FIFO to the open order when the first order is already paid", () => {
+    const preview = previewPaymentRateReconciliation({
+      orders: [
+        order("closed", "3.6000", "TR-154-0001", { totalUsd: 100, paidUsd: 100, remainingUsd: 0 }),
+        order("open", "3.6000", "TR-154-0002", { totalUsd: 200, paidUsd: 0, remainingUsd: 200 }),
+      ],
+      includedIds: null,
+      lines: [ilsLine(380)],
+      intakeRate: 3.8,
+      openDebtUsd: 200,
+      availableCreditUsd: 0,
+    });
+    assert.equal(preview.intakeRate, 3.8);
+    assert.equal(preview.canReconcile, true);
+    assert.equal(preview.plan.orders.some((row) => row.orderId === "closed"), false);
+    assert.equal(preview.plan.orders[0]?.orderNumber, "TR-154-0002");
+    assert.equal(preview.plan.orders[0]?.before.rate, 3.6);
+    assert.equal(preview.plan.requiresSplit, true);
+    assert.equal(preview.plan.orders[0]?.after[1]?.rate, 3.8);
+    assert.equal(preview.plan.orders[0]?.after[1]?.amountUsd, 100);
+    assert.equal(preview.plan.orders[0]?.after[0]?.rate, 3.6);
+    const splitUsd = preview.plan.actions.reduce(
+      (sum, action) => sum + (action.kind === "split" ? action.splitAmountUsd : 0),
+      0,
+    );
+    assert.equal(splitUsd, 100);
+  });
+
+  it("splits each open FIFO order and leaves paid orders unchanged", () => {
+    const preview = previewPaymentRateReconciliation({
+      orders: [
+        order("paid", "3.6000", "TR-1", { totalUsd: 500, paidUsd: 500, remainingUsd: 0 }),
+        order("o2", "3.6000", "TR-2", { totalUsd: 80, remainingUsd: 80 }),
+        order("o3", "3.6000", "TR-3", { totalUsd: 80, remainingUsd: 80 }),
+      ],
+      includedIds: null,
+      lines: [ilsLine(456)],
+      intakeRate: 3.8,
+      openDebtUsd: 160,
+      availableCreditUsd: 0,
+    });
+    assert.equal(preview.usdBefore, 120);
+    assert.equal(preview.plan.orders[0]?.action, "update-rate");
+    assert.equal(preview.plan.orders[0]?.after[0]?.rate, 3.8);
+    assert.equal(preview.plan.orders[1]?.action, "split");
+    assert.equal(preview.plan.orders[1]?.after[1]?.amountUsd, 40);
+    assert.equal(preview.plan.orders[1]?.after[1]?.rate, 3.8);
+  });
+
+  it("keeps confirmation as a draft and persists the split only inside the payment save transaction", () => {
+    const modal = readFileSync(resolve("src/components/admin/PaymentModalUpdated.tsx"), "utf8");
+    const persist = readFileSync(resolve("src/lib/payment-intake-rate-split-persist.ts"), "utf8");
+    const save = readFileSync(resolve("src/app/admin/payments-updated/actions.ts"), "utf8");
+    assert.match(modal, /setRateReconciliationAudit\(applied.audit\)/);
+    assert.match(modal, /ההתאמה אושרה. הפיצול יישמר יחד עם התשלום/);
+    assert.match(save, /await prisma\.\$transaction\(async \(tx\) => \{/);
+    assert.match(save, /applyOrderRateSplitPlanInTx\(tx/);
+    assert.match(persist, /FOR UPDATE/);
+    assert.match(persist, /countryCode: scope.workCountry/);
+    assert.match(persist, /saveRequestId/);
   });
 
   it("does not reconcile when every order rate already matches the payment rate", () => {

@@ -30,7 +30,39 @@ export type PaymentRateReconciliationOrder = {
   paidUsd?: number;
   remainingUsd?: number;
   commissionUsd?: number;
+  rootOrderId?: string | null;
+  splitSequence?: number | null;
 };
+
+const OPEN_DEBT_EPS = 0.001;
+
+export function paymentRateReconciliationRemainingUsd(order: PaymentRateReconciliationOrder, openDebtUsd = 0): number {
+  if (order.remainingUsd != null && Number.isFinite(Number(order.remainingUsd))) {
+    return roundMoney2(Math.max(0, Number(order.remainingUsd)));
+  }
+  const totalUsd = roundMoney2(order.totalUsd ?? openDebtUsd);
+  const paidUsd = roundMoney2(order.paidUsd ?? 0);
+  return roundMoney2(Math.max(0, totalUsd - paidUsd));
+}
+
+export function allocatePaymentRateReconciliationFifo(
+  orders: PaymentRateReconciliationOrder[],
+  paymentUsd: number,
+  openDebtUsd = 0,
+): Map<string, number> {
+  const allocated = new Map<string, number>();
+  let paymentLeft = roundMoney2(Math.max(0, paymentUsd));
+  for (const order of orders) {
+    if (paymentLeft <= OPEN_DEBT_EPS) break;
+    const remaining = paymentRateReconciliationRemainingUsd(order, openDebtUsd);
+    if (remaining <= OPEN_DEBT_EPS) continue;
+    const take = roundMoney2(Math.min(paymentLeft, remaining));
+    if (take <= OPEN_DEBT_EPS) continue;
+    allocated.set(order.id, take);
+    paymentLeft = roundMoney2(paymentLeft - take);
+  }
+  return allocated;
+}
 
 export type PaymentRateReconciliationOrderRow = {
   orderId: string;
@@ -119,7 +151,10 @@ export function previewPaymentRateReconciliation(input: {
     includedIds: input.includedIds,
     allocatedOrderIds: input.allocatedOrderIds,
   });
-  const orders = associated.map((order) => {
+  const openOrders = associated.filter(
+    (order) => paymentRateReconciliationRemainingUsd(order, input.openDebtUsd) > OPEN_DEBT_EPS,
+  );
+  const orders = openOrders.map((order) => {
     const orderRate = parsePaymentIntakeOrderRate(order.rate);
     return {
       orderId: order.id,
@@ -149,21 +184,9 @@ export function previewPaymentRateReconciliation(input: {
   const canReconcile = (ilsReceived > 0.001 || usdReceived > 0.001) && intakeRate > 0 && differing.length > 0;
   const mode: PaymentRateReconciliationMode = !canReconcile ? "none" : mixed ? "mixed" : "uniform";
   const proposedRate = canReconcile ? intakeRate : null;
-  const allocated = new Map<string, number>();
-  let paymentLeft = usdBefore;
-  for (const order of associated) {
-    if (paymentLeft <= 0.001) break;
-    const remaining = roundMoney2(
-      order.remainingUsd ??
-        Math.max(0, (order.totalUsd ?? input.openDebtUsd) - (order.paidUsd ?? 0)),
-    );
-    const take = roundMoney2(Math.min(paymentLeft, remaining > 0 ? remaining : paymentLeft));
-    if (take <= 0.001) continue;
-    allocated.set(order.id, take);
-    paymentLeft = roundMoney2(paymentLeft - take);
-  }
+  const allocated = allocatePaymentRateReconciliationFifo(openOrders, usdBefore, input.openDebtUsd);
   const plan = planOrderRateSplits({
-    orders: associated.map((order) => {
+    orders: openOrders.map((order) => {
       const totalUsd = roundMoney2(order.totalUsd ?? order.remainingUsd ?? input.openDebtUsd);
       const paidUsd = roundMoney2(order.paidUsd ?? 0);
       return {
@@ -171,13 +194,16 @@ export function previewPaymentRateReconciliation(input: {
         orderNumber: order.orderNumber?.trim() || order.id,
         totalUsd,
         paidUsd,
-        remainingUsd: roundMoney2(order.remainingUsd ?? Math.max(0, totalUsd - paidUsd)),
+        remainingUsd: paymentRateReconciliationRemainingUsd(order, input.openDebtUsd),
         commissionUsd: roundMoney2(order.commissionUsd ?? 0),
         rate: parsePaymentIntakeOrderRate(order.rate) ?? 0,
+        rootOrderId: order.rootOrderId,
+        splitSequence: order.splitSequence,
       };
     }),
     allocatedUsdByOrderId: allocated,
     paymentRate: intakeRate,
+    existingOrderNumbers: input.orders.map((order) => order.orderNumber?.trim() || "").filter(Boolean),
   });
 
   const usdAfter = canReconcile ? usdBefore : null;

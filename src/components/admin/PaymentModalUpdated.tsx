@@ -1505,8 +1505,12 @@ export function PaymentModalUpdated({
           rate: String(order.rate ?? ""),
           totalUsd: Number(order.totalAmountUsd) || 0,
           paidUsd: Number(order.dbPaidUsd) || 0,
-          remainingUsd: Number(order.dbRemainingUsd) || 0,
+          remainingUsd: Number.isFinite(Number(order.dbRemainingUsd))
+            ? Math.max(0, Number(order.dbRemainingUsd))
+            : Math.max(0, (Number(order.totalAmountUsd) || 0) - (Number(order.dbPaidUsd) || 0)),
           commissionUsd: Number(order.commissionUsd) || 0,
+          rootOrderId: order.rateSplitRootOrderId,
+          splitSequence: order.rateSplitSequence,
         })),
         includedIds,
         allocatedOrderIds: isExistingPayment

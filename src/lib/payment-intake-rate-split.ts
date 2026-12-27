@@ -24,6 +24,7 @@ export type RateSplitSourceOrder = {
 };
 
 export type RateSplitPreviewRow = {
+  originalOrderNumber: string;
   orderNumber: string;
   amountUsd: number;
   rate: number;
@@ -129,6 +130,7 @@ export function planOrderRateSplits(input: {
     const vat = order.vatPercent ?? 18;
     const allocatedUsd = roundMoney2(Math.min(Math.max(0, allocated.get(order.id) ?? 0), remainingUsd));
     const before: RateSplitPreviewRow = {
+      originalOrderNumber: order.orderNumber,
       orderNumber: order.orderNumber,
       amountUsd: totalUsd,
       rate,
@@ -137,6 +139,9 @@ export function planOrderRateSplits(input: {
       remainingUsd,
       kind: "original",
     };
+    if (remainingUsd <= 0.001) {
+      continue;
+    }
     const ratesDiffer = rate > 0 && paymentRate > 0 && Math.abs(rate - paymentRate) > 0.0001;
     if (!(allocatedUsd > 0.001) || !ratesDiffer) {
       orders.push({
@@ -178,6 +183,7 @@ export function planOrderRateSplits(input: {
         before,
         after: [
           {
+            originalOrderNumber: order.orderNumber,
             orderNumber: order.orderNumber,
             amountUsd: totalUsd,
             rate: paymentRate,
@@ -229,6 +235,7 @@ export function planOrderRateSplits(input: {
       before,
       after: [
         {
+          originalOrderNumber: order.orderNumber,
           orderNumber: order.orderNumber,
           amountUsd: originalTotalAfter,
           rate,
@@ -238,6 +245,7 @@ export function planOrderRateSplits(input: {
           kind: "original",
         },
         {
+          originalOrderNumber: order.orderNumber,
           orderNumber: splitOrderNumber,
           amountUsd: splitUsd,
           rate: paymentRate,
@@ -251,7 +259,12 @@ export function planOrderRateSplits(input: {
     });
   }
 
-  const totalUsdBefore = roundMoney2(input.orders.reduce((sum, order) => sum + Math.max(0, order.totalUsd), 0));
+  const totalUsdBefore = roundMoney2(
+    input.orders.reduce((sum, order) => {
+      const remainingUsd = roundMoney2(Math.max(0, order.remainingUsd));
+      return remainingUsd > 0.001 ? sum + Math.max(0, order.totalUsd) : sum;
+    }, 0),
+  );
   const totalUsdAfter = roundMoney2(
     orders.reduce((sum, order) => sum + order.after.reduce((inner, row) => inner + row.amountUsd, 0), 0),
   );
