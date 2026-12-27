@@ -23,6 +23,7 @@ import {
 import {
   CLIENT_LEDGER_VIEW_PERMISSIONS,
   buildClientLedgerListWhere,
+  clientLedgerExportWhere,
   clientLedgerListOrderBy,
   customerLedgerListWhere,
 } from "@/lib/client-ledger-list-where";
@@ -32,14 +33,62 @@ import {
   clientLedgerExportRow,
   generateClientLedgerExcel,
   type ClientLedgerExportKind,
+  type ClientLedgerExportRecord,
   type ClientLedgerExportScope,
 } from "@/lib/client-ledger-export";
+import { CountryScopeError } from "@/lib/country-data-scope";
 
-async function isCustomerVisibleInLedgerList(customerId: string): Promise<boolean> {
+async function isCustomerVisibleInLedgerList(customerId: string, workCountry: string): Promise<boolean> {
   const count = await prisma.customer.count({
-    where: { id: customerId.trim(), ...customerLedgerListWhere() },
+    where: { id: customerId.trim(), ...customerLedgerListWhere(workCountry) },
   });
   return count > 0;
+}
+
+const CLIENT_LEDGER_EXPORT_SELECT = {
+  customerCode: true,
+  oldCustomerCode: true,
+  nameHe: true,
+  nameAr: true,
+  nameEn: true,
+  displayName: true,
+  phone: true,
+  phone2: true,
+  email: true,
+  address: true,
+  city: true,
+  region: true,
+  country: true,
+  notes: true,
+  customerType: true,
+  isActive: true,
+  countryCode: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+async function loadClientLedgerExportRecords(params: {
+  workCountry: string;
+  scope: ClientLedgerExportScope;
+  query?: string;
+  fromYmd?: string;
+  toYmd?: string;
+  sort?: ClientLedgerListSort;
+}): Promise<ClientLedgerExportRecord[]> {
+  const scope = params.scope === "filtered" ? "filtered" : "all";
+  const where = clientLedgerExportWhere({
+    workCountry: params.workCountry,
+    scope,
+    query: params.query,
+    fromYmd: params.fromYmd,
+    toYmd: params.toYmd,
+  });
+  const sort = scope === "filtered" ? (params.sort ?? DEFAULT_CLIENT_LEDGER_LIST_SORT) : DEFAULT_CLIENT_LEDGER_LIST_SORT;
+  return prisma.customer.findMany({
+    where,
+    orderBy: clientLedgerListOrderBy(sort),
+    select: CLIENT_LEDGER_EXPORT_SELECT,
+  });
 }
 
 export async function suggestNextCustomerCodeAction(): Promise<{ ok: true; code: string } | { ok: false; error: string }> {
@@ -157,6 +206,7 @@ export async function createClientAction(
 }
 
 export async function listClientsLedgerAction(params: {
+  workCountry?: string;
   query?: string;
   page?: number;
   pageSize?: number;
@@ -172,11 +222,20 @@ export async function listClientsLedgerAction(params: {
   const pageSize = Math.min(500, Math.max(1, Math.floor(params.pageSize || 8)));
   const requestedPage = Math.max(1, Math.floor(params.page || 1));
   const sort = params.sort ?? DEFAULT_CLIENT_LEDGER_LIST_SORT;
-  const where = buildClientLedgerListWhere({
-    query: params.query,
-    fromYmd: params.fromYmd,
-    toYmd: params.toYmd,
-  });
+  let where;
+  try {
+    where = buildClientLedgerListWhere({
+      workCountry: params.workCountry ?? "",
+      query: params.query,
+      fromYmd: params.fromYmd,
+      toYmd: params.toYmd,
+    });
+  } catch (e) {
+    if (e instanceof CountryScopeError) {
+      return { rows: [], total: 0, page: 1, pageSize, totalPages: 1 };
+    }
+    throw e;
+  }
 
   const total = await prisma.customer.count({ where });
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -230,6 +289,7 @@ export async function listClientsLedgerAction(params: {
 export async function exportClientsLedgerAction(params: {
   kind: ClientLedgerExportKind;
   scope: ClientLedgerExportScope;
+  workCountry?: string;
   query?: string;
   fromYmd?: string;
   toYmd?: string;
@@ -242,40 +302,13 @@ export async function exportClientsLedgerAction(params: {
     }
 
     const scope = params.scope === "filtered" ? "filtered" : "all";
-    const where =
-      scope === "filtered"
-        ? buildClientLedgerListWhere({
-            query: params.query,
-            fromYmd: params.fromYmd,
-            toYmd: params.toYmd,
-          })
-        : customerLedgerListWhere();
-    const sort = scope === "filtered" ? (params.sort ?? DEFAULT_CLIENT_LEDGER_LIST_SORT) : DEFAULT_CLIENT_LEDGER_LIST_SORT;
-
-    const records = await prisma.customer.findMany({
-      where,
-      orderBy: clientLedgerListOrderBy(sort),
-      select: {
-        customerCode: true,
-        oldCustomerCode: true,
-        nameHe: true,
-        nameAr: true,
-        nameEn: true,
-        displayName: true,
-        phone: true,
-        phone2: true,
-        email: true,
-        address: true,
-        city: true,
-        region: true,
-        country: true,
-        notes: true,
-        customerType: true,
-        isActive: true,
-        countryCode: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+    const records = await loadClientLedgerExportRecords({
+      workCountry: params.workCountry ?? "",
+      scope,
+      query: params.query,
+      fromYmd: params.fromYmd,
+      toYmd: params.toYmd,
+      sort: params.sort,
     });
     if (!records.length) return { ok: false, error: "אין נתונים לייצוא" };
 

@@ -3,31 +3,44 @@
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import type { ClientLedgerExportKind, ClientLedgerExportScope } from "@/lib/client-ledger-export";
+import { clientLedgerFilteredExportLabel } from "@/lib/client-ledger-list-where";
 
 type Props = {
   open: boolean;
   kind: ClientLedgerExportKind;
   busy?: boolean;
-  hasFilters: boolean;
+  filteredCount: number;
   onClose: () => void;
   onExport: (scope: ClientLedgerExportScope) => void;
 };
 
-export function ClientLedgerExportModal({ open, kind, busy = false, hasFilters, onClose, onExport }: Props) {
-  const [scope, setScope] = useState<ClientLedgerExportScope>(hasFilters ? "filtered" : "all");
+export function ClientLedgerExportModal({
+  open,
+  kind,
+  busy = false,
+  filteredCount,
+  onClose,
+  onExport,
+}: Props) {
+  const [scope, setScope] = useState<ClientLedgerExportScope>("filtered");
   const title = kind === "excel" ? "ייצוא Excel — דוח לקוחות" : "ייצוא PDF — דוח לקוחות";
 
   useEffect(() => {
     if (!open) return;
-    setScope(hasFilters ? "filtered" : "all");
-  }, [open, hasFilters, kind]);
+    setScope("filtered");
+  }, [open, kind]);
 
   return (
     <Modal open={open} onClose={onClose} title={title} size="sm">
       <div className="adm-ledger-pdf-export-modal">
         <p className="adm-ledger-pdf-export-modal__lead">בחרו היקף לייצוא:</p>
         <fieldset className="adm-ledger-pdf-export-modal__options" aria-label="היקף ייצוא">
-          <label className="adm-ledger-pdf-export-modal__option">
+          <label
+            className="adm-ledger-pdf-export-modal__option"
+            onClick={() => {
+              if (!busy) setScope("all");
+            }}
+          >
             <input
               type="radio"
               name="client-ledger-export-scope"
@@ -38,28 +51,26 @@ export function ClientLedgerExportModal({ open, kind, busy = false, hasFilters, 
             />
             <span>
               <strong>כל הלקוחות</strong>
-              <small>הורדת רשימת הלקוחות המלאה</small>
+              <small>הורדת רשימת הלקוחות המלאה בטווח ההרשאות והמדינה הנוכחיים</small>
             </span>
           </label>
           <label
-            className={[
-              "adm-ledger-pdf-export-modal__option",
-              hasFilters ? "" : "adm-ledger-pdf-export-modal__option--disabled",
-            ]
-              .filter(Boolean)
-              .join(" ")}
+            className="adm-ledger-pdf-export-modal__option"
+            onClick={() => {
+              if (!busy) setScope("filtered");
+            }}
           >
             <input
               type="radio"
               name="client-ledger-export-scope"
               value="filtered"
               checked={scope === "filtered"}
-              disabled={busy || !hasFilters}
+              disabled={busy}
               onChange={() => setScope("filtered")}
             />
             <span>
-              <strong>לקוחות לפי סינון</strong>
-              <small>{hasFilters ? "הורדת התוצאות בהתאם למסננים הפעילים" : "אין מסננים פעילים"}</small>
+              <strong>{clientLedgerFilteredExportLabel(filteredCount)}</strong>
+              <small>הורדת כל התוצאות לפי החיפוש והמסננים הפעילים</small>
             </span>
           </label>
         </fieldset>
@@ -70,7 +81,7 @@ export function ClientLedgerExportModal({ open, kind, busy = false, hasFilters, 
           <button
             type="button"
             className={`adm-btn adm-btn--primary ${kind === "excel" ? "adm-export-btn--excel" : "adm-export-btn--pdf"}`}
-            disabled={busy || (scope === "filtered" && !hasFilters)}
+            disabled={busy}
             onClick={() => onExport(scope)}
           >
             {busy ? "מייצא…" : "הפק"}

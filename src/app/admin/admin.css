@@ -22196,6 +22196,8 @@ select.payment-modal-inline-input {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
   padding: 12px 14px;
   border: 1px solid #cbd5e1;
   border-radius: 10px;

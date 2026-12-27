@@ -3,6 +3,10 @@ import {
   DEFAULT_CLIENT_LEDGER_LIST_SORT,
   type ClientLedgerListSort,
 } from "@/app/admin/customers/ledger-types";
+import {
+  mergeCustomerWhere,
+  requireExplicitCountryScope,
+} from "@/lib/country-data-scope";
 
 export const CLIENT_LEDGER_VIEW_PERMISSIONS = [
   "view_customer_card",
@@ -11,11 +15,13 @@ export const CLIENT_LEDGER_VIEW_PERMISSIONS = [
   "edit_orders",
 ] as const;
 
-export function customerLedgerListWhere(): Prisma.CustomerWhereInput {
-  return { deletedAt: null, isActive: true };
+export function customerLedgerListWhere(workCountry: string): Prisma.CustomerWhereInput {
+  const scope = requireExplicitCountryScope(workCountry);
+  return mergeCustomerWhere({ deletedAt: null, isActive: true }, scope);
 }
 
 export function buildClientLedgerListWhere(params: {
+  workCountry: string;
   query?: string;
   fromYmd?: string;
   toYmd?: string;
@@ -32,12 +38,13 @@ export function buildClientLedgerListWhere(params: {
       : undefined;
 
   return {
-    ...customerLedgerListWhere(),
+    ...customerLedgerListWhere(params.workCountry),
     ...(createdAtFilter ? { createdAt: createdAtFilter } : {}),
     ...(q
       ? {
           OR: [
             { customerCode: { contains: q, mode: "insensitive" } },
+            { oldCustomerCode: { contains: q, mode: "insensitive" } },
             { displayName: { contains: q, mode: "insensitive" } },
             { nameAr: { contains: q, mode: "insensitive" } },
             { nameEn: { contains: q, mode: "insensitive" } },
@@ -50,6 +57,19 @@ export function buildClientLedgerListWhere(params: {
         }
       : {}),
   };
+}
+
+export function clientLedgerExportWhere(params: {
+  workCountry: string;
+  scope: "all" | "filtered";
+  query?: string;
+  fromYmd?: string;
+  toYmd?: string;
+}): Prisma.CustomerWhereInput {
+  if (params.scope === "filtered") {
+    return buildClientLedgerListWhere(params);
+  }
+  return customerLedgerListWhere(params.workCountry);
 }
 
 export function clientLedgerListOrderBy(
@@ -72,4 +92,8 @@ export function clientLedgerHasActiveFilters(params: {
       params.toYmd?.trim() ||
       (params.sort && params.sort !== DEFAULT_CLIENT_LEDGER_LIST_SORT),
   );
+}
+
+export function clientLedgerFilteredExportLabel(count: number): string {
+  return `לקוחות לפי סינון — ${count} לקוחות`;
 }

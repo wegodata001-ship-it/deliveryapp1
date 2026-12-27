@@ -9,7 +9,6 @@ import {
   suggestNextCustomerCodeAction,
 } from "@/app/admin/customers/ledger-actions";
 import { ClientLedgerExportModal } from "@/components/admin/ClientLedgerExportModal";
-import { clientLedgerHasActiveFilters } from "@/lib/client-ledger-list-where";
 import type { ClientLedgerExportKind, ClientLedgerExportScope } from "@/lib/client-ledger-export";
 import { downloadBase64File, handleSourceTableExportResult } from "@/lib/pdf-export-client";
 import { FileSpreadsheet, FileText } from "lucide-react";
@@ -170,6 +169,7 @@ export function CustomerCardWindowBody({
     let cancelled = false;
     setListLoading(true);
     void listClientsLedgerAction({
+      workCountry: globalCountry,
       query: listQueryDebounced,
       page: 1,
       pageSize: CLIENT_LEDGER_LIST_SIZE,
@@ -184,7 +184,7 @@ export function CustomerCardWindowBody({
     return () => {
       cancelled = true;
     };
-  }, [customerId, listQueryDebounced, listFrom, listTo, listSort]);
+  }, [customerId, globalCountry, listQueryDebounced, listFrom, listTo, listSort]);
 
   useEffect(() => {
     if (customerId?.trim()) return;
@@ -193,6 +193,7 @@ export function CustomerCardWindowBody({
       if (!client?.id) return;
       setListLoading(true);
       void listClientsLedgerAction({
+        workCountry: globalCountry,
         query: listQueryDebounced,
         page: 1,
         pageSize: CLIENT_LEDGER_LIST_SIZE,
@@ -207,7 +208,7 @@ export function CustomerCardWindowBody({
     };
     window.addEventListener(WEGO_CUSTOMER_CREATED_EVENT, onCreated);
     return () => window.removeEventListener(WEGO_CUSTOMER_CREATED_EVENT, onCreated);
-  }, [customerId, listQueryDebounced, listFrom, listTo, listSort, router]);
+  }, [customerId, globalCountry, listQueryDebounced, listFrom, listTo, listSort, router]);
 
   const listClients = listPayload?.rows ?? [];
 
@@ -642,12 +643,7 @@ export function CustomerCardWindowBody({
           open={listExportKind != null}
           kind={listExportKind ?? "excel"}
           busy={listExportBusy}
-          hasFilters={clientLedgerHasActiveFilters({
-            query: listQueryDebounced,
-            fromYmd: listFrom,
-            toYmd: listTo,
-            sort: listSort,
-          })}
+          filteredCount={listPayload?.total ?? 0}
           onClose={() => {
             if (!listExportBusy) setListExportKind(null);
           }}
@@ -658,6 +654,7 @@ export function CustomerCardWindowBody({
             void exportClientsLedgerAction({
               kind: listExportKind,
               scope,
+              workCountry: globalCountry,
               query: listQueryDebounced,
               fromYmd: listFrom || undefined,
               toYmd: listTo || undefined,

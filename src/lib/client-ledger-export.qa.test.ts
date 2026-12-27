@@ -9,8 +9,14 @@ import {
 } from "@/lib/client-ledger-export";
 import {
   buildClientLedgerListWhere,
+  clientLedgerExportWhere,
+  clientLedgerFilteredExportLabel,
   clientLedgerHasActiveFilters,
+  customerLedgerListWhere,
 } from "@/lib/client-ledger-list-where";
+import { CountryScopeError } from "@/lib/country-data-scope";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const sample = {
   customerCode: "101",
@@ -77,11 +83,69 @@ describe("client ledger export", () => {
   });
 
   it("builds the same filtered where used by the list", () => {
-    const where = buildClientLedgerListWhere({ query: "101", fromYmd: "2026-12-20", toYmd: "2026-12-21" });
+    const where = buildClientLedgerListWhere({
+      workCountry: "TR",
+      query: "101",
+      fromYmd: "2026-12-20",
+      toYmd: "2026-12-21",
+    });
     assert.equal(where.deletedAt, null);
     assert.equal(where.isActive, true);
+    assert.equal(where.countryCode, "TR");
     assert.ok(where.OR);
     assert.equal(clientLedgerHasActiveFilters({ query: "101" }), true);
     assert.equal(clientLedgerHasActiveFilters({}), false);
+  });
+
+  it("searches name, customer code, and phone in the shared list where", () => {
+    const where = buildClientLedgerListWhere({ workCountry: "CN", query: "050" });
+    const or = where.OR as Array<Record<string, unknown>>;
+    const keys = or.map((part) => Object.keys(part)[0]);
+    assert.ok(keys.includes("customerCode"));
+    assert.ok(keys.includes("oldCustomerCode"));
+    assert.ok(keys.includes("displayName"));
+    assert.ok(keys.includes("nameHe"));
+    assert.ok(keys.includes("nameAr"));
+    assert.ok(keys.includes("nameEn"));
+    assert.ok(keys.includes("phone"));
+    assert.ok(keys.includes("phone2"));
+    assert.equal(where.countryCode, "CN");
+  });
+
+  it("uses the unfiltered country where when filtered export has no active filters", () => {
+    const filtered = clientLedgerExportWhere({ workCountry: "AE", scope: "filtered" });
+    const all = clientLedgerExportWhere({ workCountry: "AE", scope: "all" });
+    assert.deepEqual(filtered, customerLedgerListWhere("AE"));
+    assert.deepEqual(all, customerLedgerListWhere("AE"));
+    assert.equal(filtered.countryCode, "AE");
+  });
+
+  it("keeps date and search filters on the filtered export where", () => {
+    const filtered = clientLedgerExportWhere({
+      workCountry: "TR",
+      scope: "filtered",
+      query: "אחמד",
+      fromYmd: "2026-12-01",
+      toYmd: "2026-12-27",
+    });
+    const all = clientLedgerExportWhere({ workCountry: "TR", scope: "all" });
+    assert.equal(filtered.countryCode, "TR");
+    assert.ok(filtered.OR);
+    assert.ok(filtered.createdAt);
+    assert.equal(all.OR, undefined);
+    assert.equal(all.createdAt, undefined);
+  });
+
+  it("stops list and export where when country is missing", () => {
+    assert.throws(() => buildClientLedgerListWhere({ workCountry: "", query: "101" }), CountryScopeError);
+    assert.throws(() => clientLedgerExportWhere({ workCountry: "XX", scope: "all" }), CountryScopeError);
+  });
+
+  it("shows the filtered customer count on the export option", () => {
+    assert.equal(clientLedgerFilteredExportLabel(25), "לקוחות לפי סינון — 25 לקוחות");
+    const modal = readFileSync(resolve("src/components/admin/ClientLedgerExportModal.tsx"), "utf8");
+    assert.match(modal, /clientLedgerFilteredExportLabel\(filteredCount\)/);
+    assert.doesNotMatch(modal, /disabled=\{busy \|\| !hasFilters\}/);
+    assert.match(modal, /onClick=\{\(\) => \{\s*if \(!busy\) setScope\("filtered"\);/);
   });
 });
