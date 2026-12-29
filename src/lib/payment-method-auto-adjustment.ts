@@ -97,13 +97,21 @@ function normalizedOrderNumber(value: string | null | undefined): string {
   return value?.trim() || "—";
 }
 
+function compareTextAsc(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function byOldestFirst(a: PaymentIntakeOrderRow, b: PaymentIntakeOrderRow): number {
-  const byDate = (a.dateYmd || "").localeCompare(b.dateYmd || "");
+  const byDate = compareTextAsc(a.dateYmd || "", b.dateYmd || "");
   if (byDate !== 0) return byDate;
-  return normalizedOrderNumber(a.orderNumber).localeCompare(normalizedOrderNumber(b.orderNumber), undefined, {
-    numeric: true,
-    sensitivity: "base",
-  });
+  const left = normalizedOrderNumber(a.orderNumber);
+  const right = normalizedOrderNumber(b.orderNumber);
+  const leftNum = Number(left.replace(/\D/g, ""));
+  const rightNum = Number(right.replace(/\D/g, ""));
+  if (Number.isFinite(leftNum) && Number.isFinite(rightNum) && leftNum !== rightNum) {
+    return leftNum - rightNum;
+  }
+  return compareTextAsc(left, right);
 }
 
 function nativeRemaining(row: OrderBreakdownMethodRow): number {
@@ -475,10 +483,9 @@ export function buildPaymentMethodAdjustmentBootstrap(params: {
   plannedCards: MethodBalanceCard[];
   capturedTotalUsd: number;
 } {
-  const sortedOrders = [...params.orders].sort(byOldestFirst);
   const rateN = params.exchangeRate && params.exchangeRate > 0 ? params.exchangeRate : null;
   const capturedBalances = aggregateCapturedPaymentsByMethodCurrency(params.customerPayments);
-  const plannedOpenBalances = aggregateOrderPlannedOpenByMethodCurrency(sortedOrders);
+  const plannedOpenBalances = aggregateOrderPlannedOpenByMethodCurrency(params.orders);
   const capturedCards = buildMethodBalanceCards({ captured: capturedBalances, planned: plannedOpenBalances, rate: rateN });
   const plannedCards = buildMethodBalanceCards({ captured: plannedOpenBalances, planned: plannedOpenBalances, rate: rateN });
   const capturedTotalUsd = roundMoney2(

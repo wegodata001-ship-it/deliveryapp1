@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { getCustomerCreditBalancesUsdMany } from "@/lib/customer-credit-balance";
 import { isDebtWithdrawalOrderStatus } from "@/lib/debt-withdrawal-order";
 import {
@@ -5,7 +6,6 @@ import {
   computeOrderOpenDebtUsd,
   resolveOrderTotalUsd,
 } from "@/lib/order-remaining-debt";
-import { OS } from "@/lib/order-status-slugs";
 import { customerDebtPaymentsWhere } from "@/lib/payment-adjustment-fee";
 import { groupByActivePayments } from "@/lib/payment-record-status";
 import { prisma } from "@/lib/prisma";
@@ -47,26 +47,28 @@ export async function loadCollectibleRemainingUsdByOrderId(
 
   const [credits, orders, paidSums] = await Promise.all([
     getCustomerCreditBalancesUsdMany(ids, { sourceCountry: scope.sourceCountry }),
-    prisma.order.findMany({
-      where: {
-        customerId: { in: ids },
-        deletedAt: null,
-        status: { not: OS.CANCELLED },
-        countryCode: scope.workCountry,
-        sourceCountry: scope.sourceCountry,
-      },
-      select: {
-        id: true,
-        customerId: true,
-        status: true,
-        totalUsd: true,
-        amountUsd: true,
-        commissionUsd: true,
-        debtWithdrawalUsd: true,
-        orderDate: true,
-        createdAt: true,
-      },
-    }),
+    prisma.$queryRaw<
+      Array<{
+        id: string;
+        customerId: string | null;
+        status: string;
+        totalUsd: unknown;
+        amountUsd: unknown;
+        commissionUsd: unknown;
+        debtWithdrawalUsd: unknown;
+        orderDate: Date | null;
+        createdAt: Date | null;
+      }>
+    >`
+      SELECT o.id, o."customerId", o.status, o."totalUsd", o."amountUsd", o."commissionUsd",
+             o."debtWithdrawalUsd", o."orderDate", o."createdAt"
+      FROM "Order" o
+      WHERE o."customerId" IN (${Prisma.join(ids)})
+        AND o."deletedAt" IS NULL
+        AND o.status <> 'CANCELLED'
+        AND o."countryCode" = ${scope.workCountry}::"WorkCountryCode"
+        AND o."sourceCountry" = ${scope.sourceCountry}::"OrderSourceCountry"
+    `,
     groupByActivePayments(
       "orderId",
       {

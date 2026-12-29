@@ -1,6 +1,7 @@
 import type { PaymentIntakeOrderRow } from "@/lib/payment-intake";
 import type { PaymentIntakeCustomerPaymentRow } from "@/lib/payment-intake-customer-kpi";
 import { isAbortError } from "@/lib/payment-intake-request-guard";
+import { restorePaymentIntakeOrders } from "@/lib/payment-intake-snapshot-compact";
 
 type PaymentIntakeCustomerPayload = {
   id: string;
@@ -94,8 +95,9 @@ export async function fetchPaymentIntakeSnapshotClient(
       const body = await readJson<PaymentIntakeClientSnapshot>(res, "טעינת נתוני לקוח נכשלה");
       if ("ok" in body && body.ok === false) return body;
       const snap = body as PaymentIntakeClientSnapshot;
-      snapshotCache.set(key, { at: Date.now(), value: snap });
-      return snap;
+      const restored = { ...snap, orders: restorePaymentIntakeOrders(snap.orders) };
+      snapshotCache.set(key, { at: Date.now(), value: restored });
+      return restored;
     } catch (error) {
       if (isAbortError(error)) return { ok: false, error: "aborted" };
       return { ok: false, error: "טעינת נתוני לקוח נכשלה" };
@@ -213,6 +215,44 @@ export async function fetchCustomerCreditLedgerClient(
     movements: import("@/lib/customer-credit-balance").CustomerCreditMovementRow[];
   };
   return { ok: true, currentBalanceUsd: body.currentBalanceUsd, movements: body.movements };
+}
+
+export type PaymentIntakeSaveClientResult =
+  | {
+      ok: true;
+      saved: {
+        primaryPaymentCode: string | null;
+        primaryPaymentId: string | null;
+        count: number;
+        customerBalanceUsd: string;
+        paymentNumber: number | null;
+        postSave: {
+          remainingDebtUsd: number;
+          surplusUsd: number;
+          needsSurplusDisposition: boolean;
+          needsShortfallResolution: boolean;
+          targetOrderIds: string[];
+          deferredSurplusUsd: number;
+          paymentTotalUsd: number;
+        };
+      };
+    }
+  | { ok: false; error: string };
+
+export async function savePaymentIntakeClient(form: unknown): Promise<PaymentIntakeSaveClientResult> {
+  const res = await fetch("/api/payment-intake/save", {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(form),
+  });
+  const body = (await res.json().catch(() => null)) as PaymentIntakeSaveClientResult | { error?: string } | null;
+  if (!body || typeof body !== "object") {
+    return { ok: false, error: "שמירת התשלום נכשלה" };
+  }
+  if ("ok" in body) return body;
+  return { ok: false, error: body.error ?? "שמירת התשלום נכשלה" };
 }
 
 export async function fetchCustomerCommissionLedgerClient(

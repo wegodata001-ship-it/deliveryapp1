@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { FileText, Loader2, X } from "lucide-react";
 import type { CustomerDebtBreakdownDto, DebtBreakdownOpenOrder } from "@/lib/customer-debt-breakdown-types";
+import type { PaymentIntakeOrderRow } from "@/lib/payment-intake";
 import { formatUsdDisplay } from "@/lib/money-format";
 import { CustomerDebtSummary } from "@/components/admin/debt-breakdown/CustomerDebtSummary";
 import { OpenDebtOrdersTable } from "@/components/admin/debt-breakdown/OpenDebtOrdersTable";
@@ -29,15 +30,78 @@ export type DebtBreakdownModalProps = {
   customerId: string | null;
   country?: string | null;
   weekCode?: string | null;
+  seedOrders?: PaymentIntakeOrderRow[];
+  seedOpenDebtUsd?: number;
+  seedCreditUsd?: number;
   onClose: () => void;
   onOrderClick?: (orderId: string) => void;
 };
+
+function seedBreakdownFromIntakeOrders(
+  customerId: string,
+  weekCode: string | null | undefined,
+  orders: PaymentIntakeOrderRow[],
+  openDebtUsd: number,
+  creditUsd: number,
+): CustomerDebtBreakdownDto {
+  const openOrders: DebtBreakdownOpenOrder[] = orders
+    .filter((row) => Number(row.dbRemainingUsd) > 0.02)
+    .map((row) => ({
+      orderId: row.id,
+      orderNumber: row.orderNumber ?? row.id.slice(0, 8),
+      orderDateYmd: row.dateYmd,
+      weekCode: row.week,
+      sourceCountry: row.sourceCountry,
+      originalAmount: Number(row.amountUsd) || 0,
+      commission: Number(row.commissionUsd) || 0,
+      totalDue: Number(row.totalAmountUsd) || 0,
+      paidAmount: Number(row.dbPaidUsd) || 0,
+      creditedAmount: 0,
+      remainingBalance: Number(row.dbRemainingUsd) || 0,
+      lastPaymentDate: row.lastPaymentDateYmd,
+      status: row.status,
+      statusLabel: row.status === "paid" ? "שולם" : row.status === "partial" ? "תשלום חלקי" : "יתרה פתוחה",
+      visibleInIntakeWeek: true,
+    }));
+  const openOrdersDebt = openOrders.reduce((sum, row) => sum + row.remainingBalance, 0);
+  return {
+    customerId,
+    currency: "USD",
+    intakeWeekCode: weekCode ?? null,
+    summary: {
+      currentDebt: openDebtUsd,
+      openOrdersCount: openOrders.length,
+      totalOriginalAmount: openOrders.reduce((sum, row) => sum + row.originalAmount, 0),
+      totalCommission: openOrders.reduce((sum, row) => sum + row.commission, 0),
+      totalPaid: openOrders.reduce((sum, row) => sum + row.paidAmount, 0),
+      openOrdersDebt,
+      creditUsd,
+    },
+    openOrders,
+    paymentHistory: [],
+    adjustments: [],
+    sources: [],
+    totals: {
+      openOrdersDebtVisible: openOrdersDebt,
+      openOrdersDebtHidden: 0,
+      openOrdersDebtAll: openOrdersDebt,
+      otherSourcesTotal: 0,
+      currentDebt: openDebtUsd,
+      unexplainedDifference: 0,
+    },
+    mismatch: false,
+    explanationText: "",
+  };
+}
 
 export function DebtBreakdownModal({
   open,
   customerId,
   country,
   weekCode,
+  seedOrders,
+  seedOpenDebtUsd = 0,
+  seedCreditUsd = 0,
   onClose,
   onOrderClick,
 }: DebtBreakdownModalProps) {
@@ -57,7 +121,20 @@ export function DebtBreakdownModal({
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (seedOrders && seedOrders.length > 0) {
+      setData(
+        seedBreakdownFromIntakeOrders(
+          customerId,
+          weekCode,
+          seedOrders,
+          seedOpenDebtUsd,
+          seedCreditUsd,
+        ),
+      );
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setErr(null);
     try {
       const qs = new URLSearchParams();
@@ -76,11 +153,11 @@ export function DebtBreakdownModal({
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return;
       setErr(e instanceof Error ? e.message : "שגיאה בטעינה");
-      setData(null);
+      if (!seedOrders?.length) setData(null);
     } finally {
       setLoading(false);
     }
-  }, [customerId, country, weekCode]);
+  }, [customerId, country, weekCode, seedOrders, seedOpenDebtUsd, seedCreditUsd]);
 
   useEffect(() => {
     if (!open || !customerId) return;

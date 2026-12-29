@@ -13,7 +13,7 @@ import { reconcileOrderBreakdownWithLedger } from "@/lib/order-remaining-debt";
 import { computeOrderMethodDeviation, isCompositePaymentMethod, paymentMethodBucketKey } from "@/lib/payment-breakdown-shared";
 import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import type { PaymentIntakeCustomerPaymentRow } from "@/lib/payment-intake-customer-kpi";
-import { paymentIntakeOrderDateThroughAhWeekEnd } from "@/lib/payment-intake-order-filter";
+import { paymentIntakeAhWeekEndDate } from "@/lib/payment-intake-order-filter";
 import { loadPaymentPlanSummariesByOrderId } from "@/lib/payment-plan-service";
 import { normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
 import { formatLocalYmd } from "@/lib/work-week";
@@ -41,7 +41,7 @@ type IntakeLoadParams = {
   paymentWorkCountryRaw?: string | null;
 };
 
-const INTAKE_ORDER_SELECT = {
+const INTAKE_ORDER_CORE_SELECT = {
   id: true,
   orderNumber: true,
   orderDate: true,
@@ -60,20 +60,181 @@ const INTAKE_ORDER_SELECT = {
   status: true,
   paymentMethod: true,
   createdAt: true,
-  paymentBreakdown: {
-    select: {
-      id: true,
-      paymentMethod: true,
-      amount: true,
-      currency: true,
-      paidAmount: true,
-      remainingAmount: true,
-    },
-    orderBy: { createdAt: "asc" as const },
-  },
 } satisfies Prisma.OrderSelect;
 
-type IntakeOrderRecord = Prisma.OrderGetPayload<{ select: typeof INTAKE_ORDER_SELECT }>;
+const INTAKE_BREAKDOWN_SELECT = {
+  id: true,
+  orderId: true,
+  paymentMethod: true,
+  amount: true,
+  currency: true,
+  paidAmount: true,
+  remainingAmount: true,
+} satisfies Prisma.OrderPaymentBreakdownSelect;
+
+type IntakeOrderCore = Prisma.OrderGetPayload<{ select: typeof INTAKE_ORDER_CORE_SELECT }>;
+type IntakeBreakdownRecord = Prisma.OrderPaymentBreakdownGetPayload<{
+  select: typeof INTAKE_BREAKDOWN_SELECT;
+}>;
+type IntakeOrderRecord = IntakeOrderCore & {
+  paymentBreakdown: Array<Omit<IntakeBreakdownRecord, "orderId">>;
+};
+
+function asDecimal(value: unknown): Prisma.Decimal | null {
+  if (value == null || value === "") return null;
+  if (value instanceof Prisma.Decimal) return value;
+  return new Prisma.Decimal(String(value));
+}
+
+type RawIntakeOrderRow = {
+  id: string;
+  orderNumber: string | null;
+  orderDate: Date | null;
+  weekCode: string | null;
+  amountUsd: unknown;
+  commissionUsd: unknown;
+  totalUsd: unknown;
+  exchangeRate: unknown;
+  usdRateUsed: unknown;
+  snapshotFinalDollarRate: unknown;
+  rateSplitRootOrderId: string | null;
+  rateSplitSequence: number | null;
+  totalIlsWithVat: unknown;
+  totalIls: unknown;
+  sourceCountry: IntakeOrderCore["sourceCountry"];
+  status: string;
+  paymentMethod: string | null;
+  createdAt: Date;
+};
+
+type RawIntakeBreakdownRow = {
+  id: string;
+  orderId: string;
+  paymentMethod: string;
+  amount: unknown;
+  currency: string;
+  paidAmount: unknown;
+  remainingAmount: unknown;
+};
+
+async function loadIntakeOrdersWithBreakdown(params: {
+  customerId: string;
+  countryCode: WorkCountryCode;
+  weekCode?: string | null;
+}): Promise<IntakeOrderRecord[]> {
+  const weekEnd = paymentIntakeAhWeekEndDate(params.weekCode);
+  const weekSql = weekEnd
+    ? Prisma.sql`AND (o."orderDate" IS NULL OR o."orderDate" <= ${weekEnd})`
+    : Prisma.empty;
+  const [orders, breakdowns] = await Promise.all([
+    prisma.$queryRaw<RawIntakeOrderRow[]>`
+      SELECT o.id, o."orderNumber", o."orderDate", o."weekCode", o."amountUsd", o."commissionUsd",
+             o."totalUsd", o."exchangeRate", o.usd_rate_used AS "usdRateUsed",
+             o."snapshotFinalDollarRate", o."rateSplitRootOrderId", o."rateSplitSequence",
+             o."totalIlsWithVat", o."totalIls", o."sourceCountry", o.status, o."paymentMethod",
+             o."createdAt"
+      FROM "Order" o
+      WHERE o."customerId" = ${params.customerId}
+        AND o."deletedAt" IS NULL
+        AND o.status NOT IN ('DEBT_WITHDRAWAL', 'CANCELLED')
+        AND o."countryCode" = ${params.countryCode}::"WorkCountryCode"
+        ${weekSql}
+      ORDER BY o."orderDate" ASC, o."createdAt" ASC
+    `,
+    prisma.$queryRaw<RawIntakeBreakdownRow[]>`
+      SELECT b.id, b."orderId", b."paymentMethod", b.amount, b.currency,
+             b."paidUsd" AS "paidAmount", b."remainingUsd" AS "remainingAmount"
+      FROM "OrderPaymentBreakdown" b
+      INNER JOIN "Order" o ON o.id = b."orderId"
+      WHERE o."customerId" = ${params.customerId}
+        AND o."deletedAt" IS NULL
+        AND o.status NOT IN ('DEBT_WITHDRAWAL', 'CANCELLED')
+        AND o."countryCode" = ${params.countryCode}::"WorkCountryCode"
+        ${weekSql}
+      ORDER BY b."createdAt" ASC
+    `,
+  ]);
+  const byOrder = new Map<string, Array<Omit<IntakeBreakdownRecord, "orderId">>>();
+  for (const row of breakdowns) {
+    const mapped = {
+      id: row.id,
+      paymentMethod: row.paymentMethod,
+      amount: asDecimal(row.amount) ?? new Prisma.Decimal(0),
+      currency: row.currency,
+      paidAmount: asDecimal(row.paidAmount) ?? new Prisma.Decimal(0),
+      remainingAmount: asDecimal(row.remainingAmount),
+    };
+    const list = byOrder.get(row.orderId);
+    if (list) list.push(mapped);
+    else byOrder.set(row.orderId, [mapped]);
+  }
+  return orders.map((order) => ({
+    id: order.id,
+    orderNumber: order.orderNumber,
+    orderDate: order.orderDate,
+    weekCode: order.weekCode,
+    amountUsd: asDecimal(order.amountUsd),
+    commissionUsd: asDecimal(order.commissionUsd),
+    totalUsd: asDecimal(order.totalUsd),
+    exchangeRate: asDecimal(order.exchangeRate),
+    usdRateUsed: asDecimal(order.usdRateUsed),
+    snapshotFinalDollarRate: asDecimal(order.snapshotFinalDollarRate),
+    rateSplitRootOrderId: order.rateSplitRootOrderId,
+    rateSplitSequence: order.rateSplitSequence,
+    totalIlsWithVat: asDecimal(order.totalIlsWithVat),
+    totalIls: asDecimal(order.totalIls),
+    sourceCountry: order.sourceCountry,
+    status: order.status,
+    paymentMethod: order.paymentMethod,
+    createdAt: order.createdAt,
+    paymentBreakdown: byOrder.get(order.id) ?? [],
+  }));
+}
+
+export type IntakeMatchingBreakdownLine = {
+  id: string;
+  orderId: string;
+  paymentMethod: string;
+  amount: Prisma.Decimal;
+  currency: string;
+  paidAmount: Prisma.Decimal;
+  remainingAmount: Prisma.Decimal | null;
+};
+
+/** Matching lines for save — one customer/country query, no per-order lookup. */
+export async function loadIntakeMatchingBreakdownLines(params: {
+  customerId: string;
+  countryCode: WorkCountryCode;
+  orderIds: string[];
+}): Promise<IntakeMatchingBreakdownLine[]> {
+  const wanted = new Set(params.orderIds.filter(Boolean));
+  if (wanted.size === 0) return [];
+  const rows = await prisma.$queryRaw<RawIntakeBreakdownRow[]>`
+    SELECT b.id, b."orderId", b."paymentMethod", b.amount, b.currency,
+           b."paidUsd" AS "paidAmount", b."remainingUsd" AS "remainingAmount"
+    FROM "OrderPaymentBreakdown" b
+    INNER JOIN "Order" o ON o.id = b."orderId"
+    WHERE o."customerId" = ${params.customerId}
+      AND o."deletedAt" IS NULL
+      AND o.status NOT IN ('DEBT_WITHDRAWAL', 'CANCELLED')
+      AND o."countryCode" = ${params.countryCode}::"WorkCountryCode"
+    ORDER BY b."orderId" ASC, b."createdAt" ASC
+  `;
+  const out: IntakeMatchingBreakdownLine[] = [];
+  for (const row of rows) {
+    if (!wanted.has(row.orderId)) continue;
+    out.push({
+      id: row.id,
+      orderId: row.orderId,
+      paymentMethod: row.paymentMethod,
+      amount: asDecimal(row.amount) ?? new Prisma.Decimal(0),
+      currency: row.currency,
+      paidAmount: asDecimal(row.paidAmount) ?? new Prisma.Decimal(0),
+      remainingAmount: asDecimal(row.remainingAmount),
+    });
+  }
+  return out;
+}
 
 async function loadIntakeCustomerRecord(customerId: string) {
   return prisma.customer.findFirst({
@@ -106,15 +267,6 @@ function customerPayloadFromRow(
     customerCode: cust.customerCode,
     customerIndex: index,
     customerBalanceUsd,
-  };
-}
-
-function intakeOrderBaseWhere(cid: string, paymentWorkCountry: WorkCountryCode): Prisma.OrderWhereInput {
-  return {
-    customerId: cid,
-    deletedAt: null,
-    status: { notIn: ["DEBT_WITHDRAWAL", "CANCELLED"] },
-    countryCode: paymentWorkCountry,
   };
 }
 
@@ -253,28 +405,42 @@ function mapOrderToIntakeRow(
   };
 }
 
+type IntakePaymentAttachScope = {
+  customerId: string;
+  countryCode: WorkCountryCode;
+};
+
 async function attachPaymentsAndMapRows(
   orders: IntakeOrderRecord[],
+  scope?: IntakePaymentAttachScope,
 ): Promise<PaymentIntakeOrderRow[]> {
   const orderIds = orders.map((o) => o.id);
+  const orderIdSet = new Set(orderIds);
   const paidByOrder = new Map<string, Prisma.Decimal>();
   const latestCodeByOrder = new Map<string, string | null>();
   const latestPaymentDateByOrder = new Map<string, string | null>();
   const actualByOrderMethod = new Map<string, Map<string, number>>();
 
   if (orderIds.length > 0) {
+    const paymentWhere = scope
+      ? {
+          customerId: scope.customerId,
+          countryCode: scope.countryCode,
+          orderId: { not: null },
+        }
+      : { orderId: { in: orderIds } };
     const [sums, payRows, planByOrder] = await Promise.all([
       groupByActivePayments(
         "orderId",
         {
-          orderId: { in: orderIds },
+          ...paymentWhere,
           amountUsd: { not: null },
           NOT: { businessType: { in: ["ADJUSTMENT_FEE", "CUSTOMER_CREDIT"] } },
         },
         { amountUsd: true },
       ),
       prisma.payment.findMany({
-        where: { orderId: { in: orderIds } },
+        where: paymentWhere,
         orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
         select: {
           id: true,
@@ -289,16 +455,21 @@ async function attachPaymentsAndMapRows(
           ilsPaymentMethod: true,
         },
       }),
-      loadPaymentPlanSummariesByOrderId(orderIds),
+      scope
+        ? loadPaymentPlanSummariesByCustomerId(scope.customerId, orderIdSet)
+        : loadPaymentPlanSummariesByOrderId(orderIds),
     ]);
 
     for (const s of sums) {
-      if (s.orderId) paidByOrder.set(s.orderId, s._sum?.amountUsd ?? new Prisma.Decimal(0));
+      if (s.orderId && orderIdSet.has(s.orderId)) {
+        paidByOrder.set(s.orderId, s._sum?.amountUsd ?? new Prisma.Decimal(0));
+      }
     }
 
     const paymentIdToOrderId = new Map<string, string>();
+    const activePaymentIds: string[] = [];
     for (const p of payRows) {
-      if (!p.orderId) continue;
+      if (!p.orderId || !orderIdSet.has(p.orderId)) continue;
       paymentIdToOrderId.set(p.id, p.orderId);
       if (!latestCodeByOrder.has(p.orderId)) {
         latestCodeByOrder.set(p.orderId, p.paymentCode?.trim() || null);
@@ -306,6 +477,7 @@ async function attachPaymentsAndMapRows(
         latestPaymentDateByOrder.set(p.orderId, dt ? formatLocalYmd(new Date(dt)) : null);
       }
       if (String(p.status) !== "ACTIVE") continue;
+      activePaymentIds.push(p.id);
       const amt = p.amountUsd ? Number(p.amountUsd.toString()) : 0;
       if (!Number.isFinite(amt) || amt <= 0) continue;
       const method = (p.paymentMethod || p.usdPaymentMethod || p.ilsPaymentMethod || "").trim();
@@ -319,10 +491,6 @@ async function attachPaymentsAndMapRows(
     }
 
     const allocByOrderBucketCur = new Map<string, Map<string, number>>();
-    const activePaymentIds = [...paymentIdToOrderId.keys()].filter((pid) => {
-      const p = payRows.find((x) => x.id === pid);
-      return p && String(p.status) === "ACTIVE";
-    });
     if (activePaymentIds.length > 0) {
       const allocRows = await prisma.paymentMethodAllocation.findMany({
         where: { paymentId: { in: activePaymentIds } },
@@ -360,28 +528,65 @@ async function attachPaymentsAndMapRows(
       paymentPlan: planByOrder.get(o.id) ?? null,
     }));
 
-    return enrichIntakeOrdersWithCommissionSsot(rows);
+    return enrichIntakeOrdersWithCommissionSsot(rows, scope);
   }
 
   return [];
 }
 
+async function loadPaymentPlanSummariesByCustomerId(
+  customerId: string,
+  orderIdSet: Set<string>,
+) {
+  const { prisma: db } = await import("@/lib/prisma");
+  if (typeof db.paymentPlan?.findMany !== "function") {
+    return loadPaymentPlanSummariesByOrderId([...orderIdSet]);
+  }
+  try {
+    const rows = await db.paymentPlan.findMany({
+      where: { customerId },
+      select: {
+        id: true,
+        orderId: true,
+        status: true,
+        sourceWeekCode: true,
+        createdInWeekCode: true,
+        updatedAt: true,
+        closureType: true,
+      },
+    });
+    const { toPaymentPlanIntakeSummary } = await import("@/lib/payment-plan-service");
+    const out = new Map<string, ReturnType<typeof toPaymentPlanIntakeSummary>>();
+    for (const r of rows) {
+      if (!orderIdSet.has(r.orderId)) continue;
+      out.set(r.orderId, toPaymentPlanIntakeSummary(r));
+    }
+    return out;
+  } catch {
+    return loadPaymentPlanSummariesByOrderId([...orderIdSet]);
+  }
+}
+
 /** מחיל currentFee = base + Σ fees על שורות קליטה */
 async function enrichIntakeOrdersWithCommissionSsot(
   rows: PaymentIntakeOrderRow[],
+  scope?: IntakePaymentAttachScope,
 ): Promise<PaymentIntakeOrderRow[]> {
   if (rows.length === 0) return rows;
   const orderIds = rows.map((r) => r.id);
+  const orderIdSet = new Set(orderIds);
   const fees = await prisma.paymentAdjustmentFee.findMany({
-    where: {
-      orderId: { in: orderIds },
-      status: { not: "CANCELLED" },
-    },
+    where: scope
+      ? { customerId: scope.customerId, status: { not: "CANCELLED" } }
+      : {
+          orderId: { in: orderIds },
+          status: { not: "CANCELLED" },
+        },
     select: { orderId: true, amountUsd: true, userChoice: true },
   });
   const feesByOrder = new Map<string, Array<{ amountUsd: number; userChoice: string | null }>>();
   for (const fee of fees) {
-    if (!fee.orderId) continue;
+    if (!fee.orderId || !orderIdSet.has(fee.orderId)) continue;
     if (isLegacyCommissionOrderMutationFee(fee.userChoice)) continue;
     const list = feesByOrder.get(fee.orderId) ?? [];
     list.push({ amountUsd: Number(fee.amountUsd ?? 0), userChoice: fee.userChoice });
@@ -414,24 +619,25 @@ export async function loadPaymentIntakeOrdersForCustomer(
 
   const intakeWeekCode = params.weekCodeForOpenBalances?.trim() || null;
   /** שבוע מקור ההזמנות — סינון orderDate עד סוף שבוע AH (לא שבוע הקליטה) */
-  const weekDateWhere = paymentIntakeOrderDateThroughAhWeekEnd(intakeWeekCode);
   const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw);
   if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
-  const baseWhere = intakeOrderBaseWhere(cid, paymentWorkCountry);
 
   const [cust, weekOrders, withdrawalUsd, availableCreditUsd] = await Promise.all([
     loadIntakeCustomerRecord(cid),
-    prisma.order.findMany({
-      where: { ...baseWhere, ...(weekDateWhere ?? {}) },
-      orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
-      select: INTAKE_ORDER_SELECT,
+    loadIntakeOrdersWithBreakdown({
+      customerId: cid,
+      countryCode: paymentWorkCountry,
+      weekCode: intakeWeekCode,
     }),
     loadCustomerDebtWithdrawalUsd(cid, paymentWorkCountry),
     loadCustomerCreditUsd(cid, paymentWorkCountry),
   ]);
   if (!cust) return { ok: false, error: "לקוח לא נמצא" };
 
-  const rows = await attachPaymentsAndMapRows(weekOrders);
+  const rows = await attachPaymentsAndMapRows(weekOrders, {
+    customerId: cid,
+    countryCode: paymentWorkCountry,
+  });
   const collectibleRows = applyDebtWithdrawalToIntakeOrders(
     rows,
     withdrawalUsd,
@@ -455,6 +661,78 @@ export async function loadPaymentIntakeOrdersForCustomer(
   })();
 
   return { ok: true, orders: collectibleRows };
+}
+
+/** Save-time order load: breakdown + remaining, without payment-history mapping. */
+export async function loadPaymentIntakeOrdersForSave(
+  params: IntakeLoadParams,
+): Promise<
+  | { ok: true; orders: PaymentIntakeOrderRow[]; matchingLines: IntakeMatchingBreakdownLine[] }
+  | { ok: false; error: string }
+> {
+  const cid = params.customerId.trim();
+  if (!cid) return { ok: false, error: "חסר לקוח" };
+  const intakeWeekCode = params.weekCodeForOpenBalances?.trim() || null;
+  const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw);
+  if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
+
+  const [cust, weekOrders, withdrawalUsd, availableCreditUsd] = await Promise.all([
+    loadIntakeCustomerRecord(cid),
+    loadIntakeOrdersWithBreakdown({
+      customerId: cid,
+      countryCode: paymentWorkCountry,
+      weekCode: intakeWeekCode,
+    }),
+    loadCustomerDebtWithdrawalUsd(cid, paymentWorkCountry),
+    loadCustomerCreditUsd(cid, paymentWorkCountry),
+  ]);
+  if (!cust) return { ok: false, error: "לקוח לא נמצא" };
+
+  const paidByOrder = new Map<string, Prisma.Decimal>();
+  if (weekOrders.length > 0) {
+    const sums = await groupByActivePayments(
+      "orderId",
+      {
+        customerId: cid,
+        countryCode: paymentWorkCountry,
+        orderId: { not: null },
+        amountUsd: { not: null },
+        NOT: { businessType: { in: ["ADJUSTMENT_FEE", "CUSTOMER_CREDIT"] } },
+      },
+      { amountUsd: true },
+    );
+    const orderIdSet = new Set(weekOrders.map((order) => order.id));
+    for (const row of sums) {
+      if (row.orderId && orderIdSet.has(row.orderId)) {
+        paidByOrder.set(row.orderId, row._sum?.amountUsd ?? new Prisma.Decimal(0));
+      }
+    }
+  }
+
+  const emptyLatest = new Map<string, string | null>();
+  const emptyActual = new Map<string, Map<string, number>>();
+  const rows = weekOrders.map((order) =>
+    mapOrderToIntakeRow(order, paidByOrder, emptyLatest, emptyLatest, emptyActual, new Map()),
+  );
+  const matchingLines: IntakeMatchingBreakdownLine[] = [];
+  for (const order of weekOrders) {
+    for (const line of order.paymentBreakdown) {
+      matchingLines.push({
+        id: line.id,
+        orderId: order.id,
+        paymentMethod: line.paymentMethod,
+        amount: line.amount,
+        currency: line.currency,
+        paidAmount: line.paidAmount,
+        remainingAmount: line.remainingAmount,
+      });
+    }
+  }
+  return {
+    ok: true,
+    orders: applyDebtWithdrawalToIntakeOrders(rows, withdrawalUsd, availableCreditUsd),
+    matchingLines,
+  };
 }
 
 async function loadCustomerDebtWithdrawalUsd(
@@ -526,6 +804,7 @@ export async function loadPaymentIntakeCustomerPaymentsForCustomer(
 /** יתרה פנימית + חוב פתוח — לטעינה ברקע (SSOT זהה לכרטסת / יתרות) */
 export async function loadPaymentIntakeBalancesForCustomer(
   params: IntakeLoadParams,
+  opts?: { persistSnapshot?: boolean },
 ): Promise<
   | {
       ok: true;
@@ -564,14 +843,16 @@ export async function loadPaymentIntakeBalancesForCustomer(
     (accounts.totalPaymentsUsd + accounts.totalWithdrawalsUsd - accounts.totalOrdersUsd).toFixed(2),
   );
 
-  // סנכרון snapshot מ־SSOT (לא תיקון ידני ללקוח) — מונע יתרת DB ישנה בחיפוש
-  void import("@/lib/customer-open-debt")
-    .then(({ persistCustomerBalanceSnapshot }) =>
-      persistCustomerBalanceSnapshot(cid, new Prisma.Decimal(internalSignedUsd.toFixed(2))),
-    )
-    .catch(() => {
-      /* snapshot best-effort */
-    });
+  // קריאת קליטה לא כותבת יתרה. השמירה מעדכנת את ה-snapshot אחרי אימות פיננסי.
+  if (opts?.persistSnapshot === true) {
+    void import("@/lib/customer-open-debt")
+      .then(({ persistCustomerBalanceSnapshot }) =>
+        persistCustomerBalanceSnapshot(cid, new Prisma.Decimal(internalSignedUsd.toFixed(2))),
+      )
+      .catch(() => {
+        /* snapshot best-effort */
+      });
+  }
 
   return {
     ok: true,
@@ -614,21 +895,37 @@ export async function loadPaymentIntakeCustomerSnapshot(
   const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw);
   if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
 
-  const [cust, ordersRes, paymentsRes, balancesRes] = await Promise.all([
+  const intakeWeekCode = params.weekCodeForOpenBalances?.trim() || null;
+
+  const [cust, weekOrders, withdrawalUsd, paymentsRes, balancesRes] = await Promise.all([
     loadIntakeCustomerRecord(cid),
-    loadPaymentIntakeOrdersForCustomer(params),
+    loadIntakeOrdersWithBreakdown({
+      customerId: cid,
+      countryCode: paymentWorkCountry,
+      weekCode: intakeWeekCode,
+    }),
+    loadCustomerDebtWithdrawalUsd(cid, paymentWorkCountry),
     loadPaymentIntakeCustomerPaymentsForCustomer(params),
-    loadPaymentIntakeBalancesForCustomer(params),
+    loadPaymentIntakeBalancesForCustomer(params, { persistSnapshot: false }),
   ]);
   if (!cust) return { ok: false, error: "לקוח לא נמצא" };
-  if (!ordersRes.ok) return ordersRes;
   if (!paymentsRes.ok) return paymentsRes;
   if (!balancesRes.ok) return balancesRes;
+
+  const mapped = await attachPaymentsAndMapRows(weekOrders, {
+    customerId: cid,
+    countryCode: paymentWorkCountry,
+  });
+  const orders = applyDebtWithdrawalToIntakeOrders(
+    mapped,
+    withdrawalUsd,
+    balancesRes.creditBalanceUsd,
+  );
 
   return {
     ok: true,
     customer: customerPayloadFromRow(cust, balancesRes.customerBalanceUsd),
-    orders: ordersRes.orders,
+    orders,
     customerPayments: paymentsRes.customerPayments,
     customerBalanceUsd: balancesRes.customerBalanceUsd,
     openDebtSignedUsd: balancesRes.openDebtSignedUsd,

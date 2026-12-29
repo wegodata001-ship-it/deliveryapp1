@@ -50,6 +50,10 @@ export async function getCustomerCommissionBalanceUsd(
 ): Promise<number> {
   const cid = customerId.trim();
   if (!cid) return 0;
+  if (scope.sourceCountry) {
+    const many = await getCustomerCommissionBalancesUsdMany([cid], scope);
+    return many.get(cid) ?? 0;
+  }
   const movements = await getCustomerCommissionMovements(cid, scope);
   return sumActiveCommissionMovementUsd(movements);
 }

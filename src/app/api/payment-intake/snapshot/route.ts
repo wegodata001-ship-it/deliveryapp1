@@ -1,6 +1,8 @@
+import { gzipSync } from "node:zlib";
 import { NextResponse } from "next/server";
 import { getSessionPayload } from "@/lib/admin-auth";
 import { loadPaymentIntakeCustomerSnapshot } from "@/lib/payment-intake-load";
+import { compactPaymentIntakeOrders } from "@/lib/payment-intake-snapshot-compact";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +26,17 @@ export async function GET(req: Request) {
       paymentWorkCountryRaw: country,
     });
     if (!res.ok) return NextResponse.json({ error: res.error }, { status: 404 });
-    return NextResponse.json(res);
+    const payload = { ...res, orders: compactPaymentIntakeOrders(res.orders) };
+    const body = gzipSync(JSON.stringify(payload), { level: 1 });
+    return new NextResponse(body, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Encoding": "gzip",
+        "Cache-Control": "no-store",
+        Vary: "Accept-Encoding",
+      },
+    });
   } catch (err) {
     console.error("[payment-intake/snapshot]", err);
     const message = err instanceof Error ? err.message : "טעינת נתוני לקוח נכשלה";

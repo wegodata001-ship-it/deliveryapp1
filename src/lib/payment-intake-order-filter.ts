@@ -5,9 +5,9 @@ import { endOfLocalDay, getAhWeekRange, normalizeAhWeekCode } from "@/lib/work-w
  * תנאי Prisma לקליטת תשלום: הזמנות עם orderDate עד סוף שבוע מקור AH (שבת כולל),
  * כולל שבועות קודמים. weekCodeRaw = שבוע מקור ההזמנות (לא שבוע הקליטה).
  */
-export function paymentIntakeOrderDateThroughAhWeekEnd(
+export function paymentIntakeAhWeekEndDate(
   weekCodeRaw: string | null | undefined,
-): Prisma.OrderWhereInput | null {
+): Date | null {
   if (weekCodeRaw == null) return null;
   const t = String(weekCodeRaw).trim();
   if (!t) return null;
@@ -15,7 +15,14 @@ export function paymentIntakeOrderDateThroughAhWeekEnd(
   if (!c) return null;
   const rng = getAhWeekRange(c);
   if (!rng?.to) return null;
-  const end = endOfLocalDay(rng.to);
+  return endOfLocalDay(rng.to);
+}
+
+export function paymentIntakeOrderDateThroughAhWeekEnd(
+  weekCodeRaw: string | null | undefined,
+): Prisma.OrderWhereInput | null {
+  const end = paymentIntakeAhWeekEndDate(weekCodeRaw);
+  if (!end) return null;
   return {
     OR: [{ orderDate: null }, { orderDate: { lte: end } }],
   };

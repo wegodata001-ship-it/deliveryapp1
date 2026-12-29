@@ -28,20 +28,22 @@ export async function maxPaymentSequenceForWorkCountry(
 ): Promise<number> {
   const prefixes = paymentCodePrefixesForWorkCountry(workCountry);
 
-  const rows = await prisma.payment.findMany({
-    where: {
-      countryCode: workCountry as PrismaWorkCountryCode,
-      paymentCode: { not: null },
-      OR: prefixes.map((p) => ({ paymentCode: { startsWith: p } })),
-    },
-    select: { paymentCode: true },
-    orderBy: { paymentCode: "desc" },
-    take: 2_000,
-  });
+  const latest = await Promise.all(
+    prefixes.map((prefix) =>
+      prisma.payment.findFirst({
+        where: {
+          countryCode: workCountry as PrismaWorkCountryCode,
+          paymentCode: { startsWith: prefix },
+        },
+        select: { paymentCode: true },
+        orderBy: { paymentCode: "desc" },
+      }),
+    ),
+  );
 
   let maxN = 0;
-  for (const r of rows) {
-    const n = parsePaymentNumberFromCode(r.paymentCode, workCountry);
+  for (const row of latest) {
+    const n = parsePaymentNumberFromCode(row?.paymentCode, workCountry);
     if (n != null) maxN = Math.max(maxN, n);
   }
   return maxN;

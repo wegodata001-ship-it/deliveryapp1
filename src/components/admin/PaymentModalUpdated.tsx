@@ -44,6 +44,7 @@ import { buildPostSaveRemainingSummary } from "@/lib/payment-intake-method-contr
 import { paymentIntakeUserErrorMessage } from "@/lib/payment-intake-save-error";
 import { PaymentMethodControlModal } from "@/components/admin/PaymentMethodControlModal";
 import { PaymentMethodAutoAdjustModal } from "@/components/admin/PaymentMethodAutoAdjustModal";
+import { PaymentIntakeOrdersTable } from "@/components/admin/PaymentIntakeOrdersTable";
 import { PaymentIntakeDeviationModal } from "@/components/admin/PaymentIntakeDeviationModal";
 import { usePaymentIntakePlanningViews } from "@/hooks/usePaymentIntakePlanningViews";
 import {
@@ -110,7 +111,6 @@ import {
   summarizeOrderBalanceResetRows,
 } from "@/lib/balance-reset-calculation";
 import {
-  fetchCustomerOpenDebtAction,
   fetchOrderForPaymentContextAction,
   previewPaymentCodeForCaptureAction,
   resolveCapturePaymentByCodeQueryAction,
@@ -133,6 +133,7 @@ import { logPaymentCapturePerf } from "@/lib/payment-capture-perf";
 import {
   fetchPaymentIntakeSnapshotClient,
   invalidatePaymentIntakeSnapshotCache,
+  savePaymentIntakeClient,
 } from "@/lib/payment-intake-client";
 import { createPaymentIntakeRequestGuard } from "@/lib/payment-intake-request-guard";
 import { computePaymentIntakeCommissionDisplayUsd } from "@/lib/payment-intake-commission-preview";
@@ -196,7 +197,6 @@ import {
   applyCustomerCreditToOpenOrdersAction,
   applyPaymentSurplusDispositionAction,
   resetCustomerOutstandingBalancesAction,
-  savePaymentUpdatedAction,
 } from "@/app/admin/payments-updated/actions";
 import {
   createInvoiceCancelRequestAction,
@@ -570,6 +570,12 @@ const PaymentIntakeLineCard = memo(function PaymentIntakeLineCard({
   onToggleCollapsed: (line: PaymentLine, idx: number) => void;
   onEnterInFirstAmount?: () => void;
 }) {
+  const handleUpdate = useCallback(
+    (patch: Partial<PaymentLine>) => onUpdateLine(line.id, patch),
+    [line.id, onUpdateLine],
+  );
+  const handleRemove = useCallback(() => onRemoveLine(line.id), [line.id, onRemoveLine]);
+  const handleToggle = useCallback(() => onToggleCollapsed(line, idx), [line, idx, onToggleCollapsed]);
   return (
     <PaymentLineDualCard
       line={line}
@@ -581,9 +587,9 @@ const PaymentIntakeLineCard = memo(function PaymentIntakeLineCard({
       firstAmountInputRef={firstAmountInputRef}
       collapsed={collapsed}
       collapsible={collapsible}
-      onToggleCollapsed={() => onToggleCollapsed(line, idx)}
-      onUpdate={(patch) => onUpdateLine(line.id, patch)}
-      onRemove={() => onRemoveLine(line.id)}
+      onToggleCollapsed={handleToggle}
+      onUpdate={handleUpdate}
+      onRemove={handleRemove}
       allowedMethods={allowedMethods}
       onEnterInFirstAmount={onEnterInFirstAmount}
     />
@@ -1195,15 +1201,17 @@ export function PaymentModalUpdated({
       return;
     }
     const gen = ++customerOpenDebtFetchGenRef.current;
-    const res = await fetchCustomerOpenDebtAction(cid, intakeDocumentWorkCountry);
+    const res = await fetchPaymentIntakeSnapshotClient(cid, null, intakeDocumentWorkCountry, {
+      forceNetwork: true,
+    });
     if (gen !== customerOpenDebtFetchGenRef.current) return;
     if (res.ok) {
-      setCustomerOpenDebtSignedUsd(parseMoneyStringOrZero(res.openDebtUsd));
-      setCustomerLedgerChargesUsd(parseMoneyStringOrZero(res.totalOrdersBeforeCommissionUsd));
-      setCustomerLedgerPaymentsUsd(parseMoneyStringOrZero(res.totalPaymentsUsd));
-      setCustomerLedgerWithdrawalsUsd(parseMoneyStringOrZero(res.totalWithdrawalsUsd));
-      setServerCreditBalanceUsd(parseMoneyStringOrZero(res.customerCreditUsd));
-      setServerCommissionBalanceUsd(parseMoneyStringOrZero(res.feeBalanceUsd));
+      setCustomerOpenDebtSignedUsd(parseMoneyStringOrZero(String(res.openDebtSignedUsd)));
+      setCustomerLedgerChargesUsd(Number(res.totalOrdersBeforeCommissionUsd) || 0);
+      setCustomerLedgerPaymentsUsd(Number(res.totalPaymentsUsd) || 0);
+      setCustomerLedgerWithdrawalsUsd(Number(res.totalWithdrawalsUsd) || 0);
+      setServerCreditBalanceUsd(Number(res.creditBalanceUsd) || 0);
+      setServerCommissionBalanceUsd(Number(res.commissionBalanceUsd) || 0);
       setCustomer((cur) =>
         cur?.id === cid ? { ...cur, customerBalanceUsd: res.internalSignedUsd } : cur,
       );
@@ -3163,7 +3171,7 @@ export function PaymentModalUpdated({
 
   useEffect(() => () => cancelCustomerSearch(), []);
 
-  function toggleRow(id: string) {
+  const toggleRow = useCallback((id: string) => {
     setIncludedIds((prev) => {
       const set = new Set(prev ?? []);
       if (set.has(id)) set.delete(id);
@@ -3171,7 +3179,7 @@ export function PaymentModalUpdated({
       const arr = [...set];
       return arr.length > 0 ? arr : null;
     });
-  }
+  }, []);
 
   function rowChecked(id: string): boolean {
     if (includedIds === null) return false;
@@ -3265,8 +3273,8 @@ export function PaymentModalUpdated({
     );
   }
 
-  function addLineFromOrder(row: PaymentIntakeMatchResult) {
-    const remUsd = roundMoney2(Math.max(0, orderRowLedgerBalance(row)));
+  const addLineFromOrder = useCallback((row: PaymentIntakeMatchResult) => {
+    const remUsd = roundMoney2(Math.max(0, row.remainingAmount));
     if (remUsd <= 0.01) return;
     const onum = row.orderNumber ?? row.id.slice(0, 8);
     addPaymentLine({
@@ -3275,7 +3283,7 @@ export function PaymentModalUpdated({
       usdNote: `סגירת חיוב הזמנה ${onum}`,
     });
     onToast("נוסף תשלום מסגירת חיוב (ללא שמירה)");
-  }
+  }, [onToast]);
 
   /**
    * Helper פנימי: ביצוע השמירה בלבד (validations + server action).
@@ -3422,9 +3430,9 @@ export function PaymentModalUpdated({
     const hm = (paymentTimeHm || "").trim() || formatLocalHm(new Date());
     const weekForSave = intakeWeekCode;
     const saveStart = performance.now();
-    let res: Awaited<ReturnType<typeof savePaymentUpdatedAction>>;
+    let res: Awaited<ReturnType<typeof savePaymentIntakeClient>>;
     try {
-      res = await savePaymentUpdatedAction({
+      res = await savePaymentIntakeClient({
       customerId: customer.id,
       receivedToday: false,
       paymentDateYmd,
@@ -4055,7 +4063,7 @@ export function PaymentModalUpdated({
     });
   }
 
-  function openOrderForEdit(orderId: string, opts?: { fromMethodControl?: boolean }) {
+  const openOrderForEdit = useCallback((orderId: string, opts?: { fromMethodControl?: boolean }) => {
     if (!canEditOrders) {
       onToast("אין הרשאת עריכת הזמנה");
       return;
@@ -4064,7 +4072,7 @@ export function PaymentModalUpdated({
     reopenMethodControlAfterOrderEditRef.current = fromMethodControl;
     if (fromMethodControl) setMethodControlOpen(false);
     setOrderEditId(orderId);
-  }
+  }, [canEditOrders, onToast]);
 
   /**
    * רענון אחד למקור ההזמנות המשותף — מעדכן את טבלת הקליטה ואת חלון האמצעים יחד.
@@ -4149,7 +4157,7 @@ export function PaymentModalUpdated({
     return orderRowLedgerBalance(row) > 0.01;
   }
 
-  async function openPaymentHistory(orderId: string) {
+  const openPaymentHistory = useCallback(async (orderId: string) => {
     setPaymentHistoryOrderId(orderId);
     setPaymentHistoryRows([]);
     setPaymentHistoryErr(null);
@@ -4161,7 +4169,7 @@ export function PaymentModalUpdated({
       return;
     }
     setPaymentHistoryRows(res.rows);
-  }
+  }, []);
 
   function closePaymentHistory() {
     setPaymentHistoryOrderId(null);
@@ -5107,229 +5115,24 @@ export function PaymentModalUpdated({
                 </div>
                 )
               ) : null}
-              <div className="payment-modal-table-scroll" ref={tableScrollRef}>
-                <table className="payment-modal-table" dir="rtl">
-                  <thead>
-                    <tr>
-                      <th className="pm-mono payment-modal-th-code">הזמנה</th>
-                      <th>תאריך</th>
-                      <th>שבוע</th>
-                      <th className="pm-num">שער</th>
-                      <th className="pm-num pm-th-amt">סכום מקור ($)</th>
-                      <th className="pm-num pm-th-commission">עמלה ($)</th>
-                      <th className="pm-num">שולם ($)</th>
-                      <th className="pm-num pm-th-total">נשאר לתשלום</th>
-                      <th>תשלום אחרון</th>
-                      <th>סטטוס</th>
-                      <th className="payment-modal-th-check" aria-label="עדיפות לסגירה" />
-                      <th className="payment-modal-th-check" aria-label="סגור בתשלום" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {matched.length === 0 ? (
-                      <tr>
-                        <td colSpan={12} className="payment-modal-empty">
-                          {customer && customerWorkspaceLoading
-                            ? "טוען נתוני לקוח…"
-                            : customer
-                              ? "אין הזמנות ללקוח זה"
-                              : "בחרו לקוח"}
-                        </td>
-                      </tr>
-                    ) : (
-                      matched.map((row) => {
-                        const isCommissionResetPreview = commissionResetIds.includes(row.id);
-                        const commissionUsd = Number(row.commissionUsd);
-                        const ledgerBal = isCommissionResetPreview ? 0 : orderRowLedgerBalance(row);
-                        const commissionPreviewPlan = isCommissionResetPreview
-                          ? planCommissionDebtClosureFromNumbers({
-                              commissionUsd: Number(
-                                orders.find((o) => o.id === row.id)?.commissionUsd ?? commissionUsd,
-                              ),
-                              totalUsd: Number(
-                                orders.find((o) => o.id === row.id)?.totalAmountUsd ?? row.totalAmountUsd,
-                              ),
-                              paidUsd: Number(row.dbPaidUsd) || 0,
-                            })
-                          : null;
-                        const displayCommissionUsd = isCommissionResetPreview
-                          ? (commissionPreviewPlan?.afterCommissionUsd ?? commissionUsd)
-                          : commissionUsd;
-                        const displayCommissionBefore = isCommissionResetPreview
-                          ? (commissionPreviewPlan?.beforeCommissionUsd ?? commissionUsd)
-                          : null;
-                        const ledgerSt = displayedLedgerStatus(ledgerBal);
-                        return (
-                        <tr
-                          key={row.id}
-                          className={[
-                            "payment-modal-tr--clickable",
-                            ledgerRowClass(ledgerSt),
-                            isCommissionResetPreview ? "payment-modal-tr--commission-closure" : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" ")}
-                          onClick={() => void openPaymentHistory(row.id)}
-                          title="לחץ לצפייה בהיסטוריית תשלומים"
-                        >
-                          <td dir="ltr" className="pm-mono payment-modal-td-code payment-modal-td-order-num">
-                            {canEditOrders ? (
-                              <button
-                                type="button"
-                                className="payment-modal-order-num-btn"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openOrderForEdit(row.id);
-                                }}
-                              >
-                                {row.orderNumber ?? "—"}
-                              </button>
-                            ) : (
-                              (row.orderNumber ?? "—")
-                            )}
-                          </td>
-                          <td dir="ltr" className="payment-modal-td-date">
-                            {row.dateYmd}
-                          </td>
-                          <td dir="ltr" className="payment-modal-td-week">
-                            {row.week ?? "—"}
-                          </td>
-                          <td dir="ltr" className="pm-num">
-                            {fmtRate(row.rate)}
-                          </td>
-                          <td dir="ltr" className="pm-num pm-num--usd">
-                            {fmtUsdDisplay(row.amountUsd)}
-                          </td>
-                          <td dir="ltr" className="pm-num pm-num--commission" onClick={(e) => e.stopPropagation()}>
-                            <div className="pm-commission-cell">
-                              <button
-                                type="button"
-                                className={[
-                                  "pm-commission-value-btn",
-                                  row.commissionHasAdjustments ? "pm-commission-value-btn--updated" : "",
-                                  isCommissionResetPreview ? "pm-commission-preview pm-commission-preview--closure" : "",
-                                ]
-                                  .filter(Boolean)
-                                  .join(" ")}
-                                title="פירוט עמלה"
-                                onClick={() => {
-                                  const full = orders.find((o) => o.id === row.id) ?? row;
-                                  const base = Number(full.commissionBaseUsd ?? full.commissionUsd) || 0;
-                                  const current = Number(full.commissionUsd) || 0;
-                                  const adj =
-                                    Number(full.commissionAdjustmentsUsd) ||
-                                    Math.round((current - base) * 100) / 100;
-                                  setOrderCommissionDetail({
-                                    orderId: row.id,
-                                    orderNumber: row.orderNumber,
-                                    baseCommissionUsd: base,
-                                    adjustmentsUsd: adj,
-                                    currentCommissionUsd: isCommissionResetPreview
-                                      ? displayCommissionUsd
-                                      : current,
-                                  });
-                                }}
-                              >
-                                {isCommissionResetPreview && displayCommissionBefore != null ? (
-                                  <>
-                                    <span className="pm-commission-delta-old" dir="ltr">
-                                      {fmtUsdDisplay(displayCommissionBefore)}
-                                    </span>
-                                    <span className="pm-commission-delta-arrow" aria-hidden>
-                                      →
-                                    </span>
-                                    <span className="pm-commission-delta-new" dir="ltr">
-                                      {fmtUsdDisplay(displayCommissionUsd)}
-                                    </span>
-                                  </>
-                                ) : (
-                                  <span dir="ltr">{fmtUsdDisplay(displayCommissionUsd)}</span>
-                                )}
-                                {row.commissionHasAdjustments && !isCommissionResetPreview ? (
-                                  <span className="pm-commission-updated-badge">שונתה</span>
-                                ) : null}
-                              </button>
-                              {customer && viewerIsAdmin && orderRowLedgerBalance(row) > 0.01 && !isCommissionResetPreview ? (
-                                <button
-                                  type="button"
-                                  className="pm-commission-reset-btn"
-                                  onClick={() => {
-                                    const rem = roundMoney2(Math.max(0, orderRowLedgerBalance(row)));
-                                    const oldCom = Number(row.commissionUsd) || 0;
-                                    const plan = planCommissionDebtClosureFromNumbers({
-                                      commissionUsd: oldCom,
-                                      totalUsd: Number(row.totalAmountUsd) || 0,
-                                      paidUsd: Number(row.dbPaidUsd) || 0,
-                                    });
-                                    setCommissionResetTarget({
-                                      orderId: row.id,
-                                      orderNumber: row.orderNumber ?? null,
-                                      oldCommissionUsd: oldCom,
-                                      remainingUsd: rem,
-                                      newCommissionUsd: plan.afterCommissionUsd,
-                                    });
-                                  }}
-                                  title="איפוס עמלה — סגירת יתרה (Y−X)"
-                                >
-                                  איפוס
-                                </button>
-                              ) : null}
-                              {isCommissionResetPreview ? (
-                                <span className="payment-modal-preview-tag pm-commission-preview-tag">
-                                  סגירת חוב בעמלה
-                                </span>
-                              ) : null}
-                            </div>
-                          </td>
-                          <td dir="ltr" className="pm-num pm-num--paid-usd">
-                            {fmtUsdDisplay(roundMoney2(Math.max(0, row.dbPaidUsd)))}
-                          </td>
-                          <td
-                            dir="ltr"
-                            className={[
-                              "pm-num pm-num--total-usd",
-                              `pm-num--bal-${ledgerSt}`,
-                            ]
-                              .filter(Boolean)
-                              .join(" ")}
-                          >
-                            {fmtUsdDisplay(ledgerBal)}
-                          </td>
-                          <td dir="ltr" className="payment-modal-td-date">
-                            {row.lastPaymentDateYmd ?? "—"}
-                          </td>
-                          <td className="payment-modal-td-status">
-                            <span className={`pm-status badge ${ledgerStatusClass(ledgerSt)}`}>
-                              {displayedLedgerStatusLabel(ledgerBal)}
-                            </span>
-                          </td>
-                          <td className="payment-modal-td-check" onClick={(e) => e.stopPropagation()}>
-                            <input
-                              type="checkbox"
-                              checked={rowChecked(row.id)}
-                              disabled={!canCloseDebtForRow(row)}
-                              onChange={() => toggleRow(row.id)}
-                              onClick={(e) => e.stopPropagation()}
-                              aria-label="עדיפות לסגירה"
-                            />
-                          </td>
-                          <td className="payment-modal-td-check" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              className="pm-close-debt-btn"
-                              disabled={!canCloseDebtForRow(row)}
-                              onClick={() => addLineFromOrder(row)}
-                            >
-                              סגור בתשלום
-                            </button>
-                          </td>
-                        </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              <PaymentIntakeOrdersTable
+                matched={matched}
+                orders={orders}
+                commissionResetIds={commissionResetIds}
+                customerSelected={Boolean(customer)}
+                customerWorkspaceLoading={customerWorkspaceLoading}
+                customerHasCredit={customerHasCredit}
+                canEditOrders={canEditOrders}
+                viewerIsAdmin={viewerIsAdmin}
+                includedIds={includedIds}
+                tableScrollRef={tableScrollRef}
+                onOpenPaymentHistory={openPaymentHistory}
+                onOpenOrderForEdit={openOrderForEdit}
+                onOpenCommissionDetail={setOrderCommissionDetail}
+                onCommissionReset={setCommissionResetTarget}
+                onTogglePriority={toggleRow}
+                onCloseDebt={addLineFromOrder}
+              />
               {customer ? (
                 <div
                   className="payment-modal-orders-summary payment-modal-orders-summary--methods"
@@ -5453,6 +5256,9 @@ export function PaymentModalUpdated({
                     customerCode={customer.customerCode ?? null}
                     openDebtUsd={customerOpenDebtDisplayUsd}
                     creditUsd={displayCreditBalanceUsd}
+                    commissionUsd={displayCommissionBalanceUsd}
+                    orders={orders}
+                    customerPayments={customerPayments}
                     weekCode={intakeWeekCode}
                     workCountry={intakeDocumentWorkCountry}
                     exchangeRate={dollarRate}
@@ -5708,6 +5514,9 @@ export function PaymentModalUpdated({
         customerId={customer?.id ?? null}
         country={intakeDocumentWorkCountry}
         weekCode={intakeWeekCode}
+        seedOrders={orders}
+        seedOpenDebtUsd={customerOpenDebtDisplayUsd}
+        seedCreditUsd={displayCreditBalanceUsd}
         onClose={() => setDebtBreakdownOpen(false)}
         onOrderClick={(orderId) => openWindow({ type: "orderCapture", props: { mode: "edit", orderId } })}
       />

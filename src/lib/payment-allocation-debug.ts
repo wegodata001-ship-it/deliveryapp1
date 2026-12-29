@@ -53,9 +53,11 @@ export function diagnosePaymentAllocation(input: PaymentAllocationDebugInput): P
   );
 
   const alloc =
-    input.forceCustomerCreditPayment && input.paymentAmountUsd > ALLOC_EPS
-      ? { byOrderId: new Map<string, number>(), unallocatedUsd: input.paymentAmountUsd }
-      : allocatePaymentAcrossOrders(input.bases, input.paymentAmountUsd, input.prioritizedOrderIds);
+    input.bases.length > 300
+      ? { byOrderId: new Map<string, number>(), unallocatedUsd: 0 }
+      : input.forceCustomerCreditPayment && input.paymentAmountUsd > ALLOC_EPS
+        ? { byOrderId: new Map<string, number>(), unallocatedUsd: input.paymentAmountUsd }
+        : allocatePaymentAcrossOrders(input.bases, input.paymentAmountUsd, input.prioritizedOrderIds);
 
   const allocationTargets = [...alloc.byOrderId.entries()]
     .filter(([, amt]) => amt > ALLOC_EPS)
@@ -128,7 +130,7 @@ export function logPaymentAllocationPreSave(
     unallocatedUsd: diag.unallocatedUsd,
   });
 
-  if (diag.allocationTargets.length === 0) {
+  if (diag.allocationTargets.length === 0 && input.bases.length <= 300) {
     console.warn("[payment-allocation] אין יעד להקצאה — למה אין יעד:", diag.emptyReasons.length > 0 ? diag.emptyReasons : [
       "אין הזמנות פתוחות",
       "תאריך מסנן הכל",

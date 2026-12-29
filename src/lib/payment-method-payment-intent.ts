@@ -106,13 +106,25 @@ function kpiOrderIndex(method: string): number {
   return idx >= 0 ? idx : 999;
 }
 
+function compareTextAsc(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareOrderNumberAsc(a: string, b: string): number {
+  const left = a || "";
+  const right = b || "";
+  const leftNum = Number(left.replace(/\D/g, ""));
+  const rightNum = Number(right.replace(/\D/g, ""));
+  if (Number.isFinite(leftNum) && Number.isFinite(rightNum) && leftNum !== rightNum) {
+    return leftNum - rightNum;
+  }
+  return compareTextAsc(left, right);
+}
+
 function byOldestFirst(a: PaymentIntakeOrderRow, b: PaymentIntakeOrderRow): number {
-  const byDate = (a.dateYmd || "").localeCompare(b.dateYmd || "");
+  const byDate = compareTextAsc(a.dateYmd || "", b.dateYmd || "");
   if (byDate !== 0) return byDate;
-  return (a.orderNumber || "").localeCompare(b.orderNumber || "", undefined, {
-    numeric: true,
-    sensitivity: "base",
-  });
+  return compareOrderNumberAsc(a.orderNumber || "", b.orderNumber || "");
 }
 
 function intentToUsd(

@@ -1,11 +1,15 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { applyPaymentIntentPlanAction } from "@/app/admin/payments-updated/payment-method-adjustment-actions";
+import type { PaymentIntakeOrderRow } from "@/lib/payment-intake";
+import type { PaymentIntakeCustomerPaymentRow } from "@/lib/payment-intake-customer-kpi";
+import { buildPaymentMethodAdjustmentBootstrap } from "@/lib/payment-method-auto-adjustment";
 import {
-  applyPaymentIntentPlanAction,
-  loadPaymentMethodAdjustmentBootstrapAction,
-  previewPaymentIntentAutoAdjustmentAction,
-} from "@/app/admin/payments-updated/payment-method-adjustment-actions";
+  planPaymentIntentAdjustments,
+  resultingCustomerCreditUsd,
+  resultingCustomerFeeUsd,
+} from "@/lib/payment-method-payment-intent";
 import { AdminFreeWindowFrame } from "@/components/admin/AdminFreeWindowFrame";
 import type { PaymentBalanceCurrency } from "@/lib/payment-method-captured-balances";
 import {
@@ -121,6 +125,9 @@ type Props = {
   customerCode: string | null;
   openDebtUsd: number;
   creditUsd: number;
+  commissionUsd: number;
+  orders: PaymentIntakeOrderRow[];
+  customerPayments: PaymentIntakeCustomerPaymentRow[];
   weekCode: string;
   workCountry: string;
   exchangeRate?: string | null;
@@ -150,6 +157,9 @@ export function PaymentMethodAutoAdjustModal({
   customerCode,
   openDebtUsd,
   creditUsd,
+  commissionUsd,
+  orders,
+  customerPayments,
   weekCode,
   workCountry,
   exchangeRate,
@@ -223,22 +233,16 @@ export function PaymentMethodAutoAdjustModal({
     setExcessDestination(null);
     setExcessConfirmed(false);
     autoPreviewRef.current = true;
-    setBusy("bootstrap");
-    void loadPaymentMethodAdjustmentBootstrapAction({
-      customerId,
-      weekCode,
-      workCountry,
+    const bootstrap = buildPaymentMethodAdjustmentBootstrap({
+      orders,
+      customerPayments,
       exchangeRate: rateN,
-    }).then((res) => {
-      setBusy(null);
-      if (!res.ok) {
-        setErr(res.error);
-        return;
-      }
-      setBootstrapDebt(res.customerOpenDebtUsd);
-      setBootstrapCredit(res.creditUsd);
     });
-  }, [open, customerId, weekCode, workCountry, rateN]);
+    setBootstrapDebt(openDebtUsd);
+    setBootstrapCredit(creditUsd);
+    setBusy(null);
+    void bootstrap;
+  }, [open, customerId, weekCode, workCountry, rateN, orders, customerPayments, openDebtUsd, creditUsd]);
 
   function updateDraft(key: AutoAdjustMethodKey, patch: Partial<AutoAdjustMethodDraft>) {
     setDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
@@ -263,20 +267,44 @@ export function PaymentMethodAutoAdjustModal({
     setBusy("preview");
     setErr(null);
     const intents = autoAdjustDraftsToIntents(drafts);
-    const res = await previewPaymentIntentAutoAdjustmentAction({
-      customerId,
-      weekCode,
-      workCountry,
-      exchangeRate: rateN,
+    const plan = planPaymentIntentAdjustments({
+      orders,
       intents,
+      exchangeRate: rateN,
+      customerOpenDebtUsd: openDebtUsd,
     });
     setBusy(null);
-    if (!res.ok) {
+    if (!plan.ok) {
       setPreview(null);
-      setErr(res.error);
+      setErr(plan.error);
       return;
     }
-    setPreview(res);
+    setPreview({
+      openDebtUsd: plan.openDebtUsd,
+      totalPayUsd: plan.totalPayUsd,
+      closesDebtUsd: plan.closesDebtUsd,
+      overpaymentUsd: plan.overpaymentUsd,
+      hasOverpayment: plan.hasOverpayment,
+      existingCreditUsd: creditUsd,
+      resultingCreditUsd: resultingCustomerCreditUsd(creditUsd, plan.overpaymentUsd),
+      existingCommissionUsd: commissionUsd,
+      resultingCommissionUsd: resultingCustomerFeeUsd(commissionUsd, plan.overpaymentUsd),
+      methodAllocation: plan.methodAllocation,
+      intents: plan.intents,
+      moves: plan.moves,
+      orderChanges: plan.orderChanges.map((row) => ({
+        orderId: row.orderId,
+        orderNumber: row.orderNumber,
+        dateYmd: row.dateYmd,
+        fromMethod: row.fromMethod,
+        fromLabel: row.fromLabel,
+        toMethod: row.toMethod,
+        toLabel: row.toLabel,
+        moveUsd: row.moveUsd,
+        availableUsd: row.availableUsd,
+        partial: row.partial,
+      })),
+    });
     setExcessDestination(null);
     setExcessConfirmed(false);
   }

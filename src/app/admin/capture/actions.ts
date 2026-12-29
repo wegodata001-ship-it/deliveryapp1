@@ -83,7 +83,7 @@ import {
 import { createCaptureOrderAtomic } from "@/lib/order-capture-atomic-create";
 import { isDebtWithdrawalOrderStatus } from "@/lib/debt-withdrawal-order";
 import { prisma } from "@/lib/prisma";
-import { allocateNextPaymentCapture, resolvePaymentWorkCountry } from "@/lib/payment-capture-code";
+import { peekNextPaymentCapture, resolvePaymentWorkCountry } from "@/lib/payment-capture-code";
 import {
   findCapturePaymentIdByCode,
   isCapturePaymentNavCountry,
@@ -579,7 +579,7 @@ export async function previewPaymentCodeForCaptureAction(input?: {
     customerId: input?.customerId,
     workCountry: input?.workCountry,
   });
-  return { ok: true, code: (await allocateNextPaymentCapture(wc)).code };
+  return { ok: true, code: (await peekNextPaymentCapture(wc)).code };
 }
 
 /** רשימת כל קודי הקליטה במדינה — נטענת פעם אחת לניווט */

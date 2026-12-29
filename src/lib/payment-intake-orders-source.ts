@@ -4,10 +4,7 @@
  * modal stay on the same `orders` snapshot — without remounting the intake form.
  */
 
-import {
-  fetchPaymentIntakeBalancesClient,
-  fetchPaymentIntakeOrdersClient,
-} from "@/lib/payment-intake-client";
+import { fetchPaymentIntakeSnapshotClient } from "@/lib/payment-intake-client";
 import type { PaymentIntakeOrderRow } from "@/lib/payment-intake";
 
 export type SoftRefreshPaymentIntakeOrdersResult =
@@ -38,39 +35,22 @@ export async function softRefreshPaymentIntakeOrders(params: {
   const cid = params.customerId.trim();
   if (!cid) return { ok: false, error: "חסר לקוח" };
 
-  const [ordersRes, balancesRes] = await Promise.all([
-    fetchPaymentIntakeOrdersClient(cid, params.weekCode, params.workCountry),
-    fetchPaymentIntakeBalancesClient(cid, params.workCountry),
-  ]);
-
-  if (!ordersRes.ok) return { ok: false, error: ordersRes.error };
-  if (!balancesRes.ok) {
-    return {
-      ok: true,
-      orders: ordersRes.orders,
-      customerBalanceUsd: "0",
-      openDebtSignedUsd: 0,
-      internalSignedUsd: "0",
-      commissionBalanceUsd: 0,
-      creditBalanceUsd: 0,
-      totalOrdersBeforeCommissionUsd: 0,
-      totalOrdersUsd: 0,
-      totalPaymentsUsd: 0,
-      totalWithdrawalsUsd: 0,
-    };
-  }
+  const snapshot = await fetchPaymentIntakeSnapshotClient(cid, params.weekCode, params.workCountry, {
+    forceNetwork: true,
+  });
+  if (!snapshot.ok) return { ok: false, error: snapshot.error };
 
   return {
     ok: true,
-    orders: ordersRes.orders,
-    customerBalanceUsd: balancesRes.customerBalanceUsd,
-    openDebtSignedUsd: balancesRes.openDebtSignedUsd,
-    internalSignedUsd: balancesRes.internalSignedUsd,
-    commissionBalanceUsd: balancesRes.commissionBalanceUsd,
-    creditBalanceUsd: balancesRes.creditBalanceUsd,
-    totalOrdersBeforeCommissionUsd: balancesRes.totalOrdersBeforeCommissionUsd,
-    totalOrdersUsd: balancesRes.totalOrdersUsd,
-    totalPaymentsUsd: balancesRes.totalPaymentsUsd,
-    totalWithdrawalsUsd: balancesRes.totalWithdrawalsUsd,
+    orders: snapshot.orders,
+    customerBalanceUsd: snapshot.customerBalanceUsd,
+    openDebtSignedUsd: snapshot.openDebtSignedUsd,
+    internalSignedUsd: snapshot.internalSignedUsd,
+    commissionBalanceUsd: snapshot.commissionBalanceUsd,
+    creditBalanceUsd: snapshot.creditBalanceUsd,
+    totalOrdersBeforeCommissionUsd: snapshot.totalOrdersBeforeCommissionUsd,
+    totalOrdersUsd: snapshot.totalOrdersUsd,
+    totalPaymentsUsd: snapshot.totalPaymentsUsd,
+    totalWithdrawalsUsd: snapshot.totalWithdrawalsUsd,
   };
 }

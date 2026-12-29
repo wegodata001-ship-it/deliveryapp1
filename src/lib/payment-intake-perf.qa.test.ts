@@ -22,8 +22,38 @@ describe("Payment intake performance wiring", () => {
     assert.equal(modal.includes("projectCustomerNetBalanceUsd"), true);
     assert.equal(modal.includes("buildPaymentPreview"), true);
     assert.equal(modal.includes("PaymentIntakeLineCard"), true);
+    assert.equal(modal.includes("PaymentIntakeOrdersTable"), true);
     assert.match(modal, /void loadCustomerWorkspaceInBackground/);
     assert.equal(modal.includes("await loadCustomerWorkspaceInBackground"), false);
+  });
+
+  it("reuses the loaded snapshot for method adjustment and debt breakdown", () => {
+    const modal = readFileSync("src/components/admin/PaymentModalUpdated.tsx", "utf8");
+    const adjust = readFileSync("src/components/admin/PaymentMethodAutoAdjustModal.tsx", "utf8");
+    const debt = readFileSync("src/components/admin/debt-breakdown/DebtBreakdownModal.tsx", "utf8");
+    const load = readFileSync("src/lib/payment-intake-load.ts", "utf8");
+    assert.equal(modal.includes("orders={orders}"), true);
+    assert.equal(adjust.includes("planPaymentIntentAdjustments"), true);
+    assert.equal(adjust.includes("loadPaymentMethodAdjustmentBootstrapAction"), false);
+    assert.equal(debt.includes("seedOrders"), true);
+    assert.equal(load.includes("persistSnapshot: false"), true);
+    assert.equal(load.includes("loadIntakeCustomerRecord(cid)"), true);
+    assert.equal(load.includes("loadIntakeOrdersWithBreakdown"), true);
+    const save = readFileSync("src/app/admin/payments-updated/actions.ts", "utf8");
+    const persist = readFileSync("src/lib/payment-intake-breakdown-persist.ts", "utf8");
+    assert.equal(save.includes("persistMatchingBreakdownBalancesInTx"), true);
+    assert.equal(save.includes("matchingLines"), true);
+    assert.equal(save.includes("loadPaymentIntakeOrdersForSave"), true);
+    assert.equal(load.includes("loadPaymentIntakeOrdersForSave"), true);
+    assert.equal(modal.includes("savePaymentIntakeClient"), true);
+    assert.equal(modal.includes("savePaymentUpdatedAction"), false);
+    assert.equal(save.includes("matchingBalancesNeedingPersist"), true);
+    assert.equal(save.includes("orderPaymentBreakdown.update"), false);
+    assert.equal(persist.includes("UPDATE \"OrderPaymentBreakdown\""), true);
+    const collectible = readFileSync("src/lib/orders-list-collectible-remaining.ts", "utf8");
+    const revalidate = readFileSync("src/lib/revalidate-after-payment-save.ts", "utf8");
+    assert.equal(collectible.includes("prisma.$queryRaw"), true);
+    assert.equal(revalidate.includes("invalidateCollectibleRemainingCache"), true);
   });
 
   it("cancels an older request when a newer payment context starts", () => {

@@ -38,6 +38,15 @@ export async function resolvePaymentWorkCountry(opts: {
  * הקצאת קוד קליטה הבא — מונה נפרד לכל מדינה (TR-P-… / CH-P-… / AE-P-…).
  * סריקה לפי countryCode + קידומת המדינה בלבד.
  */
+export async function peekNextPaymentCapture(
+  workCountry: WorkCountryCodeLib,
+): Promise<{ code: string; paymentNumber: number }> {
+  if (!workCountry) throw new Error("יש לבחור מדינה תקינה לפני קליטת תשלום");
+  const maxN = await maxPaymentSequenceForWorkCountry(workCountry);
+  const paymentNumber = maxN + 1;
+  return { code: formatNextPaymentCaptureCode(workCountry, paymentNumber), paymentNumber };
+}
+
 export async function allocateNextPaymentCapture(
   workCountry: WorkCountryCodeLib,
 ): Promise<{ code: string; paymentNumber: number }> {

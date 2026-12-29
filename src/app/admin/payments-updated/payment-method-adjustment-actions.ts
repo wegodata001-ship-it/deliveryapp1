@@ -237,7 +237,9 @@ export async function previewPaymentIntentAutoAdjustmentAction(params: {
     creditScopeFromWorkCountry(normalizeWorkCountryCode(params.workCountry ?? null)),
   );
   const { getCustomerCommissionBalanceUsd } = await import("@/lib/customer-commission-balance");
-  const existingCommissionUsd = await getCustomerCommissionBalanceUsd(workspace.customer.id);
+  const existingCommissionUsd = await getCustomerCommissionBalanceUsd(workspace.customer.id, {
+    sourceCountry: openDebtScopeForWorkCountry(normalizeWorkCountryCode(params.workCountry ?? null)).sourceCountry,
+  });
   const resultingCreditUsd = resultingCustomerCreditUsd(existingCreditUsd, plan.overpaymentUsd);
   const resultingCommissionUsd = resultingCustomerFeeUsd(existingCommissionUsd, plan.overpaymentUsd);
 
