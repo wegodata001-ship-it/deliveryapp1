@@ -8,6 +8,7 @@ import {
 } from "@/lib/customer-financial-scope";
 import { primaryCustomerDisplayName } from "@/lib/customer-names";
 import { isDebtWithdrawalOrderStatus, orderCustomerCreditUsd } from "@/lib/debt-withdrawal-order";
+import { orderStatusCountsTowardCustomerDebt } from "@/lib/customer-debt-order-status";
 import { normalizeOrderSourceCountry } from "@/lib/order-countries";
 import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 import { endOfLocalDay, parseLocalDate } from "@/lib/work-week";
@@ -68,6 +69,7 @@ export function getCustomerBalancesReportWhereClauses(filters: CustomerBalancesR
   const paymentWhereLinked: Prisma.PaymentWhereInput = {
     isPaid: true,
     orderId: { not: null },
+    order: { deletedAt: null, status: { in: ["COMPLETED", "DEBT_WITHDRAWAL"] } },
     paymentDate: { gte: from, lte: to },
     ...(filters.customerId ? { customerId: filters.customerId } : {}),
     ...(filters.workWeek ? { weekCode: filters.workWeek } : {}),
@@ -226,6 +228,7 @@ export async function getCustomerBalancesReport(filters: CustomerBalancesReportF
     let withdrawalReceived = new Prisma.Decimal(0);
     let withdrawalReceivedUsd = new Prisma.Decimal(0);
     for (const o of c.orders) {
+      if (!orderStatusCountsTowardCustomerDebt(o.status)) continue;
       if (isDebtWithdrawalOrderStatus(o.status)) {
         const creditUsd = orderCustomerCreditUsd(o);
         if (creditUsd > 0) {
@@ -262,7 +265,7 @@ export async function getCustomerBalancesReport(filters: CustomerBalancesReportF
         sourceCountry: countryEnum ?? null,
         fromYmd: filters.dateFrom || null,
         toYmd: filters.dateTo || null,
-        ordersCount: shared?.ordersCount ?? c.orders.filter((o) => !isDebtWithdrawalOrderStatus(o.status)).length,
+        ordersCount: shared?.ordersCount ?? c.orders.filter((o) => o.status === "COMPLETED").length,
         ordersTotal: expectedUsd.toFixed(2),
         withdrawalsTotal: (shared?.totalWithdrawals ?? withdrawalReceivedUsd).toFixed(2),
         paymentsTotal: (shared?.totalPayments ?? receivedUsd).toFixed(2),
@@ -304,6 +307,7 @@ export async function getCustomerBalancesReport(filters: CustomerBalancesReportF
     let withdrawalOrphanIls = new Prisma.Decimal(0);
     let withdrawalOrphanUsd = new Prisma.Decimal(0);
     for (const o of orphanOrders) {
+      if (!orderStatusCountsTowardCustomerDebt(o.status)) continue;
       if (isDebtWithdrawalOrderStatus(o.status)) {
         const creditUsd = orderCustomerCreditUsd(o);
         if (creditUsd > 0) {

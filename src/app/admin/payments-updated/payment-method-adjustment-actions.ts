@@ -25,7 +25,7 @@ import {
   parsePaymentMethodAutoAdjustedAuditMetadata,
   PAYMENT_METHOD_AUTO_ADJUSTED_ACTION,
 } from "@/lib/payment-method-adjustment-audit";
-import { loadPaymentIntakeCustomerWorkspace } from "@/lib/payment-intake-load";
+import { loadPaymentIntakeCustomerSnapshot, loadPaymentIntakeCustomerWorkspace } from "@/lib/payment-intake-load";
 import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import { prisma } from "@/lib/prisma";
 import { normalizeWorkCountryCode } from "@/lib/work-country";
@@ -56,18 +56,12 @@ async function loadPreview(params: {
 }) {
   const customerId = params.customerId.trim();
   if (!customerId) return { ok: false as const, error: "חסר לקוח" };
-  const workspace = await loadPaymentIntakeCustomerWorkspace({
+  const workspace = await loadPaymentIntakeCustomerSnapshot({
     customerId,
     weekCodeForOpenBalances: params.weekCode ?? undefined,
     paymentWorkCountryRaw: normalizeWorkCountryCode(params.workCountry ?? null),
   });
   if (!workspace.ok) return workspace;
-  const { getCustomerAccountBalances } = await import("@/lib/customer-account-balances");
-  const { currentCustomerFinancialScopeForWorkCountry } = await import("@/lib/customer-financial-scope");
-  const accounts = await getCustomerAccountBalances(
-    workspace.customer.id,
-    currentCustomerFinancialScopeForWorkCountry(params.workCountry),
-  );
   const preview = buildPaymentMethodAutoAdjustmentPreview({
     orders: workspace.orders,
     customerPayments: workspace.customerPayments,
@@ -77,7 +71,7 @@ async function loadPreview(params: {
     currency: params.currency,
     amountNative: params.amountNative,
     exchangeRate: params.exchangeRate,
-    customerOpenDebtUsd: accounts.openDebtUsd,
+    customerOpenDebtUsd: workspace.openDebtSignedUsd,
   });
   if (!preview.ok) return preview;
   return {
@@ -115,18 +109,12 @@ export async function loadPaymentMethodAdjustmentBootstrapAction(params: {
   await ensureAdjustmentPermission();
   const customerId = params.customerId.trim();
   if (!customerId) return { ok: false, error: "חסר לקוח" };
-  const workspace = await loadPaymentIntakeCustomerWorkspace({
+  const workspace = await loadPaymentIntakeCustomerSnapshot({
     customerId,
     weekCodeForOpenBalances: params.weekCode ?? undefined,
     paymentWorkCountryRaw: normalizeWorkCountryCode(params.workCountry ?? null),
   });
   if (!workspace.ok) return { ok: false, error: workspace.error };
-  const { getCustomerAccountBalances } = await import("@/lib/customer-account-balances");
-  const { currentCustomerFinancialScopeForWorkCountry } = await import("@/lib/customer-financial-scope");
-  const accounts = await getCustomerAccountBalances(
-    customerId,
-    currentCustomerFinancialScopeForWorkCountry(params.workCountry),
-  );
   const bootstrap = buildPaymentMethodAdjustmentBootstrap({
     orders: workspace.orders,
     customerPayments: workspace.customerPayments,
@@ -143,9 +131,9 @@ export async function loadPaymentMethodAdjustmentBootstrapAction(params: {
   return {
     ok: true,
     ...bootstrap,
-    customerOpenDebtUsd: accounts.openDebtUsd,
-    creditUsd: accounts.availableCreditUsd,
-    commissionBalanceUsd: accounts.commissionBalanceUsd,
+    customerOpenDebtUsd: workspace.openDebtSignedUsd,
+    creditUsd: workspace.creditBalanceUsd,
+    commissionBalanceUsd: workspace.commissionBalanceUsd,
     suggestion,
   };
 }

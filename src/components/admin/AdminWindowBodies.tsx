@@ -403,6 +403,11 @@ export function CustomerCardWindowBody({
     const onBalancesRefresh = () => {
       const cid = customerId.trim();
       if (!cid) return;
+      invalidateCustomerCardSnapshotClient(cid);
+      void fetchCustomerCardSnapshotClient(cid).then((row) => {
+        if (!row) return;
+        setSnap(row);
+      });
       ledgerAbortRef.current?.abort();
       ledgerMoreAbortRef.current?.abort();
       const controller = new AbortController();

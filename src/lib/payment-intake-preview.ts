@@ -5,6 +5,7 @@
  * Fees לא נכנסות לחוב.
  */
 import { normalizeExclusiveCustomerBooks } from "@/lib/customer-account-balances-shared";
+import { orderStatusCountsTowardCustomerDebt } from "@/lib/customer-debt-order-status";
 import { parseMoneyStringOrZero } from "@/lib/money-format";
 import { computeOrderOpenDebtUsd, resolveOrderTotalUsd, roundOrderMoney2 } from "@/lib/order-remaining-debt";
 
@@ -23,6 +24,7 @@ export type PaymentPreviewOrder = {
   collectibleRemainingUsd?: number;
   isDebtWithdrawal?: boolean;
   status?: string;
+  orderStatus?: string | null;
 };
 
 type PaymentPreviewOrderSource = {
@@ -35,6 +37,7 @@ type PaymentPreviewOrderSource = {
   collectibleRemainingUsd?: string | number | null;
   isDebtWithdrawal?: boolean;
   status?: string;
+  orderStatus?: string | null;
 };
 
 function previewMoneyUsd(value: string | number | null | undefined): number {
@@ -57,11 +60,13 @@ export function toPaymentPreviewOrders(
     ),
     isDebtWithdrawal: order.isDebtWithdrawal === true,
     status: order.status,
+    orderStatus: order.orderStatus,
   }));
 }
 
 export type PaymentIntakePreview = {
   debtBefore: number;
+  collectibleDebtUsd: number;
   selectedOrdersRemaining: number;
   existingCredit: number;
   draftPaymentTotal: number;
@@ -71,22 +76,40 @@ export type PaymentIntakePreview = {
   fees: number;
 };
 
+function previewOrderRemainingUsd(order: PaymentPreviewOrder): number {
+  if (order.collectibleRemainingUsd != null && Number.isFinite(order.collectibleRemainingUsd)) {
+    return Math.max(0, order.collectibleRemainingUsd);
+  }
+  const total = resolveOrderTotalUsd({
+    totalUsd: order.totalAmountUsd ?? order.totalUsd,
+    amountUsd: order.amountUsd,
+    commissionUsd: order.commissionUsd,
+  });
+  return computeOrderOpenDebtUsd(total, Number(order.dbPaidUsd) || 0);
+}
+
 export function sumOpenOrderRemainingUsd(orders: readonly PaymentPreviewOrder[]): number {
   let sum = 0;
   for (const order of orders) {
     if (order.isDebtWithdrawal || order.status === "DEBT_WITHDRAWAL") continue;
-    if (order.collectibleRemainingUsd != null && Number.isFinite(order.collectibleRemainingUsd)) {
-      sum += Math.max(0, order.collectibleRemainingUsd);
-      continue;
-    }
-    const total = resolveOrderTotalUsd({
-      totalUsd: order.totalAmountUsd ?? order.totalUsd,
-      amountUsd: order.amountUsd,
-      commissionUsd: order.commissionUsd,
-    });
-    sum += computeOrderOpenDebtUsd(total, Number(order.dbPaidUsd) || 0);
+    sum += previewOrderRemainingUsd(order);
   }
   return roundOrderMoney2(sum);
+}
+
+/** יתרת הזמנות שעדיין אינן בחוב הלקוח — פתוחה / ממתינה / בטיפול */
+export function sumNonDebtOrderRemainingUsd(orders: readonly PaymentPreviewOrder[]): number {
+  let sum = 0;
+  let sawOperationalStatus = false;
+  for (const order of orders) {
+    if (order.isDebtWithdrawal || order.status === "DEBT_WITHDRAWAL") continue;
+    const operational = (order.orderStatus ?? "").trim();
+    if (!operational) continue;
+    sawOperationalStatus = true;
+    if (orderStatusCountsTowardCustomerDebt(operational)) continue;
+    sum += previewOrderRemainingUsd(order);
+  }
+  return sawOperationalStatus ? roundOrderMoney2(sum) : 0;
 }
 
 function money2(n: number): number {
@@ -106,18 +129,25 @@ export function computePendingCreditApplyUsd(input: {
 }
 
 /**
- * חוב ל-preview:
- * 1. SSOT לקוח כשנטען — גם אם $0 (חוב נטו אחרי קיזוז).
- * 2. אחרת יתרות הזמנות פתוחות.
+ * חוב ל-preview של הקצאה:
+ * יתרת הזמנות לגבייה, כולל הזמנה פתוחה שעדיין אינה בחוב הלקוח.
+ * חוב SSOT נשאר לתצוגת יתרת הלקוח.
  */
 export function resolvePaymentPreviewCollectibleDebt(input: {
   customerOpenDebtUsd: number | null;
   selectedOrdersRemainingUsd: number;
+  nonDebtOrdersRemainingUsd?: number;
   ssotLoaded: boolean;
 }): number {
   const ordersRemaining = money2(Math.max(0, input.selectedOrdersRemainingUsd));
   if (!input.ssotLoaded || input.customerOpenDebtUsd == null) return ordersRemaining;
-  return money2(Math.max(0, input.customerOpenDebtUsd));
+  const ssotDebt = money2(Math.max(0, input.customerOpenDebtUsd));
+  if (input.nonDebtOrdersRemainingUsd != null) {
+    return money2(ssotDebt + Math.max(0, input.nonDebtOrdersRemainingUsd));
+  }
+  // בלי סטטוס תפעולי: מוסיפים יתרת הזמנות רק כשחוב SSOT עדיין 0 (הזמנה פתוחה בלבד).
+  if (ssotDebt <= 0.02) return ordersRemaining;
+  return ssotDebt;
 }
 
 export function buildPaymentPreview(input: {
@@ -130,15 +160,20 @@ export function buildPaymentPreview(input: {
 }): PaymentIntakePreview {
   const ssotLoaded = input.financialState.openDebtUsd != null;
   const fees = money2(input.financialState.commissionBalanceUsd);
+  const selectedOrders = input.selectedOrders ?? [];
   const selectedOrdersRemaining =
     input.selectedOrdersRemainingUsd != null
       ? money2(Math.max(0, input.selectedOrdersRemainingUsd))
-      : sumOpenOrderRemainingUsd(input.selectedOrders ?? []);
+      : sumOpenOrderRemainingUsd(selectedOrders);
+  const hasOperationalStatus = selectedOrders.some((order) => Boolean((order.orderStatus ?? "").trim()));
   const draftPaymentTotal = money2(Math.max(0, input.draftPaymentUsd));
   const rawDebt = ssotLoaded
     ? resolvePaymentPreviewCollectibleDebt({
         customerOpenDebtUsd: input.financialState.openDebtUsd,
         selectedOrdersRemainingUsd: selectedOrdersRemaining,
+        nonDebtOrdersRemainingUsd: hasOperationalStatus
+          ? sumNonDebtOrderRemainingUsd(selectedOrders)
+          : undefined,
         ssotLoaded,
       })
     : selectedOrdersRemaining;
@@ -156,6 +191,7 @@ export function buildPaymentPreview(input: {
 
   return {
     debtBefore,
+    collectibleDebtUsd: rawDebt,
     selectedOrdersRemaining,
     existingCredit,
     draftPaymentTotal,

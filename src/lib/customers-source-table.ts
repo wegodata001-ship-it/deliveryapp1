@@ -309,7 +309,7 @@ export async function listCustomersSourceTable(
         LEFT JOIN (
           SELECT "customerId", SUM(COALESCE("totalUsd",0)) AS orders_usd
           FROM "Order"
-          WHERE "deletedAt" IS NULL AND "status" <> 'DEBT_WITHDRAWAL' AND "status" <> 'CANCELLED'
+          WHERE "deletedAt" IS NULL AND "status" = 'COMPLETED'
           GROUP BY "customerId"
         ) o ON o."customerId" = c.id
         LEFT JOIN (
@@ -323,6 +323,13 @@ export async function listCustomersSourceTable(
           FROM "Payment"
           WHERE ${ACTIVE_PAID_PAYMENT_SQL}
             AND ${CUSTOMER_DEBT_PAYMENT_BUSINESS_SQL}
+            AND (
+              "orderId" IS NULL
+              OR "orderId" IN (
+                SELECT id FROM "Order"
+                WHERE "deletedAt" IS NULL AND "status" IN ('COMPLETED', 'DEBT_WITHDRAWAL')
+              )
+            )
           GROUP BY "customerId"
         ) p ON p."customerId" = c.id
         LEFT JOIN (
@@ -411,7 +418,7 @@ async function loadCustomersSourceKpisUncached(): Promise<CustomersSourceKpis> {
         LEFT JOIN (
           SELECT "customerId", SUM(COALESCE("totalUsd",0)) AS orders_usd
           FROM "Order"
-          WHERE "deletedAt" IS NULL AND "status" <> 'DEBT_WITHDRAWAL' AND "status" <> 'CANCELLED'
+          WHERE "deletedAt" IS NULL AND "status" = 'COMPLETED'
           GROUP BY "customerId"
         ) o ON o."customerId" = c.id
         LEFT JOIN (
@@ -425,6 +432,13 @@ async function loadCustomersSourceKpisUncached(): Promise<CustomersSourceKpis> {
           FROM "Payment"
           WHERE ${ACTIVE_PAID_PAYMENT_SQL}
             AND ${CUSTOMER_DEBT_PAYMENT_BUSINESS_SQL}
+            AND (
+              "orderId" IS NULL
+              OR "orderId" IN (
+                SELECT id FROM "Order"
+                WHERE "deletedAt" IS NULL AND "status" IN ('COMPLETED', 'DEBT_WITHDRAWAL')
+              )
+            )
           GROUP BY "customerId"
         ) p ON p."customerId" = c.id
         WHERE c."deletedAt" IS NULL

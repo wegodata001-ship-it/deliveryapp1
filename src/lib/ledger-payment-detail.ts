@@ -430,6 +430,7 @@ export type LedgerPaymentBatchRow = {
   paymentDate: Date | null;
   createdAt?: Date | null;
   orderId: string | null;
+  order?: { status: string; deletedAt: Date | null } | null;
   amountUsd: Prisma.Decimal | null;
   amountIls: Prisma.Decimal | null;
   exchangeRate: Prisma.Decimal | null;

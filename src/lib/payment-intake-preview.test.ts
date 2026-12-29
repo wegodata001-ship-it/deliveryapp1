@@ -86,11 +86,32 @@ describe("buildPaymentPreview", () => {
     assert.equal(p.selectedOrdersRemaining, 1112);
   });
 
-  it("SSOT loaded with $0 debt is the net remaining, not order leftover", () => {
+  it("open-order remaining stays collectible when customer debt SSOT is still $0", () => {
     const p = preview({ debt: 0, selectedRemaining: 1112, payment: 100 });
-    assert.equal(p.remainingDebt, 0);
+    assert.equal(p.debtBefore, 1112);
+    assert.equal(p.collectibleDebtUsd, 1112);
+    assert.equal(p.remainingDebt, 1012);
     assert.equal(p.draftPaymentTotal, 100);
-    assert.equal(p.projectedCredit, 100);
+    assert.equal(p.projectedCredit, 0);
+  });
+
+  it("adds only non-debt order remaining on top of SSOT debt", () => {
+    const p = buildPaymentPreview({
+      financialState: { openDebtUsd: 500, availableCreditUsd: 0, commissionBalanceUsd: 0 },
+      draftPaymentUsd: 0,
+      selectedOrders: [
+        { orderStatus: "COMPLETED", collectibleRemainingUsd: 500, status: "unpaid" },
+        { orderStatus: "OPEN", collectibleRemainingUsd: 1000, status: "unpaid" },
+      ],
+    });
+    assert.equal(p.collectibleDebtUsd, 1500);
+    assert.equal(p.debtBefore, 1500);
+  });
+
+  it("does not replace SSOT debt with completed remaining after a withdrawal", () => {
+    const p = preview({ debt: 4500, selectedRemaining: 5000, payment: 0 });
+    assert.equal(p.collectibleDebtUsd, 4500);
+    assert.equal(p.debtBefore, 4500);
   });
 
   it("customer 101: 2031.84 − 1273.83 = 758.01 remaining, credit 0", () => {

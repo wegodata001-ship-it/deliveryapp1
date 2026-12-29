@@ -284,6 +284,8 @@ export type PaymentIntakeOrderRow = {
   dbPaidUsd: string;
   dbRemainingUsd: string;
   status: PaymentIntakeOrderStatus;
+  /** סטטוס תפעולי של ההזמנה (OPEN / COMPLETED / …) — נפרד מסטטוס התשלום */
+  orderStatus?: string | null;
   /** תאריך תשלום אחרון (אם קיים) */
   lastPaymentDateYmd: string | null;
   /** מדינת מקור מהזמנה (תצוגה בלבד) */

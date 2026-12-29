@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { X } from "lucide-react";
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
 import { RemainingToPayCard } from "@/components/admin/RemainingToPayCard";
@@ -101,7 +101,7 @@ function KpiMethodAmounts({
   );
 }
 
-export function PaymentLiveSummaryCards({
+export const PaymentLiveSummaryCards = memo(function PaymentLiveSummaryCards({
   kpis,
   openDebtUsd = 0,
   creditUsd: _creditUsd = 0,
@@ -216,7 +216,7 @@ export function PaymentLiveSummaryCards({
       </div>
     </div>
   );
-}
+});
 
 /** Part 3 — חלון פירוט: כל שורות התשלום המרכיבות סכום בסיכום */
 function PaymentSummaryDrillModal({

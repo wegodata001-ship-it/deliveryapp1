@@ -23,6 +23,11 @@ import {
   orderCustomerCreditUsd,
 } from "@/lib/debt-withdrawal-order";
 import { OS } from "@/lib/order-status-slugs";
+import {
+  orderStatusCountsTowardCustomerDebt,
+  paymentCountsTowardCustomerDebt,
+  resolveCustomerDebtOrderStatuses,
+} from "@/lib/customer-debt-order-status";
 import { normalizeOrderSourceCountry } from "@/lib/order-countries";
 import { workCountryFromOrderSourceCountry, type WorkCountryCode } from "@/lib/work-country";
 import {
@@ -399,6 +404,8 @@ export async function buildCustomerAccountLedger(params: {
               amountIls: true,
               exchangeRate: true,
               businessType: true,
+              orderId: true,
+              order: { select: { status: true, deletedAt: true } },
             },
           }),
         )
@@ -431,6 +438,7 @@ export async function buildCustomerAccountLedger(params: {
           paymentDate: true,
           createdAt: true,
           orderId: true,
+          order: { select: { status: true, deletedAt: true } },
           amountUsd: true,
           amountIls: true,
           exchangeRate: true,
@@ -1064,7 +1072,7 @@ export async function buildCustomerAccountLedger(params: {
     let preCharges = new Prisma.Decimal(0);
     let prePaid = new Prisma.Decimal(0);
     for (const o of preOrders) {
-      if (o.status === OS.CANCELLED) continue;
+      if (!orderStatusCountsTowardCustomerDebt(o.status)) continue;
       const currentCharge = orderCustomerChargeUsd(o);
       const inRangeDeltas = closureByOrderId.has(o.id)
         ? 0
@@ -1074,7 +1082,18 @@ export async function buildCustomerAccountLedger(params: {
       const credit = orderCustomerCreditUsd(o);
       if (credit > 0) prePaid = prePaid.add(new Prisma.Decimal(credit.toFixed(4)));
     }
+    const debtStatuses = resolveCustomerDebtOrderStatuses(null);
     for (const p of prePayments) {
+      if (
+        !paymentCountsTowardCustomerDebt({
+          orderId: p.orderId,
+          orderStatus: p.order?.status ?? null,
+          orderDeletedAt: p.order?.deletedAt ?? null,
+          allowedStatuses: debtStatuses,
+        })
+      ) {
+        continue;
+      }
       prePaid = prePaid.add(paymentUsdEquivalent(p));
     }
     openingBalance = preCharges.sub(prePaid);
@@ -1110,8 +1129,11 @@ export async function buildCustomerAccountLedger(params: {
         : hasVersionHistory && !isDebtWithdrawalOrderStatus(o.status)
           ? reconstructOriginalOrderChargeUsd(currentCharge, versionDeltas)
           : currentCharge;
-      const chargeForBalance =
-        o.status === OS.CANCELLED && !cancelMeta ? 0 : chargeUsd;
+      const chargeForBalance = orderStatusCountsTowardCustomerDebt(o.status)
+        ? o.status === OS.CANCELLED && !cancelMeta
+          ? 0
+          : chargeUsd
+        : 0;
       return {
         id: `o-${o.id}`,
         date: o.orderDate ?? new Date(0),
@@ -1151,7 +1173,18 @@ export async function buildCustomerAccountLedger(params: {
     })),
     ...[...paymentBatches.entries()].map(([batchKey, batchRows]) => {
       const primary = batchRows.find((r) => r.paymentCode?.trim()) ?? batchRows[0];
-      const payUsd = new Prisma.Decimal(ledgerCaptureRunningPaymentUsd(batchRows).toFixed(2));
+      const debtStatuses = resolveCustomerDebtOrderStatuses(null);
+      const debtBatchRows = batchRows.filter((row) =>
+        paymentCountsTowardCustomerDebt({
+          orderId: row.orderId,
+          orderStatus: row.order?.status ?? null,
+          orderDeletedAt: row.order?.deletedAt ?? null,
+          allowedStatuses: debtStatuses,
+        }),
+      );
+      const payUsd = new Prisma.Decimal(
+        (debtBatchRows.length > 0 ? ledgerCaptureRunningPaymentUsd(debtBatchRows) : 0).toFixed(2),
+      );
       const isCancelled = batchRows.every((r) => r.status === PAYMENT_RECORD_STATUS_CANCELLED);
       const isFeeCapture = batchRows.every(
         (r) => r.businessType === "ADJUSTMENT_FEE" || !r.paymentCode?.trim(),

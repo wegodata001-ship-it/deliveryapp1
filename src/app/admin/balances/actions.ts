@@ -71,6 +71,7 @@ import {
   type CustomerBalanceOrderStatusFilter,
   type StatusBalanceKpiKey,
 } from "@/lib/customer-balance-order-status-filter";
+import { orderStatusCountsTowardCustomerDebt } from "@/lib/customer-debt-order-status";
 import {
   isDebtWithdrawalOrderStatus,
   orderCustomerChargeUsd,
@@ -695,6 +696,7 @@ function computeStatusBalanceKpis(params: {
       let withdrawals = new Prisma.Decimal(0);
       for (const o of ordersByCustomer.get(cid) ?? []) {
         if (!statusSet.has(o.status)) continue;
+        if (!orderStatusCountsTowardCustomerDebt(o.status)) continue;
         if (isDebtWithdrawalOrderStatus(o.status)) {
           withdrawals = withdrawals.add(
             new Prisma.Decimal(orderCustomerCreditUsd(o).toFixed(4)),
@@ -1033,6 +1035,7 @@ async function listCustomerBalancesActionImpl(
       deletedAt: null,
       countryCode: countryScope.workCountry,
       sourceCountry: countryScope.sourceCountry,
+      status: { in: ["COMPLETED", "DEBT_WITHDRAWAL"] },
     },
   };
 
@@ -1329,6 +1332,7 @@ async function listCustomerBalancesActionImpl(
     const cid = o.customerId;
     if (!cid) continue;
     if (!orderMatchesStatusFilter(o.status, orderStatusList)) continue;
+    if (!orderStatusCountsTowardCustomerDebt(o.status) && !isDebtWithdrawalOrderStatus(o.status)) continue;
     const isWithdrawal = isDebtWithdrawalOrderStatus(o.status);
     const chargeUsd = orderCustomerChargeUsd(o);
     const creditUsd = orderCustomerCreditUsd(o);

@@ -57,6 +57,7 @@ const INTAKE_ORDER_SELECT = {
   totalIlsWithVat: true,
   totalIls: true,
   sourceCountry: true,
+  status: true,
   paymentMethod: true,
   createdAt: true,
   paymentBreakdown: {
@@ -242,6 +243,7 @@ function mapOrderToIntakeRow(
     dbPaidUsd: paidSum.toFixed(2),
     dbRemainingUsd: remDec.toFixed(2),
     status,
+    orderStatus: o.status,
     lastPaymentDateYmd: latestPaymentDateByOrder.get(o.id) ?? null,
     sourceCountry: o.sourceCountry != null ? String(o.sourceCountry) : null,
     isComposite,
@@ -586,6 +588,60 @@ export async function loadPaymentIntakeBalancesForCustomer(
   };
 }
 
+export type PaymentIntakeCustomerSnapshot = {
+  ok: true;
+  customer: PaymentIntakeCustomerPayload;
+  orders: PaymentIntakeOrderRow[];
+  customerPayments: PaymentIntakeCustomerPaymentRow[];
+  customerBalanceUsd: string;
+  openDebtSignedUsd: number;
+  internalSignedUsd: string;
+  commissionBalanceUsd: number;
+  creditBalanceUsd: number;
+  totalOrdersBeforeCommissionUsd: number;
+  totalOrdersUsd: number;
+  totalPaymentsUsd: number;
+  totalWithdrawalsUsd: number;
+};
+
+/** Snapshot פיננסי מאומת — לקוח, הזמנות, תשלומים ויתרות בבקשה אחת ובמקביל */
+export async function loadPaymentIntakeCustomerSnapshot(
+  params: IntakeLoadParams,
+): Promise<PaymentIntakeCustomerSnapshot | { ok: false; error: string }> {
+  const cid = params.customerId.trim();
+  if (!cid) return { ok: false, error: "חסר לקוח" };
+
+  const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw);
+  if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
+
+  const [cust, ordersRes, paymentsRes, balancesRes] = await Promise.all([
+    loadIntakeCustomerRecord(cid),
+    loadPaymentIntakeOrdersForCustomer(params),
+    loadPaymentIntakeCustomerPaymentsForCustomer(params),
+    loadPaymentIntakeBalancesForCustomer(params),
+  ]);
+  if (!cust) return { ok: false, error: "לקוח לא נמצא" };
+  if (!ordersRes.ok) return ordersRes;
+  if (!paymentsRes.ok) return paymentsRes;
+  if (!balancesRes.ok) return balancesRes;
+
+  return {
+    ok: true,
+    customer: customerPayloadFromRow(cust, balancesRes.customerBalanceUsd),
+    orders: ordersRes.orders,
+    customerPayments: paymentsRes.customerPayments,
+    customerBalanceUsd: balancesRes.customerBalanceUsd,
+    openDebtSignedUsd: balancesRes.openDebtSignedUsd,
+    internalSignedUsd: balancesRes.internalSignedUsd,
+    commissionBalanceUsd: balancesRes.commissionBalanceUsd,
+    creditBalanceUsd: balancesRes.creditBalanceUsd,
+    totalOrdersBeforeCommissionUsd: balancesRes.totalOrdersBeforeCommissionUsd,
+    totalOrdersUsd: balancesRes.totalOrdersUsd,
+    totalPaymentsUsd: balancesRes.totalPaymentsUsd,
+    totalWithdrawalsUsd: balancesRes.totalWithdrawalsUsd,
+  };
+}
+
 /** טעינה מלאה — תאימות לאחור */
 export async function loadPaymentIntakeCustomerWorkspace(
   params: IntakeLoadParams,
@@ -598,26 +654,12 @@ export async function loadPaymentIntakeCustomerWorkspace(
     }
   | { ok: false; error: string }
 > {
-  const cid = params.customerId.trim();
-  if (!cid) return { ok: false, error: "חסר לקוח" };
-
-  const cust = await loadIntakeCustomerRecord(cid);
-  if (!cust) return { ok: false, error: "לקוח לא נמצא" };
-
-  const [ordersRes, paymentsRes, balancesRes] = await Promise.all([
-    loadPaymentIntakeOrdersForCustomer(params),
-    loadPaymentIntakeCustomerPaymentsForCustomer(params),
-    loadPaymentIntakeBalancesForCustomer(params),
-  ]);
-
-  if (!ordersRes.ok) return ordersRes;
-  if (!paymentsRes.ok) return paymentsRes;
-  if (!balancesRes.ok) return balancesRes;
-
+  const snap = await loadPaymentIntakeCustomerSnapshot(params);
+  if (!snap.ok) return snap;
   return {
     ok: true,
-    customer: customerPayloadFromRow(cust, balancesRes.customerBalanceUsd),
-    orders: ordersRes.orders,
-    customerPayments: paymentsRes.customerPayments,
+    customer: snap.customer,
+    orders: snap.orders,
+    customerPayments: snap.customerPayments,
   };
 }

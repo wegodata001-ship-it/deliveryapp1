@@ -13,6 +13,13 @@ import { DebtOrderDetailPanel } from "@/components/admin/debt-breakdown/DebtOrde
 
 type TabId = "orders" | "payments" | "adjustments" | "sources";
 
+const debtBreakdownCache = new Map<string, { at: number; data: CustomerDebtBreakdownDto }>();
+const DEBT_BREAKDOWN_CACHE_MS = 15_000;
+
+function debtBreakdownCacheKey(customerId: string, country?: string | null, weekCode?: string | null): string {
+  return `${customerId}|${country ?? ""}|${weekCode ?? ""}`;
+}
+
 function money(n: number): string {
   return `$${formatUsdDisplay(n)}`;
 }
@@ -40,22 +47,34 @@ export function DebtBreakdownModal({
   const [tab, setTab] = useState<TabId>("orders");
   const [selectedOrder, setSelectedOrder] = useState<DebtBreakdownOpenOrder | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     if (!customerId) return;
+    const cacheKey = debtBreakdownCacheKey(customerId, country, weekCode);
+    const cached = debtBreakdownCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < DEBT_BREAKDOWN_CACHE_MS) {
+      setData(cached.data);
+      setErr(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErr(null);
     try {
       const qs = new URLSearchParams();
       if (country) qs.set("country", country);
       if (weekCode) qs.set("week", weekCode);
-      const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}/debt-breakdown?${qs}`);
+      const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}/debt-breakdown?${qs}`, {
+        signal,
+      });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         throw new Error(body?.error ?? "טעינת פירוט החוב נכשלה");
       }
       const json = (await res.json()) as CustomerDebtBreakdownDto;
+      debtBreakdownCache.set(cacheKey, { at: Date.now(), data: json });
       setData(json);
     } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return;
       setErr(e instanceof Error ? e.message : "שגיאה בטעינה");
       setData(null);
     } finally {
@@ -67,7 +86,9 @@ export function DebtBreakdownModal({
     if (!open || !customerId) return;
     setTab("orders");
     setSelectedOrder(null);
-    void load();
+    const abort = new AbortController();
+    void load(abort.signal);
+    return () => abort.abort();
   }, [open, customerId, load]);
 
   if (!open) return null;

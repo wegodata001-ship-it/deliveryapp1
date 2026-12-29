@@ -39,7 +39,7 @@ export type CustomerOpenDebtResult = {
 
 /**
  * Single source of truth — חוב פתוח ללקוח:
- * סה״כ הזמנות (כולל עמלה, ללא מבוטלות) − תשלומים שנקלטו − משיכות מחוב.
+ * סה״כ הזמנות שבוצעו (כולל עמלה) − תשלומים שנקלטו − משיכות מחוב.
  */
 export async function getCustomerOpenDebt(
   customerId: string,

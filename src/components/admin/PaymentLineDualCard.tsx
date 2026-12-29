@@ -1,6 +1,6 @@
 "use client";
 
-import type { Ref } from "react";
+import { memo, type Ref } from "react";
 import {
   calculatePaymentLine,
   coercePaymentLineToIlsOnly,
@@ -214,7 +214,7 @@ function slotAmountLabel(slot: PaymentAmountSlot): string | null {
   return slot.currency === "ILS" ? `₪${fmtFooterAmount(n)}` : `$${fmtFooterAmount(n)}`;
 }
 
-export function PaymentLineDualCard({
+export const PaymentLineDualCard = memo(function PaymentLineDualCard({
   line,
   ordinal,
   isLatest,
@@ -624,4 +624,4 @@ export function PaymentLineDualCard({
       ) : null}
     </div>
   );
-}
+});

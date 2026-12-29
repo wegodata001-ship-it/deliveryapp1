@@ -2,6 +2,10 @@
 
 import { PaymentMethod, Prisma } from "@prisma/client";
 import { OS } from "@/lib/order-status-slugs";
+import {
+  allocatedOrderIdsFromPaymentEntries,
+  completeAllocatedOpenOrdersInTx,
+} from "@/lib/payment-intake-order-status";
 import { revalidatePath } from "next/cache";
 import { revalidateAllKpiCaches } from "@/lib/kpi-cache-revalidate";
 import { scheduleRevalidateAfterPaymentSave } from "@/lib/revalidate-after-payment-save";
@@ -17,6 +21,7 @@ import {
   roundMoney2,
   toPaymentIntakeBases,
 } from "@/lib/payment-intake";
+import { orderStatusCountsTowardCustomerDebt } from "@/lib/customer-debt-order-status";
 import { computeOrderOpenDebtUsd } from "@/lib/order-remaining-debt";
 import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
 import {
@@ -636,11 +641,27 @@ export async function savePaymentUpdatedAction(
   const selectedIntakeOrders = intakeOrdersResult.orders.filter(
     (order) => selectedOrderIds == null || selectedOrderIds.has(order.id),
   );
-  /** חוב SSOT של הלקוח — לא סכום יתרות הזמנה בטבלה (משיכה מחוב / זכות) */
+  /** חוב SSOT של הלקוח — הזמנות שבוצעו בלבד */
   let customerOpenDebtUsd = await getCustomerOpenDebtUsdNumber(
     cid,
     openDebtScopeForWorkCountry(form.workCountry),
   );
+  const selectedOrdersRemainingUsd = roundMoney2(
+    selectedIntakeOrders.reduce((sum, order) => sum + Math.max(0, Number(order.dbRemainingUsd) || 0), 0),
+  );
+  const hasOperationalStatus = selectedIntakeOrders.some((order) => Boolean((order.orderStatus ?? "").trim()));
+  const nonDebtCollectibleUsd = hasOperationalStatus
+    ? roundMoney2(
+        selectedIntakeOrders.reduce((sum, order) => {
+          if (orderStatusCountsTowardCustomerDebt(order.orderStatus)) return sum;
+          return sum + Math.max(0, Number(order.dbRemainingUsd) || 0);
+        }, 0),
+      )
+    : customerOpenDebtUsd <= 0.02
+      ? selectedOrdersRemainingUsd
+      : 0;
+  /** הקצאה נשארת פתוחה גם להזמנה פתוחה שאינה עדיין בחוב הלקוח */
+  customerOpenDebtUsd = roundMoney2(Math.max(0, customerOpenDebtUsd) + nonDebtCollectibleUsd);
   if (existingCapture) {
     customerOpenDebtUsd = roundMoney2(customerOpenDebtUsd + existingCapture.allocatedUsd);
   }
@@ -2229,6 +2250,12 @@ export async function savePaymentUpdatedAction(
         });
       }
 
+      await completeAllocatedOpenOrdersInTx(tx, {
+        orderIds: allocatedOrderIdsFromPaymentEntries(allocationEntries),
+        customerId: cid,
+        workCountry: payWorkCountry,
+      });
+
       const auditBatch = [...pendingAudits, ...balanceResetAudits];
       if (auditBatch.length > 0) {
         await tx.auditLog.createMany({ data: auditBatch });
@@ -2343,16 +2370,18 @@ export async function savePaymentUpdatedAction(
       form.includedOrderIds == null
         ? null
         : new Set(form.includedOrderIds.filter(Boolean));
-    const remainingOrders = await prisma.order.findMany({
-      where: {
-        customerId: cid,
-        deletedAt: null,
-        countryCode: payWorkCountry,
-        ...(targetOrderIdSet ? { id: { in: [...targetOrderIdSet] } } : {}),
-      },
-      select: { id: true },
-    });
-    const postSaveCollectible = await loadCollectibleRemainingUsdByOrderId([cid], payWorkCountry);
+    const [remainingOrders, postSaveCollectible] = await Promise.all([
+      prisma.order.findMany({
+        where: {
+          customerId: cid,
+          deletedAt: null,
+          countryCode: payWorkCountry,
+          ...(targetOrderIdSet ? { id: { in: [...targetOrderIdSet] } } : {}),
+        },
+        select: { id: true },
+      }),
+      loadCollectibleRemainingUsdByOrderId([cid], payWorkCountry),
+    ]);
     let remainingDebtUsd = 0;
     const targetOrderIds: string[] = [];
     for (const o of remainingOrders) {
@@ -4111,6 +4140,12 @@ export async function applyCustomerCreditToOpenOrdersAction(input: {
           creditIndex += 1;
         }
       }
+
+      await completeAllocatedOpenOrdersInTx(tx, {
+        orderIds: [...new Set(affectedOrderIds)],
+        customerId: cid,
+        workCountry: creditCountry,
+      });
 
       if (audits.length > 0) {
         await tx.auditLog.createMany({ data: audits });

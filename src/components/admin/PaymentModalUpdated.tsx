@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,6 +9,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type Ref,
 } from "react";
 import type { PaymentMethod } from "@prisma/client";
 import { logPaymentAllocationPreSave } from "@/lib/payment-allocation-debug";
@@ -28,7 +30,6 @@ import {
 import type { PaymentOveragePreview } from "@/lib/customer-balance";
 import { computePaymentOveragePreview } from "@/lib/customer-balance";
 import {
-  fetchPaymentIntakeCustomerOrdersAction,
   fetchOrderPaymentHistoryAction,
   type OrderPaymentHistoryRow,
   type PaymentIntakeCustomerPayload,
@@ -56,8 +57,6 @@ import {
   isExistingPaymentUnchanged,
   isExistingSavedPayment,
   paymentIntakeCustomerOpenDebtUsd,
-  paymentIntakeDebtAfterPaymentUsd,
-  paymentIntakeDebtBeforePaymentUsd,
 } from "@/lib/payment-intake-customer-debt";
 import { restoreIntakeOrdersForExistingCapture } from "@/lib/payment-capture-edit-shared";
 import {
@@ -70,6 +69,9 @@ import { balanceAmountClass, balanceToneFromOpenRemaining, balanceToneFromStatus
 import {
   buildPaymentPreview,
   computePendingCreditApplyUsd,
+  resolvePaymentPreviewCollectibleDebt,
+  sumNonDebtOrderRemainingUsd,
+  sumOpenOrderRemainingUsd,
   toPaymentPreviewOrders,
 } from "@/lib/payment-intake-preview";
 import { convertDebtUsdToIlsIncludingVat } from "@/lib/usd-balance-ils-vat";
@@ -129,10 +131,10 @@ import {
 import { fetchPaymentEntryClient } from "@/lib/payment-entry-client";
 import { logPaymentCapturePerf } from "@/lib/payment-capture-perf";
 import {
-  fetchPaymentIntakeBalancesClient,
-  fetchPaymentIntakeCustomerPaymentsClient,
-  fetchPaymentIntakeOrdersClient,
+  fetchPaymentIntakeSnapshotClient,
+  invalidatePaymentIntakeSnapshotCache,
 } from "@/lib/payment-intake-client";
+import { createPaymentIntakeRequestGuard } from "@/lib/payment-intake-request-guard";
 import { computePaymentIntakeCommissionDisplayUsd } from "@/lib/payment-intake-commission-preview";
 import { CommissionBalancePopover } from "@/components/admin/CommissionBalancePopover";
 import { CreditBalancePopover } from "@/components/admin/CreditBalancePopover";
@@ -526,7 +528,67 @@ type PaymentCustomerHydrateCache = {
   customer: PaymentIntakeCustomerPayload;
   orders: PaymentIntakeOrderRow[];
   customerPayments: PaymentIntakeCustomerPaymentRow[];
+  openDebtSignedUsd?: number;
+  commissionBalanceUsd?: number;
+  creditBalanceUsd?: number;
+  totalOrdersBeforeCommissionUsd?: number;
+  totalPaymentsUsd?: number;
+  totalWithdrawalsUsd?: number;
+  internalSignedUsd?: string;
 };
+
+const PaymentIntakeLineCard = memo(function PaymentIntakeLineCard({
+  line,
+  idx,
+  ordinal,
+  isLatest,
+  showNewTag,
+  rateN,
+  highlightInvalidChecks,
+  firstAmountInputRef,
+  collapsed,
+  collapsible,
+  allowedMethods,
+  onUpdateLine,
+  onRemoveLine,
+  onToggleCollapsed,
+  onEnterInFirstAmount,
+}: {
+  line: PaymentLine;
+  idx: number;
+  ordinal: number;
+  isLatest: boolean;
+  showNewTag: boolean;
+  rateN: number;
+  highlightInvalidChecks: boolean;
+  firstAmountInputRef?: Ref<HTMLInputElement>;
+  collapsed: boolean;
+  collapsible: boolean;
+  allowedMethods?: string[] | null;
+  onUpdateLine: (id: string, patch: Partial<PaymentLine>) => void;
+  onRemoveLine: (id: string) => void;
+  onToggleCollapsed: (line: PaymentLine, idx: number) => void;
+  onEnterInFirstAmount?: () => void;
+}) {
+  return (
+    <PaymentLineDualCard
+      line={line}
+      ordinal={ordinal}
+      isLatest={isLatest}
+      showNewTag={showNewTag}
+      rateN={rateN}
+      highlightInvalidChecks={highlightInvalidChecks}
+      firstAmountInputRef={firstAmountInputRef}
+      collapsed={collapsed}
+      collapsible={collapsible}
+      onToggleCollapsed={() => onToggleCollapsed(line, idx)}
+      onUpdate={(patch) => onUpdateLine(line.id, patch)}
+      onRemove={() => onRemoveLine(line.id)}
+      allowedMethods={allowedMethods}
+      onEnterInFirstAmount={onEnterInFirstAmount}
+    />
+  );
+});
 
 function paymentCustomerHydrateKey(
   customerId: string,
@@ -665,6 +727,9 @@ export function PaymentModalUpdated({
   const [balancesLoading, setBalancesLoading] = useState(false);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
   const customerWorkspaceGenRef = useRef(0);
+  const customerWorkspaceGuardRef = useRef(createPaymentIntakeRequestGuard());
+  const paymentLoadGuardRef = useRef(createPaymentIntakeRequestGuard());
+  const paymentCodePreviewGuardRef = useRef(createPaymentIntakeRequestGuard());
   const customerSearchPerfRef = useRef<number | null>(null);
   const [customerCodeEnterBusy, setCustomerCodeEnterBusy] = useState(false);
   const [orderEditId, setOrderEditId] = useState<string | null>(null);
@@ -1413,28 +1478,38 @@ export function PaymentModalUpdated({
     isHistoricalPaymentView,
   ]);
 
-  /** SSOT — יתרת לקוח מ-getCustomerOpenDebt (כולל משיכות מחוב); KPI + כרטיס תחתון */
-  const totalDebtBeforePaymentUsd = useMemo(
-    () =>
-      paymentIntakeDebtBeforePaymentUsd({
-        customerOpenDebtSignedUsd,
-        customerBalanceResetPending,
-      }),
-    [customerOpenDebtSignedUsd, customerBalanceResetPending],
-  );
+  /** גבייה: חוב SSOT + יתרת הזמנות שעדיין אינן בחוב הלקוח */
+  const intakeCollectibleDebtUsd = useMemo(() => {
+    if (customerBalanceResetPending) return 0;
+    const previewOrders = toPaymentPreviewOrders(orders);
+    const selectedOrdersRemainingUsd = sumOpenOrderRemainingUsd(previewOrders);
+    const hasOperationalStatus = previewOrders.some((order) => Boolean((order.orderStatus ?? "").trim()));
+    return resolvePaymentPreviewCollectibleDebt({
+      customerOpenDebtUsd: customerOpenDebtSignedUsd,
+      selectedOrdersRemainingUsd,
+      nonDebtOrdersRemainingUsd: hasOperationalStatus
+        ? sumNonDebtOrderRemainingUsd(previewOrders)
+        : undefined,
+      ssotLoaded: customerOpenDebtSignedUsd != null,
+    });
+  }, [customerBalanceResetPending, customerOpenDebtSignedUsd, orders]);
+
+  /** יתרה לגבייה לפני התשלום — כולל הזמנה פתוחה שעדיין אינה בחוב הלקוח */
+  const totalDebtBeforePaymentUsd = intakeCollectibleDebtUsd;
 
   const paymentBalanceSignedUsd = useMemo(() => {
     if (customerBalanceResetPending) return 0;
-    return paymentIntakeDebtAfterPaymentUsd({
-      customerOpenDebtSignedUsd,
-      formPaymentUsd: totals.totalUsd,
-      customerBalanceResetPending,
-      isExistingPayment,
-      savedBaselineTotalUsd: savedBaselinePaymentTotalUsd,
-    });
+    const applyUsd = isExistingPayment
+      ? computePaymentIntakeApplyUsd({
+          isExistingPayment: true,
+          formTotalUsd: totals.totalUsd,
+          savedBaselineTotalUsd: savedBaselinePaymentTotalUsd,
+        })
+      : Math.max(0, totals.totalUsd);
+    return roundMoney2(intakeCollectibleDebtUsd - applyUsd);
   }, [
     customerBalanceResetPending,
-    customerOpenDebtSignedUsd,
+    intakeCollectibleDebtUsd,
     totals.totalUsd,
     isExistingPayment,
     savedBaselinePaymentTotalUsd,
@@ -1483,7 +1558,7 @@ export function PaymentModalUpdated({
         ? paymentApplyUsd
         : totals.totalUsd;
     return projectCustomerNetBalanceUsd({
-      openDebtUsd: customerBalanceResetPending ? 0 : Number(customerOpenDebtSignedUsd) || 0,
+      openDebtUsd: customerBalanceResetPending ? 0 : paymentPreview.collectibleDebtUsd,
       availableCreditUsd: displayCreditBalanceUsd,
       applyUsd,
     });
@@ -1493,8 +1568,8 @@ export function PaymentModalUpdated({
     paymentApplyUsd,
     totals.totalUsd,
     customerBalanceResetPending,
-    customerOpenDebtSignedUsd,
     displayCreditBalanceUsd,
+    paymentPreview.collectibleDebtUsd,
   ]);
 
   const rateReconcilePreview = useMemo(
@@ -1774,22 +1849,31 @@ export function PaymentModalUpdated({
     );
     const key = paymentCustomerHydrateKey(customerId, week, wc);
     if (customerHydrateCacheRef.current.has(key)) return;
-    void fetchPaymentIntakeCustomerOrdersAction(customerId, week, wc).then((res) => {
+    void fetchPaymentIntakeSnapshotClient(customerId, week, wc).then((res) => {
       if (!res.ok) return;
       customerHydrateCacheRef.current.set(key, {
         customer: res.customer,
         orders: res.orders,
         customerPayments: res.customerPayments,
+        openDebtSignedUsd: res.openDebtSignedUsd,
+        commissionBalanceUsd: res.commissionBalanceUsd,
+        creditBalanceUsd: res.creditBalanceUsd,
+        totalOrdersBeforeCommissionUsd: res.totalOrdersBeforeCommissionUsd,
+        totalPaymentsUsd: res.totalPaymentsUsd,
+        totalWithdrawalsUsd: res.totalWithdrawalsUsd,
+        internalSignedUsd: res.internalSignedUsd,
       });
     });
   }, [countryOverride, globalCountry]);
 
   const refreshPaymentCodePreview = useCallback(() => {
+    const ticket = paymentCodePreviewGuardRef.current.next();
     setPaymentCodePreviewPending(true);
     void previewPaymentCodeForCaptureAction({
       customerId: customer?.id,
       workCountry: captureWorkCountry,
     }).then((pr) => {
+      if (!ticket.isCurrent()) return;
       setPaymentCodePreviewPending(false);
       if (pr.ok) {
         setPreviewPaymentCode(pr.code);
@@ -1826,6 +1910,15 @@ export function PaymentModalUpdated({
     }, 0);
   }, []);
 
+  const onEnterFirstAmountLine = useCallback(() => {
+    if (saveBusy) return;
+    if (!customer) {
+      focusCustomerCodeInput();
+      return;
+    }
+    focusSavePrimaryButton();
+  }, [saveBusy, customer, focusCustomerCodeInput, focusSavePrimaryButton]);
+
   const loadCustomerWorkspaceInBackground = useCallback(
     (
       customerId: string,
@@ -1835,7 +1928,8 @@ export function PaymentModalUpdated({
       const cid = customerId.trim();
       if (!cid) return Promise.resolve();
 
-      const gen = ++customerWorkspaceGenRef.current;
+      const ticket = customerWorkspaceGuardRef.current.next();
+      customerWorkspaceGenRef.current = ticket.gen;
       const weekForFetch =
         weekCode?.trim() ||
         orderSourceWeekForIntakeWeek(intakeWeekCode, orderSourceDateYmd);
@@ -1847,59 +1941,39 @@ export function PaymentModalUpdated({
       setPaymentsLoading(true);
       setLoadErr(null);
 
-      const ordersStart = performance.now();
-      const balancesStart = performance.now();
-      const paymentsStart = performance.now();
-
-      // orders + balances + payments — במקביל (Promise.all), לא ברצף
-      const ordersP = fetchPaymentIntakeOrdersClient(cid, weekForFetch, wc).then((res) => {
-        const ordersLoadMs = Math.round(performance.now() - ordersStart);
-        if (gen !== customerWorkspaceGenRef.current) return { ordersLoadMs, ok: true as const };
+      return fetchPaymentIntakeSnapshotClient(cid, weekForFetch, wc, {
+        signal: ticket.signal,
+        forceNetwork: opts?.perfLabel === "postSaveSilentRefresh" || opts?.perfLabel === "postSaveSurplusRefresh",
+      }).then((res) => {
+        if (!ticket.isCurrent()) return;
         setOrdersLoading(false);
-        if (!res.ok) {
-          setLoadErr(res.error);
-          return { ordersLoadMs, ok: false as const };
-        }
-        setOrders(res.orders);
-        setCommissionResetIds([]);
-        setCustomerBalanceResetPending(false);
-        setBalanceResetFromCredit(false);
-        setIncludedIds(null);
-        return { ordersLoadMs, ok: true as const };
-      });
-
-      const balancesP = fetchPaymentIntakeBalancesClient(cid, wc).then((res) => {
-        const balancesLoadMs = Math.round(performance.now() - balancesStart);
-        if (gen !== customerWorkspaceGenRef.current) return { balancesLoadMs, ok: true as const };
         setBalancesLoading(false);
-        if (!res.ok) return { balancesLoadMs, ok: false as const };
+        setPaymentsLoading(false);
+        if (!res.ok) {
+          if (res.error !== "aborted") setLoadErr(res.error);
+          return;
+        }
+        setCustomer((cur) =>
+          cur?.id === cid
+            ? {
+                ...cur,
+                ...res.customer,
+                customerBalanceUsd: res.internalSignedUsd || res.customerBalanceUsd,
+              }
+            : res.customer,
+        );
+        setOrders(res.orders);
+        setCustomerPayments(res.customerPayments);
         setCustomerOpenDebtSignedUsd(parseMoneyStringOrZero(String(res.openDebtSignedUsd)));
         setCustomerLedgerChargesUsd(Number(res.totalOrdersBeforeCommissionUsd) || 0);
         setCustomerLedgerPaymentsUsd(Number(res.totalPaymentsUsd) || 0);
         setCustomerLedgerWithdrawalsUsd(Number(res.totalWithdrawalsUsd) || 0);
         setServerCommissionBalanceUsd(Number(res.commissionBalanceUsd) || 0);
         setServerCreditBalanceUsd(Number(res.creditBalanceUsd) || 0);
-        setCustomer((cur) =>
-          cur?.id === cid
-            ? { ...cur, customerBalanceUsd: res.internalSignedUsd || res.customerBalanceUsd }
-            : cur,
-        );
-        return { balancesLoadMs, ok: true as const };
-      });
-
-      const paymentsP = fetchPaymentIntakeCustomerPaymentsClient(cid, wc).then((res) => {
-        const paymentsLoadMs = Math.round(performance.now() - paymentsStart);
-        if (gen !== customerWorkspaceGenRef.current) return { paymentsLoadMs, ok: true as const };
-        setPaymentsLoading(false);
-        if (!res.ok) return { paymentsLoadMs, ok: false as const };
-        setCustomerPayments(res.customerPayments);
-        return { paymentsLoadMs, ok: true as const };
-      });
-
-      return Promise.all([ordersP, balancesP, paymentsP]).then(([ordersRes, balancesRes, paymentsRes]) => {
-        if (gen !== customerWorkspaceGenRef.current) return;
-        const customerFoundMs = customerSearchPerfRef.current ?? undefined;
-        customerSearchPerfRef.current = null;
+        setCommissionResetIds([]);
+        setCustomerBalanceResetPending(false);
+        setBalanceResetFromCredit(false);
+        setIncludedIds(null);
 
         const cachePid = opts?.cacheSnapshotPaymentId?.trim();
         if (cachePid) {
@@ -1910,22 +1984,21 @@ export function PaymentModalUpdated({
           }
         }
 
-        const ordersMs = ordersRes.ordersLoadMs;
-        const balancesMs = balancesRes.balancesLoadMs;
-        const customerPaymentsMs = paymentsRes.paymentsLoadMs;
         const totalCustomerLoadMs = Math.round(performance.now() - bgStart);
+        const customerFoundMs = customerSearchPerfRef.current ?? undefined;
+        customerSearchPerfRef.current = null;
         logPaymentCapturePerf({
           label: opts?.perfLabel ?? "customerWorkspaceBackground",
           customerFoundMs,
-          ordersMs,
-          balancesMs,
-          customerPaymentsMs,
+          ordersMs: totalCustomerLoadMs,
+          balancesMs: totalCustomerLoadMs,
+          customerPaymentsMs: totalCustomerLoadMs,
           totalCustomerLoadMs,
-          ordersLoadMs: ordersMs,
-          loadOrdersMs: ordersMs,
-          balancesLoadMs: balancesMs,
-          loadBalancesMs: balancesMs,
-          paymentsLoadMs: customerPaymentsMs,
+          ordersLoadMs: totalCustomerLoadMs,
+          loadOrdersMs: totalCustomerLoadMs,
+          balancesLoadMs: totalCustomerLoadMs,
+          loadBalancesMs: totalCustomerLoadMs,
+          paymentsLoadMs: totalCustomerLoadMs,
           renderMs: totalCustomerLoadMs,
         });
       });
@@ -1956,19 +2029,14 @@ export function PaymentModalUpdated({
         orderSourceWeekForIntakeWeek(intakeWeekCode, orderSourceDateYmd);
       const wc = intakeDocumentWorkCountry;
       const loadStart = performance.now();
-      const workspaceStart = performance.now();
-      const balancesStart = performance.now();
+      const ticket = customerWorkspaceGuardRef.current.next();
+      customerWorkspaceGenRef.current = ticket.gen;
 
-      const [workspaceRes, balancesRes] = await Promise.all([
-        fetchPaymentIntakeCustomerOrdersAction(cid, weekForFetch, wc).then((r) => ({
-          res: r,
-          ms: Math.round(performance.now() - workspaceStart),
-        })),
-        fetchPaymentIntakeBalancesClient(cid, wc).then((r) => ({
-          res: r,
-          ms: Math.round(performance.now() - balancesStart),
-        })),
-      ]);
+      const snapshot = await fetchPaymentIntakeSnapshotClient(cid, weekForFetch, wc, {
+        signal: ticket.signal,
+      });
+
+      if (!ticket.isCurrent()) return false;
 
       setLoadingCustomer(false);
       setOrdersLoading(false);
@@ -1976,63 +2044,58 @@ export function PaymentModalUpdated({
       setPaymentsLoading(false);
 
       const totalCustomerLoadMs = Math.round(performance.now() - loadStart);
-      const workspace = workspaceRes.res;
-      const balances = balancesRes.res;
 
-      if (!workspace.ok) {
+      if (!snapshot.ok) {
+        if (snapshot.error === "aborted") return false;
         setCustomer(null);
         setCustomerPayments([]);
         setOrders([]);
         setCommissionResetIds([]);
         setCustomerBalanceResetPending(false);
         setBalanceResetFromCredit(false);
-        setLoadErr(workspace.error);
+        setLoadErr(snapshot.error);
         logPaymentCapturePerf({
           label: "customerWorkspaceAwait",
           totalCustomerLoadMs,
-          ordersMs: workspaceRes.ms,
+          ordersMs: totalCustomerLoadMs,
         });
         return false;
       }
 
-      setCustomer(workspace.customer);
-      setCustomerPayments(workspace.customerPayments);
-      setOrders(workspace.orders);
+      setCustomer(snapshot.customer);
+      setCustomerPayments(snapshot.customerPayments);
+      setOrders(snapshot.orders);
       setCommissionResetIds([]);
       setCustomerBalanceResetPending(false);
       setBalanceResetFromCredit(false);
       setDraftCustomer({
-        code: workspace.customer.customerCode ?? "",
-        displayName: workspace.customer.displayName ?? "",
-        nameEn: workspace.customer.nameEn ?? workspace.customer.nameHe ?? "",
-        nameAr: workspace.customer.nameAr ?? "",
-        phone: workspace.customer.phone ?? "",
-        index: workspace.customer.customerIndex ?? "",
+        code: snapshot.customer.customerCode ?? "",
+        displayName: snapshot.customer.displayName ?? "",
+        nameEn: snapshot.customer.nameEn ?? snapshot.customer.nameHe ?? "",
+        nameAr: snapshot.customer.nameAr ?? "",
+        phone: snapshot.customer.phone ?? "",
+        index: snapshot.customer.customerIndex ?? "",
       });
       setIncludedIds(null);
       setSaveErr(null);
       setCustSearchNoHits(false);
-      if (balances.ok) {
-        setCustomerOpenDebtSignedUsd(parseMoneyStringOrZero(String(balances.openDebtSignedUsd)));
-        setCustomerLedgerChargesUsd(Number(balances.totalOrdersBeforeCommissionUsd) || 0);
-        setCustomerLedgerPaymentsUsd(Number(balances.totalPaymentsUsd) || 0);
-        setCustomerLedgerWithdrawalsUsd(Number(balances.totalWithdrawalsUsd) || 0);
-        setServerCommissionBalanceUsd(Number(balances.commissionBalanceUsd) || 0);
-        setServerCreditBalanceUsd(Number(balances.creditBalanceUsd) || 0);
-        setCustomer((cur) =>
-          cur?.id === cid
-            ? { ...cur, customerBalanceUsd: balances.internalSignedUsd || balances.customerBalanceUsd }
-            : cur,
-        );
-      } else {
-        void refreshCustomerOpenDebt(cid);
-      }
+      setCustomerOpenDebtSignedUsd(parseMoneyStringOrZero(String(snapshot.openDebtSignedUsd)));
+      setCustomerLedgerChargesUsd(Number(snapshot.totalOrdersBeforeCommissionUsd) || 0);
+      setCustomerLedgerPaymentsUsd(Number(snapshot.totalPaymentsUsd) || 0);
+      setCustomerLedgerWithdrawalsUsd(Number(snapshot.totalWithdrawalsUsd) || 0);
+      setServerCommissionBalanceUsd(Number(snapshot.commissionBalanceUsd) || 0);
+      setServerCreditBalanceUsd(Number(snapshot.creditBalanceUsd) || 0);
+      setCustomer((cur) =>
+        cur?.id === cid
+          ? { ...cur, customerBalanceUsd: snapshot.internalSignedUsd || snapshot.customerBalanceUsd }
+          : cur,
+      );
       logPaymentCapturePerf({
         label: "customerWorkspaceAwait",
         totalCustomerLoadMs,
-        ordersMs: workspaceRes.ms,
-        balancesMs: balancesRes.ms,
-        customerPaymentsMs: workspaceRes.ms,
+        ordersMs: totalCustomerLoadMs,
+        balancesMs: totalCustomerLoadMs,
+        customerPaymentsMs: totalCustomerLoadMs,
       });
       if (opts?.focusAmount === true) focusFirstAmountInput();
       return true;
@@ -2174,6 +2237,14 @@ export function PaymentModalUpdated({
         setCustomer(cached.customer);
         setCustomerPayments(cached.customerPayments);
         setOrders(cached.orders);
+        if (cached.openDebtSignedUsd != null) {
+          setCustomerOpenDebtSignedUsd(cached.openDebtSignedUsd);
+          setCustomerLedgerChargesUsd(Number(cached.totalOrdersBeforeCommissionUsd) || 0);
+          setCustomerLedgerPaymentsUsd(Number(cached.totalPaymentsUsd) || 0);
+          setCustomerLedgerWithdrawalsUsd(Number(cached.totalWithdrawalsUsd) || 0);
+          setServerCommissionBalanceUsd(Number(cached.commissionBalanceUsd) || 0);
+          setServerCreditBalanceUsd(Number(cached.creditBalanceUsd) || 0);
+        }
         setOrdersLoading(false);
         setDraftCustomer({
           code: cached.customer.customerCode ?? "",
@@ -2191,21 +2262,37 @@ export function PaymentModalUpdated({
       }
 
       setOrdersLoading(true);
-      const res = await fetchPaymentIntakeCustomerOrdersAction(customerId, snapshotWeek, wc);
+      const res = await fetchPaymentIntakeSnapshotClient(customerId, snapshotWeek, wc);
       if (gen !== paymentHydrateGenRef.current) return true;
       setOrdersLoading(false);
       if (!res.ok) {
-        setLoadErr(res.error);
+        if (res.error !== "aborted") setLoadErr(res.error);
         return false;
       }
       customerHydrateCacheRef.current.set(key, {
         customer: res.customer,
         orders: res.orders,
         customerPayments: res.customerPayments,
+        openDebtSignedUsd: res.openDebtSignedUsd,
+        commissionBalanceUsd: res.commissionBalanceUsd,
+        creditBalanceUsd: res.creditBalanceUsd,
+        totalOrdersBeforeCommissionUsd: res.totalOrdersBeforeCommissionUsd,
+        totalPaymentsUsd: res.totalPaymentsUsd,
+        totalWithdrawalsUsd: res.totalWithdrawalsUsd,
+        internalSignedUsd: res.internalSignedUsd,
       });
-      setCustomer(res.customer);
+      setCustomer({
+        ...res.customer,
+        customerBalanceUsd: res.internalSignedUsd || res.customerBalanceUsd,
+      });
       setCustomerPayments(res.customerPayments);
       setOrders(res.orders);
+      setCustomerOpenDebtSignedUsd(parseMoneyStringOrZero(String(res.openDebtSignedUsd)));
+      setCustomerLedgerChargesUsd(Number(res.totalOrdersBeforeCommissionUsd) || 0);
+      setCustomerLedgerPaymentsUsd(Number(res.totalPaymentsUsd) || 0);
+      setCustomerLedgerWithdrawalsUsd(Number(res.totalWithdrawalsUsd) || 0);
+      setServerCommissionBalanceUsd(Number(res.commissionBalanceUsd) || 0);
+      setServerCreditBalanceUsd(Number(res.creditBalanceUsd) || 0);
       setCommissionResetIds([]);
       setCustomerBalanceResetPending(false);
       setBalanceResetFromCredit(false);
@@ -2754,6 +2841,9 @@ export function PaymentModalUpdated({
     setBalancesLoading(false);
     setPaymentsLoading(false);
     customerWorkspaceGenRef.current += 1;
+    customerWorkspaceGuardRef.current.abort();
+    paymentLoadGuardRef.current.abort();
+    paymentCodePreviewGuardRef.current.abort();
     setPreviewPaymentCode(null);
     setPaymentCodePreviewPending(true);
     setPaymentCodeSearch("");
@@ -2826,9 +2916,15 @@ export function PaymentModalUpdated({
     }
 
     try {
+      const ticket = paymentLoadGuardRef.current.next();
+      paymentCodePreviewGuardRef.current.abort();
       const entryStart = performance.now();
-      const entry = await fetchPaymentEntryClient(trimmed, { forceNetwork: opts?.forceNetwork });
+      const entry = await fetchPaymentEntryClient(trimmed, {
+        forceNetwork: opts?.forceNetwork,
+        signal: ticket.signal,
+      });
       const loadPaymentMs = Math.round(performance.now() - entryStart);
+      if (!ticket.isCurrent()) return false;
       if (!entry) {
         setSaveErr("לא ניתן לטעון קליטת תשלום");
         return false;
@@ -3098,27 +3194,39 @@ export function PaymentModalUpdated({
     return linePaymentMethod(normalizePaymentLine(line)) !== "CHECK";
   }
 
-  function togglePaymentCardCollapsed(line: PaymentLine, idx: number) {
-    const collapsed = paymentCardCollapsed(line, idx);
-    setPaymentCardOpenIds((cur) => ({ ...cur, [line.id]: collapsed }));
-  }
+  const togglePaymentCardCollapsed = useCallback((line: PaymentLine, idx: number) => {
+    setPaymentCardOpenIds((cur) => {
+      const currentlyCollapsed =
+        payments.length <= 1
+          ? false
+          : Object.prototype.hasOwnProperty.call(cur, line.id)
+            ? !cur[line.id]
+            : idx === 0
+              ? false
+              : linePaymentMethod(normalizePaymentLine(line)) !== "CHECK";
+      return { ...cur, [line.id]: currentlyCollapsed };
+    });
+  }, [payments.length]);
 
-  function removePaymentLine(id: string) {
+  const removePaymentLine = useCallback((id: string) => {
     setPayments((cur) => cur.filter((x) => x.id !== id));
-  }
+  }, []);
 
-  function updatePaymentLine(id: string, patch: Partial<PaymentLine>) {
-    setHighlightInvalidCheckFields(false);
-    setPayments((cur) =>
-      cur.map((x) => {
-        if (x.id !== id) return x;
-        const next = { ...x, ...patch };
-        if (isExistingPayment) return next;
-        const method = linePaymentMethod(normalizePaymentLine(next));
-        return paymentMethodRequiresIlsOnly(method) ? coercePaymentLineToIlsOnly(next, rateN) : next;
-      }),
-    );
-  }
+  const updatePaymentLine = useCallback(
+    (id: string, patch: Partial<PaymentLine>) => {
+      setHighlightInvalidCheckFields(false);
+      setPayments((cur) =>
+        cur.map((x) => {
+          if (x.id !== id) return x;
+          const next = { ...x, ...patch };
+          if (isExistingPayment) return next;
+          const method = linePaymentMethod(normalizePaymentLine(next));
+          return paymentMethodRequiresIlsOnly(method) ? coercePaymentLineToIlsOnly(next, rateN) : next;
+        }),
+      );
+    },
+    [isExistingPayment, rateN],
+  );
 
   function updatePaymentLineCheck(lineId: string, checkId: string, patch: Partial<PaymentLineCheck>) {
     setHighlightInvalidCheckFields(false);
@@ -3300,7 +3408,7 @@ export function PaymentModalUpdated({
     // let the server attempt allocation rather than blocking here with a misleading error.
     // מסלול יתרת זכות / עמלות לעודף — לא חוסמים כאן: השרת מקצה לחוב ושומר עודף בנפרד.
     const hasOpenOrders = bases.some((b) => orderLedgerBalanceUsd(b) > 0.02);
-    const noOpenDebt = (customerOpenDebtDisplayUsd ?? 0) <= 0.02;
+    const noOpenDebt = (intakeCollectibleDebtUsd ?? 0) <= 0.02;
     const surplusPath =
       surplusDisposition === "credit" ||
       surplusDisposition === "commission" ||
@@ -3338,13 +3446,13 @@ export function PaymentModalUpdated({
       draftNameAr: draftCustomer.nameAr.trim() || null,
       draftNameEn: draftCustomer.nameEn.trim() || null,
       draftPhone: draftCustomer.phone.trim() || null,
-      deferSurplusDisposition: !surplusDisposition && (customerOpenDebtDisplayUsd ?? 0) > 0.02,
+      deferSurplusDisposition: !surplusDisposition && (intakeCollectibleDebtUsd ?? 0) > 0.02,
       saveSurplusAsCredit:
         surplusDisposition === "credit" ||
-        (!surplusDisposition && (customerOpenDebtDisplayUsd ?? 0) <= 0.02),
+        (!surplusDisposition && (intakeCollectibleDebtUsd ?? 0) <= 0.02),
       surplusDisposition:
         surplusDisposition ??
-        ((customerOpenDebtDisplayUsd ?? 0) <= 0.02 ? "credit" : null),
+        ((intakeCollectibleDebtUsd ?? 0) <= 0.02 ? "credit" : null),
       autoAdjustIntents: options?.autoAdjustIntents ?? null,
       existingPaymentId: isExistingPayment ? savedCapturePaymentId : null,
       rateReconciliation: rateReconciliationAudit,
@@ -3404,6 +3512,7 @@ export function PaymentModalUpdated({
       resolvePaymentIntakeAccountingPeriod(weekForSave)?.financialWeek ?? weekForSave,
     );
     window.dispatchEvent(new CustomEvent("wego:balances-refresh"));
+    dispatchOrdersListRefresh();
 
     const refreshStart = performance.now();
     const savedDateYmd = paymentDateYmd;
@@ -3476,8 +3585,8 @@ export function PaymentModalUpdated({
     setOrders(updatedOrdersForSummary);
     onToast(buildPostSaveRemainingSummary(updatedOrdersForSummary, null));
     setMethodControlOpen(false);
-    // Silent refresh (authoritative rebuild): orders + balances + payments.
-    await loadCustomerWorkspaceInBackground(
+    invalidatePaymentIntakeSnapshotCache(customer.id);
+    void loadCustomerWorkspaceInBackground(
       customer.id,
       orderSourceWeekForIntakeWeek(weekForSave, orderSourceDateYmd),
       {
@@ -3490,7 +3599,6 @@ export function PaymentModalUpdated({
     setBalanceResetFromCredit(false);
     setIncludedIds(null);
     setCustomer((cur) => (cur ? { ...cur, customerBalanceUsd: res.saved.customerBalanceUsd } : cur));
-    if (customer.id) void refreshCustomerOpenDebt(customer.id);
 
     if (savedPaymentId) {
       // קישור מסמכים שהועלו תחת מפתח טיוטה ל-paymentId האמיתי (לפני remount של הפאנל).
@@ -3543,6 +3651,9 @@ export function PaymentModalUpdated({
     setLoadedPayment(createNewCaptureLoadedPayment(savedCode, intakeWeekCode));
     setSavedBaselinePaymentTotalUsd(0);
     setDocDraftKey(makeDocDraftKey());
+    setPreviewPaymentCode(null);
+    setPaymentCodePreviewPending(true);
+    setPaymentCodeSearch("");
     syncBaselineSoon();
     focusFirstAmountInput();
     refreshPaymentCodePreview();
@@ -3610,7 +3721,8 @@ export function PaymentModalUpdated({
       );
       window.dispatchEvent(new CustomEvent("wego:balances-refresh"));
       dispatchOrdersListRefresh();
-      await loadCustomerWorkspaceInBackground(customer.id, undefined, {
+      invalidatePaymentIntakeSnapshotCache(customer.id);
+      void loadCustomerWorkspaceInBackground(customer.id, undefined, {
         perfLabel: "postSaveSurplusRefresh",
       });
       setPostSaveOverageMode(false);
@@ -3771,7 +3883,8 @@ export function PaymentModalUpdated({
     }
     onToast("היתרה אופסה בהצלחה דרך העמלות");
     window.dispatchEvent(new CustomEvent("wego:balances-refresh"));
-    await loadCustomerWorkspaceInBackground(customer.id, undefined, {
+    invalidatePaymentIntakeSnapshotCache(customer.id);
+    void loadCustomerWorkspaceInBackground(customer.id, undefined, {
       perfLabel: "postSaveShortfallRefresh",
     });
     const mode = postSaveMode;
@@ -3782,7 +3895,7 @@ export function PaymentModalUpdated({
   }
 
   async function onSaveAndNew() {
-    if ((customerOpenDebtDisplayUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
+    if ((intakeCollectibleDebtUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
       saveAfterOverageRef.current = "new";
       const creditSave = await performSave("credit");
       if (!creditSave.ok) return;
@@ -3808,7 +3921,7 @@ export function PaymentModalUpdated({
    * "שמור תשלום" — שומר את התשלום ומיד פותח קליטה חדשה.
    */
   async function onSaveAndClose() {
-    if ((customerOpenDebtDisplayUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
+    if ((intakeCollectibleDebtUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
       saveAfterOverageRef.current = "close";
       const creditSave = await performSave("credit");
       if (!creditSave.ok) return;
@@ -3854,7 +3967,8 @@ export function PaymentModalUpdated({
           : `${formatPaymentBalanceUsdLine(paymentBalanceDisplay)} נוספו לעמלות`,
       );
       await loadPayment(res.primaryPaymentId, { forceNetwork: true });
-      await loadCustomerWorkspaceInBackground(customer.id, undefined, {
+      invalidatePaymentIntakeSnapshotCache(customer.id);
+      void loadCustomerWorkspaceInBackground(customer.id, undefined, {
         perfLabel: "inlineOverpaymentRefresh",
       });
     } finally {
@@ -4056,7 +4170,7 @@ export function PaymentModalUpdated({
   }
 
   useEffect(() => {
-    if (displayedPaymentCode) setPaymentCodeSearch(displayedPaymentCode);
+    setPaymentCodeSearch(displayedPaymentCode);
   }, [displayedPaymentCode]);
 
   const onPaymentCodeSearchSubmit = useCallback(() => {
@@ -5424,9 +5538,10 @@ export function PaymentModalUpdated({
                     const ordinal = payments.length - idx;
                     const isLatest = idx === 0;
                     return (
-                      <PaymentLineDualCard
+                      <PaymentIntakeLineCard
                         key={p.id}
                         line={p}
+                        idx={idx}
                         ordinal={ordinal}
                         isLatest={isLatest}
                         showNewTag={!isExistingPayment}
@@ -5435,21 +5550,12 @@ export function PaymentModalUpdated({
                         firstAmountInputRef={idx === 0 ? firstAmountInputRef : undefined}
                         collapsed={paymentCardCollapsed(p, idx)}
                         collapsible={payments.length > 1}
-                        onToggleCollapsed={() => togglePaymentCardCollapsed(p, idx)}
-                        onUpdate={(patch) => updatePaymentLine(p.id, patch)}
-                        onRemove={() => removePaymentLine(p.id)}
+                        onToggleCollapsed={togglePaymentCardCollapsed}
+                        onUpdateLine={updatePaymentLine}
+                        onRemoveLine={removePaymentLine}
                         allowedMethods={allowedMethods}
                         onEnterInFirstAmount={
-                          idx === 0
-                            ? () => {
-                                if (saveBusy) return;
-                                if (!customer) {
-                                  focusCustomerCodeInput();
-                                  return;
-                                }
-                                focusSavePrimaryButton();
-                              }
-                            : undefined
+                          idx === 0 ? onEnterFirstAmountLine : undefined
                         }
                       />
                     );

@@ -1,7 +1,42 @@
 import type { PaymentIntakeOrderRow } from "@/lib/payment-intake";
 import type { PaymentIntakeCustomerPaymentRow } from "@/lib/payment-intake-customer-kpi";
+import { isAbortError } from "@/lib/payment-intake-request-guard";
+
+type PaymentIntakeCustomerPayload = {
+  id: string;
+  displayName: string;
+  nameEn: string | null;
+  nameHe: string | null;
+  nameAr: string | null;
+  phone: string | null;
+  customerCode: string | null;
+  customerIndex: string | null;
+  customerBalanceUsd: string;
+};
 
 const NO_STORE = { cache: "no-store" as const, credentials: "include" as const };
+
+export type PaymentIntakeClientSnapshot = {
+  ok: true;
+  customer: PaymentIntakeCustomerPayload;
+  orders: PaymentIntakeOrderRow[];
+  customerPayments: PaymentIntakeCustomerPaymentRow[];
+  customerBalanceUsd: string;
+  openDebtSignedUsd: number;
+  internalSignedUsd: string;
+  commissionBalanceUsd: number;
+  creditBalanceUsd: number;
+  totalOrdersBeforeCommissionUsd: number;
+  totalOrdersUsd: number;
+  totalPaymentsUsd: number;
+  totalWithdrawalsUsd: number;
+};
+
+type SnapshotResult = PaymentIntakeClientSnapshot | { ok: false; error: string };
+
+const snapshotInflight = new Map<string, Promise<SnapshotResult>>();
+const snapshotCache = new Map<string, { at: number; value: PaymentIntakeClientSnapshot }>();
+const SNAPSHOT_CACHE_MS = 8_000;
 
 function intakeQuery(customerId: string, country: string, week?: string | null): string {
   const params = new URLSearchParams({ customerId, country });
@@ -9,39 +44,116 @@ function intakeQuery(customerId: string, country: string, week?: string | null):
   return params.toString();
 }
 
+function snapshotKey(customerId: string, country: string, week?: string | null): string {
+  return `${customerId.trim()}|${country.trim()}|${week?.trim() || ""}`;
+}
+
+export function invalidatePaymentIntakeSnapshotCache(customerId?: string): void {
+  if (!customerId?.trim()) {
+    snapshotCache.clear();
+    snapshotInflight.clear();
+    return;
+  }
+  const prefix = `${customerId.trim()}|`;
+  for (const key of [...snapshotCache.keys()]) {
+    if (key.startsWith(prefix)) snapshotCache.delete(key);
+  }
+  for (const key of [...snapshotInflight.keys()]) {
+    if (key.startsWith(prefix)) snapshotInflight.delete(key);
+  }
+}
+
+async function readJson<T>(res: Response, fallback: string): Promise<T | { ok: false; error: string }> {
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    return { ok: false, error: body?.error ?? fallback };
+  }
+  return (await res.json()) as T;
+}
+
+export async function fetchPaymentIntakeSnapshotClient(
+  customerId: string,
+  weekCode: string | null,
+  workCountry: string,
+  opts?: { signal?: AbortSignal; forceNetwork?: boolean },
+): Promise<SnapshotResult> {
+  const key = snapshotKey(customerId, workCountry, weekCode);
+  if (!opts?.forceNetwork) {
+    const cached = snapshotCache.get(key);
+    if (cached && Date.now() - cached.at < SNAPSHOT_CACHE_MS) return cached.value;
+    const pending = snapshotInflight.get(key);
+    if (pending) return pending;
+  }
+
+  const request = (async (): Promise<SnapshotResult> => {
+    try {
+      const res = await fetch(`/api/payment-intake/snapshot?${intakeQuery(customerId, workCountry, weekCode)}`, {
+        ...NO_STORE,
+        signal: opts?.signal,
+      });
+      const body = await readJson<PaymentIntakeClientSnapshot>(res, "טעינת נתוני לקוח נכשלה");
+      if ("ok" in body && body.ok === false) return body;
+      const snap = body as PaymentIntakeClientSnapshot;
+      snapshotCache.set(key, { at: Date.now(), value: snap });
+      return snap;
+    } catch (error) {
+      if (isAbortError(error)) return { ok: false, error: "aborted" };
+      return { ok: false, error: "טעינת נתוני לקוח נכשלה" };
+    } finally {
+      snapshotInflight.delete(key);
+    }
+  })();
+
+  snapshotInflight.set(key, request);
+  return request;
+}
+
 export async function fetchPaymentIntakeOrdersClient(
   customerId: string,
   weekCode: string | null,
   workCountry: string,
+  opts?: { signal?: AbortSignal },
 ): Promise<{ ok: true; orders: PaymentIntakeOrderRow[] } | { ok: false; error: string }> {
-  const res = await fetch(`/api/payment-intake/orders?${intakeQuery(customerId, workCountry, weekCode)}`, NO_STORE);
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: string } | null;
-    return { ok: false, error: body?.error ?? "טעינת הזמנות נכשלה" };
+  try {
+    const res = await fetch(`/api/payment-intake/orders?${intakeQuery(customerId, workCountry, weekCode)}`, {
+      ...NO_STORE,
+      signal: opts?.signal,
+    });
+    return (await readJson<{ ok: true; orders: PaymentIntakeOrderRow[] }>(res, "טעינת הזמנות נכשלה")) as
+      | { ok: true; orders: PaymentIntakeOrderRow[] }
+      | { ok: false; error: string };
+  } catch (error) {
+    if (isAbortError(error)) return { ok: false, error: "aborted" };
+    return { ok: false, error: "טעינת הזמנות נכשלה" };
   }
-  return (await res.json()) as { ok: true; orders: PaymentIntakeOrderRow[] };
 }
 
 export async function fetchPaymentIntakeCustomerPaymentsClient(
   customerId: string,
   workCountry: string,
+  opts?: { signal?: AbortSignal },
 ): Promise<
   { ok: true; customerPayments: PaymentIntakeCustomerPaymentRow[] } | { ok: false; error: string }
 > {
-  const res = await fetch(
-    `/api/payment-intake/customer-payments?${intakeQuery(customerId, workCountry)}`,
-    NO_STORE,
-  );
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: string } | null;
-    return { ok: false, error: body?.error ?? "טעינת תשלומים נכשלה" };
+  try {
+    const res = await fetch(`/api/payment-intake/customer-payments?${intakeQuery(customerId, workCountry)}`, {
+      ...NO_STORE,
+      signal: opts?.signal,
+    });
+    return (await readJson<{ ok: true; customerPayments: PaymentIntakeCustomerPaymentRow[] }>(
+      res,
+      "טעינת תשלומים נכשלה",
+    )) as { ok: true; customerPayments: PaymentIntakeCustomerPaymentRow[] } | { ok: false; error: string };
+  } catch (error) {
+    if (isAbortError(error)) return { ok: false, error: "aborted" };
+    return { ok: false, error: "טעינת תשלומים נכשלה" };
   }
-  return (await res.json()) as { ok: true; customerPayments: PaymentIntakeCustomerPaymentRow[] };
 }
 
 export async function fetchPaymentIntakeBalancesClient(
   customerId: string,
   workCountry: string,
+  opts?: { signal?: AbortSignal },
 ): Promise<
   | {
       ok: true;
@@ -57,23 +169,29 @@ export async function fetchPaymentIntakeBalancesClient(
     }
   | { ok: false; error: string }
 > {
-  const res = await fetch(`/api/payment-intake/balances?${intakeQuery(customerId, workCountry)}`, NO_STORE);
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: string } | null;
-    return { ok: false, error: body?.error ?? "טעינת יתרות נכשלה" };
+  try {
+    const res = await fetch(`/api/payment-intake/balances?${intakeQuery(customerId, workCountry)}`, {
+      ...NO_STORE,
+      signal: opts?.signal,
+    });
+    return (await readJson(res, "טעינת יתרות נכשלה")) as
+      | {
+          ok: true;
+          customerBalanceUsd: string;
+          openDebtSignedUsd: number;
+          internalSignedUsd: string;
+          commissionBalanceUsd: number;
+          creditBalanceUsd: number;
+          totalOrdersBeforeCommissionUsd: number;
+          totalOrdersUsd: number;
+          totalPaymentsUsd: number;
+          totalWithdrawalsUsd: number;
+        }
+      | { ok: false; error: string };
+  } catch (error) {
+    if (isAbortError(error)) return { ok: false, error: "aborted" };
+    return { ok: false, error: "טעינת יתרות נכשלה" };
   }
-  return (await res.json()) as {
-    ok: true;
-    customerBalanceUsd: string;
-    openDebtSignedUsd: number;
-    internalSignedUsd: string;
-    commissionBalanceUsd: number;
-    creditBalanceUsd: number;
-    totalOrdersBeforeCommissionUsd: number;
-    totalOrdersUsd: number;
-    totalPaymentsUsd: number;
-    totalWithdrawalsUsd: number;
-  };
 }
 
 export async function fetchCustomerCreditLedgerClient(

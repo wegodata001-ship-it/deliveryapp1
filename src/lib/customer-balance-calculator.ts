@@ -3,7 +3,6 @@ import {
   isDebtWithdrawalOrderStatus,
   orderBeforeCommissionUsd,
 } from "@/lib/debt-withdrawal-order";
-import { OS } from "@/lib/order-status-slugs";
 import { prisma } from "@/lib/prisma";
 import { findActiveCustomerPayments } from "@/lib/payment-record-status";
 import { paymentRecordUsdEquivalent as paymentUsd } from "@/lib/payment-usd-equivalent";
@@ -12,6 +11,10 @@ import { CountryScopeError } from "@/lib/country-data-scope";
 import {
   customerDebtPaymentsWhere,
 } from "@/lib/payment-adjustment-fee";
+import {
+  paymentCountsTowardCustomerDebt,
+  resolveCustomerDebtOrderStatuses,
+} from "@/lib/customer-debt-order-status";
 
 export type CustomerBalanceScope = {
   from?: Date | null;
@@ -92,12 +95,11 @@ export async function calculateCustomerBalances(
   }
   const wc = workCountryFromOrderSourceCountry(scope.sourceCountry);
 
+  const debtStatuses = resolveCustomerDebtOrderStatuses(scope.orderStatuses);
   const orderWhere = {
     customerId: { in: ids },
     deletedAt: null,
-    status: scope.orderStatuses?.length
-      ? { in: scope.orderStatuses }
-      : { not: OS.CANCELLED },
+    status: { in: debtStatuses },
     ...dateWhere("orderDate", scope),
     sourceCountry: scope.sourceCountry,
     countryCode: wc,
@@ -140,6 +142,8 @@ export async function calculateCustomerBalances(
             amountUsd: true,
             amountIls: true,
             exchangeRate: true,
+            orderId: true,
+            order: { select: { status: true, deletedAt: true } },
           },
         });
       } finally {
@@ -170,6 +174,16 @@ export async function calculateCustomerBalances(
     if (!p.customerId) continue;
     const row = out.get(p.customerId);
     if (!row) continue;
+    if (
+      !paymentCountsTowardCustomerDebt({
+        orderId: p.orderId,
+        orderStatus: p.order?.status ?? null,
+        orderDeletedAt: p.order?.deletedAt ?? null,
+        allowedStatuses: debtStatuses,
+      })
+    ) {
+      continue;
+    }
     row.totalPayments = row.totalPayments.add(paymentUsd(p));
   }
   scope.metrics?.onTransform?.("payments", Date.now() - paymentsTransformT0);
