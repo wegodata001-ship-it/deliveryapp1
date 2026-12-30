@@ -273,6 +273,14 @@ describe("QA-5 אמצעי שונה מהמתוכנן (מזומן בהזמנה / �
     assert.equal(rows.some((r) => r.status === "excess"), true);
   });
 
+  it("בקרת אמצעי — חריגה נשארת גם כשיש עודף תשלום", () => {
+    const rows = buildLivePaymentMethodControlRows(orders, null, bankKpis(620), 620);
+    const bank = rows.find((r) => r.bucket === "BANK_TRANSFER");
+    assert.equal(bank?.status, "excess");
+    assert.equal(rows.some((r) => r.status === "excess"), true);
+    assert.equal(rows.some((r) => r.status === "surplus"), false);
+  });
+
   it("מודל UX — סכום מאוזן, בעיית אמצעי בלבד", () => {
     const devRows = computeIntakeSaveDeviations({
       orders,
@@ -740,7 +748,7 @@ describe("QA-8 — נעילת אמצעי סגור + חסימת שינוי אמצ
     assert.ok(!deviations.some((row) => row.rowTone === "excess"));
   });
 
-  it("עודף תשלום — באנר חלוקת אמצעים מוסתר גם כשיש excess גולמי", () => {
+  it("עודף תשלום — באנר חלוקת אמצעים נשאר כשיש excess גולמי", () => {
     const raw = [
       {
         id: "method:CASH",
@@ -761,7 +769,9 @@ describe("QA-8 — נעילת אמצעי סגור + חסימת שינוי אמצ
         rowTone: "surplus" as const,
       },
     ];
-    assert.equal(filterIntakeCorrectionRowsForDisplay(raw, "surplus").length, 0);
+    const surplusView = filterIntakeCorrectionRowsForDisplay(raw, "surplus");
+    assert.equal(surplusView.length, 1);
+    assert.equal(surplusView[0].rowTone, "excess");
     const debtView = filterIntakeCorrectionRowsForDisplay(raw, "debt");
     assert.equal(debtView.length, 1);
     assert.equal(debtView[0].rowTone, "excess");

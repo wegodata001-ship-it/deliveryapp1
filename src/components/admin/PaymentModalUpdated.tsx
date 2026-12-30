@@ -71,16 +71,14 @@ import {
   buildPaymentPreview,
   computePendingCreditApplyUsd,
   resolvePaymentPreviewCollectibleDebt,
+  restoreCollectibleDebtForExistingCapture,
   sumNonDebtOrderRemainingUsd,
   sumOpenOrderRemainingUsd,
   toPaymentPreviewOrders,
 } from "@/lib/payment-intake-preview";
 import { convertDebtUsdToIlsIncludingVat } from "@/lib/usd-balance-ils-vat";
 import { softRefreshPaymentIntakeOrders } from "@/lib/payment-intake-orders-source";
-import {
-  overpaymentDebtCloseAutoAdjustIntents,
-  resolveIntakeOrdersAfterAutoAdjustIntents,
-} from "@/lib/payment-intake-auto-adjust-save";
+import { resolveIntakeOrdersAfterAutoAdjustIntents } from "@/lib/payment-intake-auto-adjust-save";
 import { PaymentDocumentRateIcons } from "@/components/admin/PaymentDocumentRateIcons";
 import { attachDraftDocumentsAction, discardDraftDocumentsAction } from "@/app/admin/documents/actions";
 import {
@@ -1578,8 +1576,23 @@ export function PaymentModalUpdated({
     isHistoricalPaymentView,
   ]);
 
+  const existingCaptureAllocatedUsd = useMemo(() => {
+    if (!isExistingPayment) return 0;
+    return roundMoney2(
+      (loadedPayment.orderAllocations ?? []).reduce(
+        (sum, row) => sum + Math.max(0, Number(row.amountUsd) || 0),
+        0,
+      ),
+    );
+  }, [isExistingPayment, loadedPayment.orderAllocations]);
+
+  const existingCaptureCreditUsd = useMemo(() => {
+    if (!isExistingPayment) return 0;
+    return roundMoney2(Math.max(0, savedBaselinePaymentTotalUsd - existingCaptureAllocatedUsd));
+  }, [existingCaptureAllocatedUsd, isExistingPayment, savedBaselinePaymentTotalUsd]);
+
   /** גבייה: חוב SSOT + יתרת הזמנות שעדיין אינן בחוב הלקוח */
-  const intakeCollectibleDebtUsd = useMemo(() => {
+  const intakeCurrentCollectibleDebtUsd = useMemo(() => {
     if (customerBalanceResetPending) return 0;
     const previewOrders = toPaymentPreviewOrders(orders);
     const selectedOrdersRemainingUsd = sumOpenOrderRemainingUsd(previewOrders);
@@ -1594,30 +1607,65 @@ export function PaymentModalUpdated({
     });
   }, [customerBalanceResetPending, customerOpenDebtSignedUsd, orders]);
 
+  const intakeCollectibleDebtUsd = useMemo(() => {
+    if (customerBalanceResetPending) return 0;
+    if (!isExistingPayment) return intakeCurrentCollectibleDebtUsd;
+    const collectibleFromOrders = (source: typeof orders) => {
+      const previewOrders = toPaymentPreviewOrders(source);
+      const selectedOrdersRemainingUsd = sumOpenOrderRemainingUsd(previewOrders);
+      const hasOperationalStatus = previewOrders.some((order) => Boolean((order.orderStatus ?? "").trim()));
+      return resolvePaymentPreviewCollectibleDebt({
+        customerOpenDebtUsd: customerOpenDebtSignedUsd,
+        selectedOrdersRemainingUsd,
+        nonDebtOrdersRemainingUsd: hasOperationalStatus
+          ? sumNonDebtOrderRemainingUsd(previewOrders)
+          : undefined,
+        ssotLoaded: customerOpenDebtSignedUsd != null,
+      });
+    };
+    const allocations = loadedPayment.orderAllocations ?? [];
+    const restoredOrders =
+      allocations.length > 0 ? restoreIntakeOrdersForExistingCapture(orders, allocations) : orders;
+    return restoreCollectibleDebtForExistingCapture({
+      currentCollectibleUsd: intakeCurrentCollectibleDebtUsd,
+      restoredOrdersCollectibleUsd: collectibleFromOrders(restoredOrders),
+      allocatedUsd: existingCaptureAllocatedUsd,
+    });
+  }, [
+    customerBalanceResetPending,
+    customerOpenDebtSignedUsd,
+    existingCaptureAllocatedUsd,
+    intakeCurrentCollectibleDebtUsd,
+    isExistingPayment,
+    loadedPayment.orderAllocations,
+    orders,
+  ]);
+
   /** יתרה לגבייה לפני התשלום — כולל הזמנה פתוחה שעדיין אינה בחוב הלקוח */
-  const totalDebtBeforePaymentUsd = intakeCollectibleDebtUsd;
+  const totalDebtBeforePaymentUsd = isHistoricalPaymentView
+    ? intakeCurrentCollectibleDebtUsd
+    : intakeCollectibleDebtUsd;
 
   const paymentBalanceSignedUsd = useMemo(() => {
     if (customerBalanceResetPending) return 0;
     const applyUsd = isHistoricalPaymentView
       ? 0
       : isExistingPayment
-        ? computePaymentIntakeApplyUsd({
-            isExistingPayment: true,
-            formTotalUsd: totals.totalUsd,
-            savedBaselineTotalUsd: savedBaselinePaymentTotalUsd,
-          })
+        ? Math.max(0, totals.totalUsd)
         : draftAppliesToSelectedWeek
           ? Math.max(0, totals.totalUsd)
           : 0;
-    return roundMoney2(intakeCollectibleDebtUsd - applyUsd);
+    const debtUsd = isHistoricalPaymentView
+      ? intakeCurrentCollectibleDebtUsd
+      : intakeCollectibleDebtUsd;
+    return roundMoney2(debtUsd - applyUsd);
   }, [
     customerBalanceResetPending,
     intakeCollectibleDebtUsd,
+    intakeCurrentCollectibleDebtUsd,
     totals.totalUsd,
     isExistingPayment,
     isHistoricalPaymentView,
-    savedBaselinePaymentTotalUsd,
     draftAppliesToSelectedWeek,
   ]);
 
@@ -1629,19 +1677,30 @@ export function PaymentModalUpdated({
     () =>
       buildPaymentPreview({
         financialState: {
-          openDebtUsd: customerBalanceResetPending ? 0 : customerOpenDebtSignedUsd,
-          availableCreditUsd: displayCreditBalanceUsd,
+          openDebtUsd: customerBalanceResetPending
+            ? 0
+            : isExistingPayment && !isHistoricalPaymentView
+              ? intakeCollectibleDebtUsd
+              : customerOpenDebtSignedUsd,
+          availableCreditUsd:
+            isExistingPayment && !isHistoricalPaymentView
+              ? roundMoney2(Math.max(0, displayCreditBalanceUsd - existingCaptureCreditUsd))
+              : displayCreditBalanceUsd,
           commissionBalanceUsd: displayCommissionBalanceUsd,
         },
         draftPaymentUsd: isHistoricalPaymentView
           ? 0
           : isExistingPayment
-            ? Math.max(0, paymentApplyUsd)
+            ? Math.max(0, totals.totalUsd)
             : draftAppliesToSelectedWeek
               ? Math.max(0, totals.totalUsd)
               : 0,
-        selectedOrders: customerBalanceResetPending ? [] : toPaymentPreviewOrders(orders),
-        selectedOrdersRemainingUsd: customerBalanceResetPending ? 0 : undefined,
+        selectedOrders:
+          customerBalanceResetPending || (isExistingPayment && !isHistoricalPaymentView)
+            ? []
+            : toPaymentPreviewOrders(orders),
+        selectedOrdersRemainingUsd:
+          customerBalanceResetPending || (isExistingPayment && !isHistoricalPaymentView) ? 0 : undefined,
         useExistingCredit: pendingCreditApplyUsd > 0.01,
       }),
     [
@@ -1649,9 +1708,10 @@ export function PaymentModalUpdated({
       customerOpenDebtSignedUsd,
       displayCreditBalanceUsd,
       displayCommissionBalanceUsd,
+      existingCaptureCreditUsd,
+      intakeCollectibleDebtUsd,
       isHistoricalPaymentView,
       isExistingPayment,
-      paymentApplyUsd,
       totals.totalUsd,
       draftAppliesToSelectedWeek,
       orders,
@@ -1664,22 +1724,31 @@ export function PaymentModalUpdated({
     const applyUsd = isHistoricalPaymentView
       ? 0
       : isExistingPayment
-        ? paymentApplyUsd
+        ? totals.totalUsd
         : draftAppliesToSelectedWeek
           ? totals.totalUsd
           : 0;
+    const availableCreditUsd =
+      isExistingPayment && !isHistoricalPaymentView
+        ? roundMoney2(Math.max(0, displayCreditBalanceUsd - existingCaptureCreditUsd))
+        : displayCreditBalanceUsd;
     return projectCustomerNetBalanceUsd({
-      openDebtUsd: customerBalanceResetPending ? 0 : paymentPreview.collectibleDebtUsd,
-      availableCreditUsd: displayCreditBalanceUsd,
+      openDebtUsd: customerBalanceResetPending
+        ? 0
+        : isExistingPayment && !isHistoricalPaymentView
+          ? intakeCollectibleDebtUsd
+          : paymentPreview.collectibleDebtUsd,
+      availableCreditUsd,
       applyUsd,
     });
   }, [
     isHistoricalPaymentView,
     isExistingPayment,
-    paymentApplyUsd,
     totals.totalUsd,
     customerBalanceResetPending,
     displayCreditBalanceUsd,
+    existingCaptureCreditUsd,
+    intakeCollectibleDebtUsd,
     paymentPreview.collectibleDebtUsd,
     draftAppliesToSelectedWeek,
   ]);
@@ -1698,7 +1767,7 @@ export function PaymentModalUpdated({
     const enteredPaymentAmount = isHistoricalPaymentView
       ? 0
       : isExistingPayment
-        ? roundMoney2(paymentApplyUsd)
+        ? roundMoney2(totals.totalUsd)
         : draftAppliesToSelectedWeek
           ? roundMoney2(totals.totalUsd)
           : 0;
@@ -1751,9 +1820,7 @@ export function PaymentModalUpdated({
 
   /**
    * שורות חוסמות לתצוגה — אמצעי תשלום.
-   * תשלום יתר (payment > openDebt) מטופל רק בחלון «התקבל תשלום יתר».
-   * אין להציג באנר «נדרש עדכון חלוקת אמצעי תשלום» על excess במצב עודף.
-   * חשוב: להשתמש ב-SSOT של יתרת התשלום (paymentBalance), לא בסיכום איפוס יתרה.
+   * חריגת אמצעי נשארת גלויה גם כשיש עודף. עודף מטופל בחלון «זוהה תשלום יתר».
    */
   const intakeCorrectionRows = useMemo(
     () => filterIntakeCorrectionRowsForDisplay(liveIntakeDevRows, paymentBalanceDisplay.state),
@@ -1846,7 +1913,6 @@ export function PaymentModalUpdated({
 
   const showInlineOverpaymentBtn = useMemo(() => {
     if (!customer || customerWorkspaceLoading) return false;
-    // excess על עודף תשלום כבר סונן מ-intakeCorrectionRows
     // SSOT: חוב לקוח מול התשלום הנוכחי — לא סיכום איפוס הזמנות בלבד
     return (
       paymentBalanceDisplay.state === "surplus" ||
@@ -1855,7 +1921,7 @@ export function PaymentModalUpdated({
         isHistoricalPaymentView
           ? 0
           : isExistingPayment
-            ? paymentApplyUsd
+            ? totals.totalUsd
             : draftAppliesToSelectedWeek
               ? totals.totalUsd
               : 0,
@@ -1869,7 +1935,6 @@ export function PaymentModalUpdated({
     totalDebtBeforePaymentUsd,
     isHistoricalPaymentView,
     isExistingPayment,
-    paymentApplyUsd,
     totals.totalUsd,
     draftAppliesToSelectedWeek,
   ]);
@@ -3506,22 +3571,9 @@ export function PaymentModalUpdated({
       return { ok: false };
     }
     }
-    if (
-      !resetOnly &&
-      paymentIntakeRequiresOverpaymentApproval({
-        openDebtUsd: totalDebtBeforePaymentUsd,
-        incomingPaymentUsd: saveTotals.totalUsd,
-        surplusDisposition: surplusDisposition ?? null,
-      })
-    ) {
-      if (!openInlineOverageModal(saveAfterOverageRef.current)) {
-        setSaveErr("זוהה תשלום יתר. יש לאשר את הטיפול בעודף לפני שמירת התשלום.");
-      }
-      return { ok: false };
-    }
     // חוק עסקי ראשון — אמצעי התשלום המתוכננים מחייבים.
     // אין העברת חוב בין אמצעים; שינוי אמצעי — רק במסך אמצעי מתוכננים.
-    // עודף אמיתי לאחר סגירת כל החוב — חלון ייעודי.
+    // עודף אמיתי לאחר סגירת כל החוב — חלון ייעודי, בלי לבטל חריגת אמצעי.
     let existingAllocations = loadedPayment.orderAllocations ?? [];
     if (isExistingPayment && existingAllocations.length === 0 && savedCapturePaymentId) {
       const freshEntry = await fetchPaymentEntryClient(savedCapturePaymentId, { forceNetwork: true });
@@ -3538,15 +3590,7 @@ export function PaymentModalUpdated({
     const saveAutoAdjustIntents =
       options?.autoAdjustIntents && options.autoAdjustIntents.length > 0
         ? options.autoAdjustIntents
-        : overpaymentDebtCloseAutoAdjustIntents({
-            orders: restoreGateOrders(ordersRef.current),
-            includedOrderIds: includedIds,
-            enteredByBucket: enteredByBucketForSave,
-            totalPaymentUsd: totalPaymentUsdForSave,
-            paymentLines: saveLines,
-            exchangeRate: rateN,
-            customerOpenDebtUsd: totalDebtBeforePaymentUsd,
-          });
+        : null;
     const resolveGateOrders = (source: PaymentIntakeOrderRow[]) =>
       resolveIntakeOrdersAfterAutoAdjustIntents({
         orders: restoreGateOrders(source),
@@ -3582,6 +3626,7 @@ export function PaymentModalUpdated({
       (methodGate.kind === "METHOD_DEVIATION" || methodGate.kind === "DEBT_TRANSFER")
     ) {
       setIntakeDevRows(liveIntakeDevRows);
+      setIntakeCorrectionPopupOpen(true);
       setSaveErr("אמצעי התשלום בפועל שונים מהחלוקה שהוגדרה. יש לעדכן את ההזמנה לפני הקליטה.");
       return { ok: false };
     }
@@ -3632,6 +3677,19 @@ export function PaymentModalUpdated({
         return { ok: false };
       }
     }
+    if (
+      !resetOnly &&
+      paymentIntakeRequiresOverpaymentApproval({
+        openDebtUsd: intakeCollectibleDebtUsd,
+        incomingPaymentUsd: saveTotals.totalUsd,
+        surplusDisposition: surplusDisposition ?? null,
+      })
+    ) {
+      if (!openInlineOverageModal(saveAfterOverageRef.current)) {
+        setSaveErr("זוהה תשלום יתר. יש לאשר את הטיפול בעודף לפני שמירת התשלום.");
+      }
+      return { ok: false };
+    }
     const { byOrderId, unallocatedUsd } = {
       byOrderId: new Map(allocDiag.allocationTargets.map((t) => [t.orderId, t.amountUsd])),
       unallocatedUsd: allocDiag.unallocatedUsd,
@@ -3681,10 +3739,10 @@ export function PaymentModalUpdated({
       deferSurplusDisposition: false,
       saveSurplusAsCredit:
         surplusDisposition === "credit" ||
-        (!surplusDisposition && (intakeCollectibleDebtUsd ?? 0) <= 0.02),
+        (!surplusDisposition && !isExistingPayment && (intakeCollectibleDebtUsd ?? 0) <= 0.02),
       surplusDisposition:
         surplusDisposition ??
-        ((intakeCollectibleDebtUsd ?? 0) <= 0.02 ? "credit" : null),
+        (!isExistingPayment && (intakeCollectibleDebtUsd ?? 0) <= 0.02 ? "credit" : null),
       autoAdjustIntents: saveAutoAdjustIntents ?? null,
       existingPaymentId: isExistingPayment ? savedCapturePaymentId : null,
     });
@@ -4061,8 +4119,8 @@ export function PaymentModalUpdated({
    * לא לפי סיכום איפוס יתרה להזמנות (שעלול להיות 0 כשיש משיכה מחוב / פער Ledger).
    */
   function buildInlineOveragePreview(): PaymentOveragePreview | null {
-    const openDebtUsd = roundMoney2(openDebtAfterPaymentPreview.currentOpenBalance);
-    const paymentUsd = roundMoney2(openDebtAfterPaymentPreview.enteredPaymentAmount);
+    const openDebtUsd = roundMoney2(intakeCollectibleDebtUsd);
+    const paymentUsd = roundMoney2(isExistingPayment ? totals.totalUsd : openDebtAfterPaymentPreview.enteredPaymentAmount);
     const openDebtIls = rateN > 0 ? roundMoney2(openDebtUsd * rateN) : 0;
     const paymentIls = rateN > 0 ? roundMoney2(paymentUsd * rateN) : 0;
     const preview = computePaymentOveragePreview({
@@ -4081,6 +4139,7 @@ export function PaymentModalUpdated({
     setPostSaveOverageMode(false);
     setPostSaveMode(null);
     setPostSavePrimaryPaymentId("");
+    setSaveErr(null);
     setOveragePreview(preview);
     setOverageModalOpen(true);
     return true;
@@ -4171,7 +4230,7 @@ export function PaymentModalUpdated({
 
   async function onSaveAndNew() {
     saveIntentRef.current = "new";
-    if ((intakeCollectibleDebtUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
+    if (!isExistingPayment && (intakeCollectibleDebtUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
       saveAfterOverageRef.current = "new";
       const creditSave = await performSave("credit");
       if (!creditSave.ok) return;
@@ -4180,7 +4239,7 @@ export function PaymentModalUpdated({
       return;
     }
     const overagePreview = buildInlineOveragePreview();
-    if (overagePreview) {
+    if (overagePreview && !hasMethodMismatchLive) {
       if (!openInlineOverageModal("new")) {
         setSaveErr("קיים תשלום יתר — לא ניתן לפתוח את חלון הטיפול. רעננו את המסך ונסו שוב.");
       }
@@ -4198,7 +4257,7 @@ export function PaymentModalUpdated({
    */
   async function onSaveAndClose() {
     saveIntentRef.current = "close";
-    if ((intakeCollectibleDebtUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
+    if (!isExistingPayment && (intakeCollectibleDebtUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
       saveAfterOverageRef.current = "close";
       const creditSave = await performSave("credit");
       if (!creditSave.ok) return;
@@ -4207,7 +4266,7 @@ export function PaymentModalUpdated({
       return;
     }
     const overagePreview = buildInlineOveragePreview();
-    if (overagePreview) {
+    if (overagePreview && !hasMethodMismatchLive) {
       if (!openInlineOverageModal("close")) {
         setSaveErr("קיים תשלום יתר — לא ניתן לפתוח את חלון הטיפול. רעננו את המסך ונסו שוב.");
       }
@@ -4314,6 +4373,7 @@ export function PaymentModalUpdated({
     setOveragePreview(null);
     setPostSaveMode(null);
     setPostSavePrimaryPaymentId("");
+    setSaveErr(null);
   }
 
   function openCustomerLedger() {
@@ -5483,12 +5543,12 @@ export function PaymentModalUpdated({
                 {showMethodControl ? (
                   <button
                     type="button"
-                    className={`payment-upd-planned-btn${methodControlRows.some((r) => r.status === "excess") ? " has-warn" : ""}${methodControlRows.some((r) => r.status === "remaining") && !hasMethodMismatchLive ? " has-remaining" : ""}`}
+                    className={`payment-upd-planned-btn${methodControlRows.some((r) => r.status === "excess") || hasMethodMismatchLive ? " has-warn" : ""}${methodControlRows.some((r) => r.status === "remaining") && !hasMethodMismatchLive ? " has-remaining" : ""}`}
                     onClick={() => setMethodControlOpen(true)}
                     disabled={captureReadOnly}
                   >
                     אמצעי תשלום מתוכננים
-                    {methodControlRows.some((r) => r.status === "excess") ? (
+                    {methodControlRows.some((r) => r.status === "excess") || hasMethodMismatchLive ? (
                       <span className="payment-upd-planned-btn__warn" title="חריגה באמצעי תשלום">
                         !
                       </span>

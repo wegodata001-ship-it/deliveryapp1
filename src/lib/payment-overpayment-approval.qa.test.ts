@@ -307,7 +307,7 @@ describe("multi-payment overpayment approval gate", () => {
     const entered = [
       { bucket: "BANK_TRANSFER" as const, label: PAYMENT_BUCKET_LABELS.BANK_TRANSFER, enteredUsd: PAY },
     ];
-    const intents = overpaymentDebtCloseAutoAdjustIntents({
+    const silentIntents = overpaymentDebtCloseAutoAdjustIntents({
       orders: [before],
       includedOrderIds: null,
       enteredByBucket: entered,
@@ -316,7 +316,16 @@ describe("multi-payment overpayment approval gate", () => {
       exchangeRate: RATE,
       customerOpenDebtUsd: DEBT,
     });
-    assert.ok(intents && intents.length > 0);
+    assert.equal(silentIntents, null);
+    const blockedBeforeAdjust = evaluatePaymentBusinessRules({
+      plannedByMethod: buildIntakeBreakdownPlan([before], null),
+      enteredByMethod: entered,
+      totalDebtUsd: DEBT,
+      totalPaymentUsd: PAY,
+      surplusDisposition: "credit",
+    });
+    assert.equal(blockedBeforeAdjust.code, "INVALID_METHODS");
+    const intents = [{ method: "BANK_TRANSFER", currency: "USD" as const, amountNative: PAY }];
     const after = resolveIntakeOrdersAfterAutoAdjustIntents({
       orders: [before],
       intents,

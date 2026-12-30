@@ -57,10 +57,7 @@ import {
   type PaymentIntentMethodAllocation,
   type PaymentIntentOrderChange,
 } from "@/lib/payment-method-payment-intent";
-import {
-  isPaymentIntentAlreadyMatchedError,
-  overpaymentDebtCloseAutoAdjustIntents,
-} from "@/lib/payment-intake-auto-adjust-save";
+import { isPaymentIntentAlreadyMatchedError } from "@/lib/payment-intake-auto-adjust-save";
 import { collectUniquePaymentLineChecks, validatePaymentCheckLines } from "@/lib/payment-checks";
 import { firstUsdCreditOrCheckLineError, USD_CREDIT_OR_CHECK_ERROR } from "@/lib/payment-method-currency-rules";
 import { prisma } from "@/lib/prisma";
@@ -126,7 +123,12 @@ import {
   type DualCurrencyMatchingResult,
   type EnteredBucketAmount,
 } from "@/lib/payment-method-matching-engine";
-import { evaluatePaymentBusinessRules } from "@/lib/payment-business-validation";
+import {
+  canTreatMethodViolationsAsPureSurplus,
+  evaluatePaymentBusinessRules,
+  paymentMethodMismatchMessage,
+  validatePaymentMethods,
+} from "@/lib/payment-business-validation";
 import {
   computePaymentOverpayment,
   paymentIntakeRequiresOverpaymentApproval,
@@ -146,6 +148,7 @@ import {
 } from "@/lib/payment-intake-order-rate-match";
 import { orderDollarRate } from "@/lib/payment-fx-difference";
 import { loadPaymentIntakeOrdersForSave } from "@/lib/payment-intake-load";
+import { restoreCollectibleDebtForExistingCapture } from "@/lib/payment-intake-preview";
 import {
   matchingBalancesNeedingPersist,
   persistMatchingBreakdownBalancesInTx,
@@ -687,6 +690,7 @@ export async function savePaymentUpdatedAction(
   const saveMatchingLines = allSaveOrdersResult.matchingLines;
   let existingCapture: ExistingCaptureForEdit | null = null;
   const existingPaymentId = form.existingPaymentId?.trim() || "";
+  const ordersBeforeExistingRestore = intakeOrdersResult.orders;
   if (existingPaymentId) {
     existingCapture = await loadExistingCaptureForEdit(existingPaymentId, cid);
     if (!existingCapture) return { ok: false, error: "התשלום לעריכה לא נמצא" };
@@ -743,25 +747,37 @@ export async function savePaymentUpdatedAction(
     (order) => selectedOrderIds == null || selectedOrderIds.has(order.id),
   );
   /** חוב SSOT של הלקוח — הזמנות שבוצעו בלבד */
-  let customerOpenDebtUsd = Number(openDebtResult.openDebtUsd.toFixed(2));
-  const selectedOrdersRemainingUsd = roundMoney2(
-    selectedIntakeOrders.reduce((sum, order) => sum + Math.max(0, Number(order.dbRemainingUsd) || 0), 0),
-  );
-  const hasOperationalStatus = selectedIntakeOrders.some((order) => Boolean((order.orderStatus ?? "").trim()));
-  const nonDebtCollectibleUsd = hasOperationalStatus
-    ? roundMoney2(
-        selectedIntakeOrders.reduce((sum, order) => {
-          if (orderStatusCountsTowardCustomerDebt(order.orderStatus)) return sum;
-          return sum + Math.max(0, Number(order.dbRemainingUsd) || 0);
-        }, 0),
+  const ssotOpenDebtUsd = Number(openDebtResult.openDebtUsd.toFixed(2));
+  const collectibleFromIntakeOrders = (ordersForDebt: typeof selectedIntakeOrders) => {
+    const selectedOrdersRemainingUsd = roundMoney2(
+      ordersForDebt.reduce((sum, order) => sum + Math.max(0, Number(order.dbRemainingUsd) || 0), 0),
+    );
+    const hasOperationalStatus = ordersForDebt.some((order) => Boolean((order.orderStatus ?? "").trim()));
+    const nonDebtCollectibleUsd = hasOperationalStatus
+      ? roundMoney2(
+          ordersForDebt.reduce((sum, order) => {
+            if (orderStatusCountsTowardCustomerDebt(order.orderStatus)) return sum;
+            return sum + Math.max(0, Number(order.dbRemainingUsd) || 0);
+          }, 0),
+        )
+      : ssotOpenDebtUsd <= 0.02
+        ? selectedOrdersRemainingUsd
+        : 0;
+    /** הקצאה נשארת פתוחה גם להזמנה פתוחה שאינה עדיין בחוב הלקוח */
+    return roundMoney2(Math.max(0, ssotOpenDebtUsd) + nonDebtCollectibleUsd);
+  };
+  const selectedOrdersBeforeRestore = existingCapture
+    ? ordersBeforeExistingRestore.filter(
+        (order) => selectedOrderIds == null || selectedOrderIds.has(order.id),
       )
-    : customerOpenDebtUsd <= 0.02
-      ? selectedOrdersRemainingUsd
-      : 0;
-  /** הקצאה נשארת פתוחה גם להזמנה פתוחה שאינה עדיין בחוב הלקוח */
-  customerOpenDebtUsd = roundMoney2(Math.max(0, customerOpenDebtUsd) + nonDebtCollectibleUsd);
+    : selectedIntakeOrders;
+  let customerOpenDebtUsd = collectibleFromIntakeOrders(selectedIntakeOrders);
   if (existingCapture) {
-    customerOpenDebtUsd = roundMoney2(customerOpenDebtUsd + existingCapture.allocatedUsd);
+    customerOpenDebtUsd = restoreCollectibleDebtForExistingCapture({
+      currentCollectibleUsd: collectibleFromIntakeOrders(selectedOrdersBeforeRestore),
+      restoredOrdersCollectibleUsd: customerOpenDebtUsd,
+      allocatedUsd: existingCapture.allocatedUsd,
+    });
   }
   let pendingAutoAdjustChanges: PaymentIntentOrderChange[] = [];
   let autoAdjustMethodAllocation: PaymentIntentMethodAllocation[] = [];
@@ -769,15 +785,7 @@ export async function savePaymentUpdatedAction(
   const autoAdjustIntents =
     form.autoAdjustIntents && form.autoAdjustIntents.length > 0
       ? form.autoAdjustIntents
-      : overpaymentDebtCloseAutoAdjustIntents({
-          orders: intakeOrdersResult.orders,
-          includedOrderIds: form.includedOrderIds,
-          enteredByBucket: enteredMethodsUsdCompat,
-          totalPaymentUsd: totals.totalUsd,
-          paymentLines: form.payments ?? [],
-          exchangeRate: rateN,
-          customerOpenDebtUsd,
-        });
+      : null;
   if (autoAdjustIntents && autoAdjustIntents.length > 0) {
     const plan = planPaymentIntentAdjustments({
       orders: intakeOrdersResult.orders,
@@ -806,7 +814,31 @@ export async function savePaymentUpdatedAction(
   const totalDebtUsd = customerOpenDebtUsd;
   const surplusDispositionForSave =
     form.surplusDisposition ??
-    (form.saveSurplusAsCredit || totalDebtUsd <= ALLOC_EPS ? "credit" : null);
+    (existingCapture
+      ? totalDebtUsd <= ALLOC_EPS
+        ? "credit"
+        : null
+      : form.saveSurplusAsCredit || totalDebtUsd <= ALLOC_EPS
+        ? "credit"
+        : null);
+  const methodViolations = validatePaymentMethods(
+    plannedMethods,
+    enteredMethodsUsdCompat,
+    ALLOC_EPS,
+  );
+  if (
+    !resetOnly &&
+    methodViolations.length > 0 &&
+    !canTreatMethodViolationsAsPureSurplus({
+      plannedByMethod: plannedMethods,
+      enteredByMethod: enteredMethodsUsdCompat,
+      totalDebtUsd,
+      totalPaymentUsd: totals.totalUsd,
+      eps: ALLOC_EPS,
+    })
+  ) {
+    return { ok: false, error: paymentMethodMismatchMessage(methodViolations) };
+  }
   if (
     !resetOnly &&
     paymentIntakeRequiresOverpaymentApproval({

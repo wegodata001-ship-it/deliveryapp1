@@ -150,6 +150,24 @@ export function collectibleDebtFromIntakeSnapshot(
   });
 }
 
+/**
+ * עריכת קליטה מחליפה את אותה קליטה אחרי שחזור החוב שהיא כבר סגרה.
+ * שחזור יתרת הזמנה לבד לא מספיק כשחוב SSOT כבר ירד בגלל התשלום השמור.
+ * מוסיפים רק את החלק מההקצאה שעדיין לא חזר דרך יתרת ההזמנות המשוחזרת.
+ */
+export function restoreCollectibleDebtForExistingCapture(input: {
+  currentCollectibleUsd: number;
+  restoredOrdersCollectibleUsd: number;
+  allocatedUsd: number;
+}): number {
+  const current = money2(Math.max(0, input.currentCollectibleUsd));
+  const restored = money2(Math.max(0, input.restoredOrdersCollectibleUsd));
+  const allocated = money2(Math.max(0, input.allocatedUsd));
+  const alreadyRestoredViaOrders = money2(Math.max(0, restored - current));
+  const missingRestore = money2(Math.max(0, allocated - alreadyRestoredViaOrders));
+  return money2(restored + missingRestore);
+}
+
 export function resolvePaymentPreviewCollectibleDebt(input: {
   customerOpenDebtUsd: number | null;
   selectedOrdersRemainingUsd: number;

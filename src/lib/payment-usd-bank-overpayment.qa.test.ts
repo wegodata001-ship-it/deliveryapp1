@@ -6,13 +6,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { classifyMethodIntakeGate } from "@/lib/cash-control-intake-breakdown";
 import { PAYMENT_BUCKET_LABELS } from "@/lib/payment-breakdown-shared";
-import {
-  overpaymentDebtCloseAutoAdjustIntents,
-  resolveIntakeOrdersAfterAutoAdjustIntents,
-} from "@/lib/payment-intake-auto-adjust-save";
+import { overpaymentDebtCloseAutoAdjustIntents } from "@/lib/payment-intake-auto-adjust-save";
 import { aggregateLivePaymentFormKpis } from "@/lib/payment-intake-live-kpi";
 import { detectSameCurrencyOverpayment } from "@/lib/payment-intake-same-currency";
-import { applyDualCurrencyMatching, methodBalanceFromBreakdownRow } from "@/lib/payment-method-matching-engine";
 import { intentsFromDraftPaymentLines, planPaymentIntentAdjustments } from "@/lib/payment-method-payment-intent";
 import {
   computePaymentOverpayment,
@@ -184,7 +180,7 @@ describe("USD bank transfer overpayment", () => {
     assert.equal(plan.overpaymentUsd, 30.4);
   });
 
-  it("TEST 08 dry-run: CASH-planned order auto-adjusts to USD bank transfer and leaves one $85 surplus", () => {
+  it("TEST 08 dry-run: CASH-planned order overpaid by USD bank transfer stays a method deviation", () => {
     const order = cashPlannedOrder(DEBT);
     const lines = [line({ id: "t8", usdAmount: 1600 })];
     const totals = calculateTotals(lines, RATE, DEFAULT_VAT_RATE);
@@ -205,46 +201,15 @@ describe("USD bank transfer overpayment", () => {
       exchangeRate: RATE,
       customerOpenDebtUsd: DEBT,
     });
-    assert.ok(intents && intents[0]?.currency === "USD" && intents[0]?.method === "BANK_TRANSFER");
-    const after = resolveIntakeOrdersAfterAutoAdjustIntents({
-      orders: [order],
-      intents,
-      exchangeRate: RATE,
-      customerOpenDebtUsd: DEBT,
-    });
-    const nextGate = classifyMethodIntakeGate({
-      orders: after,
-      includedOrderIds: null,
-      enteredByBucket: entered,
-      totalPaymentUsd: totals.totalUsd,
-    });
-    assert.equal(nextGate.kind, "SURPLUS_AFTER_CLOSURE");
-    const balances = after.flatMap((row) =>
-      row.breakdown.map((item, idx) =>
-        methodBalanceFromBreakdownRow({
-          breakdownId: `${row.id}-${idx}`,
-          orderId: row.id,
-          paymentMethod: item.method,
-          amount: Number(item.planned) || 0,
-          currency: item.currency ?? "USD",
-          paidAmount: Number(item.paid) || 0,
-          remainingAmount: Number(item.remaining) || 0,
-        }),
-      ),
+    assert.equal(intents, null);
+    assert.equal(computePaymentOverpayment(DEBT, totals.totalUsd).overpaymentUsd, 85);
+    assert.equal(
+      paymentIntakeRequiresOverpaymentApproval({
+        openDebtUsd: DEBT,
+        incomingPaymentUsd: totals.totalUsd,
+      }),
+      true,
     );
-    const matching = applyDualCurrencyMatching({
-      balances,
-      enteredByBucket: [
-        { bucket: "BANK_TRANSFER", label: PAYMENT_BUCKET_LABELS.BANK_TRANSFER, currency: "USD", entered: 1600 },
-      ],
-      orderIdsOldestFirst: [order.id],
-      rateByOrderId: new Map([[order.id, RATE]]),
-    });
-    assert.equal(matching.amountUsdByOrderId.get(order.id), 1515);
-    assert.equal(matching.surplusUsd, 85);
-    assert.equal(after[0]?.breakdown[0]?.method, "BANK_TRANSFER");
-    assert.equal(after[0]?.breakdown[0]?.currency, "USD");
-    assert.equal(after[0]?.breakdown[0]?.plannedUsd, 1515);
   });
 
   it("TEST 09: ILS bank transfer, credit, and check still compare in ILS", () => {

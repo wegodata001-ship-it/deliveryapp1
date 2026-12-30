@@ -105,14 +105,14 @@ function enteredForBucket(kpis: LivePaymentFormKpis, bucket: PaymentBucketKey): 
 function computeRowStatus(
   plannedUsd: number,
   enteredUsd: number,
-  globalOverageUsd: number,
+  treatOverageAsPureSurplus: boolean,
 ): Pick<LivePaymentMethodControlRow, "status" | "statusLabel" | "excessUsd"> {
   if (plannedUsd <= CASH_CONTROL_EPS && enteredUsd <= CASH_CONTROL_EPS) {
     return { status: "not-required", statusLabel: "לא נדרש", excessUsd: 0 };
   }
   if (enteredUsd > plannedUsd + CASH_CONTROL_EPS) {
     const excess = round2(enteredUsd - plannedUsd);
-    if (globalOverageUsd > CASH_CONTROL_EPS) {
+    if (treatOverageAsPureSurplus) {
       return { status: "surplus", statusLabel: "עודף תשלום", excessUsd: excess };
     }
     return { status: "excess", statusLabel: "חריגה מהתכנון", excessUsd: excess };
@@ -150,6 +150,17 @@ export function buildLivePaymentMethodControlRows(
   totalRemaining = round2(totalRemaining);
   const paymentTotal = round2(totalPaymentUsd ?? kpis.totalPaymentUsd ?? 0);
   const globalOverageUsd = round2(Math.max(0, paymentTotal - totalRemaining));
+  const enteredMap = new Map(
+    DISPLAY_BUCKETS.concat("OTHER").map((bucket) => [bucket, enteredForBucket(kpis, bucket)] as const),
+  );
+  const unpaidOtherPlannedMethod = plan.some((p) => {
+    if (p.remainingUsd <= CASH_CONTROL_EPS) return false;
+    return (enteredMap.get(p.bucket) ?? 0) <= CASH_CONTROL_EPS;
+  });
+  const treatOverageAsPureSurplus =
+    globalOverageUsd > CASH_CONTROL_EPS &&
+    paymentTotal >= totalRemaining - CASH_CONTROL_EPS &&
+    !unpaidOtherPlannedMethod;
   let unexplainedOverageUsd = globalOverageUsd;
 
   // מגבילים את "נותר לפי אמצעי" לסכום היתרה הכוללת של המסמך (FIFO על הסדר)
@@ -175,7 +186,11 @@ export function buildLivePaymentMethodControlRows(
     const plannedUsd = round2(effectiveRemaining.get(bucket) ?? 0);
     const enteredUsd = round2(enteredForBucket(kpis, bucket));
     const remainingUsd = round2(plannedUsd - enteredUsd);
-    let { status, statusLabel, excessUsd } = computeRowStatus(plannedUsd, enteredUsd, unexplainedOverageUsd);
+    let { status, statusLabel, excessUsd } = computeRowStatus(
+      plannedUsd,
+      enteredUsd,
+      treatOverageAsPureSurplus,
+    );
     if (status === "surplus" && excessUsd > 0) {
       unexplainedOverageUsd = round2(Math.max(0, unexplainedOverageUsd - excessUsd));
     }

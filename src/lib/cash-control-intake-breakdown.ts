@@ -169,19 +169,14 @@ export function computeIntakeSaveDeviations(params: {
 /** חריגת אמצעי תשלום שחוסמת שמירה. */
 
 /**
- * באנר «נדרש עדכון חלוקת אמצעי תשלום» בקליטת תשלום:
- * כשיש עודף תשלום (payment > debt) — excess לא מוצג; מטופל בחלון תשלום היתר בלבד.
+ * באנר «נדרש עדכון חלוקת אמצעי תשלום» בקליטת תשלום.
+ * חריגת אמצעי נשארת גלויה גם כשהתשלום יוצר עודף. עודף תשלום מטופל בחלון נפרד.
  */
 export function filterIntakeCorrectionRowsForDisplay(
   rows: IntakeSaveDeviationRow[],
-  paymentBalanceState: "debt" | "cleared" | "surplus" | "credit",
+  _paymentBalanceState: "debt" | "cleared" | "surplus" | "credit",
 ): IntakeSaveDeviationRow[] {
-  const hasPaymentSurplus = paymentBalanceState === "surplus";
-  return rows.filter((r) => {
-    if (r.rowTone !== "excess") return false;
-    if (hasPaymentSurplus) return false;
-    return true;
-  });
+  return rows.filter((r) => r.rowTone === "excess");
 }
 
 export function intakeHasMethodMismatch(rows: IntakeSaveDeviationRow[]): boolean {

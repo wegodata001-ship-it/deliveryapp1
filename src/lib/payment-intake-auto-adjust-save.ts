@@ -3,12 +3,10 @@
  * מיישמת את החלוקה המעודכנת לפני אכיפת אמצעי התשלום.
  */
 
-import { classifyMethodIntakeGate } from "@/lib/cash-control-intake-breakdown";
 import type { EnteredBucketUsd } from "@/lib/payment-breakdown-shared";
 import type { PaymentIntakeOrderRow } from "@/lib/payment-intake";
 import {
   applyIntentOrderChangesToIntakeOrders,
-  intentsFromDraftPaymentLines,
   PAYMENT_INTENT_ALREADY_MATCHED_ERROR,
   planPaymentIntentAdjustments,
   type PaymentIntentLine,
@@ -46,10 +44,10 @@ export function resolveIntakeOrdersAfterAutoAdjustIntents(params: {
 }
 
 /**
- * תשלום יתר עם חריגת אמצעי: מתאים רק את סכום סגירת החוב.
- * העודף נשאר מחוץ לחלוקת ההזמנות. תשלום חלקי עם חריגה נשאר חסום עד התאמה מפורשת.
+ * חריגת אמצעי אינה נסגרת אוטומטית כשהתשלום מכסה את החוב או יוצר עודף.
+ * התאמת אמצעים נעשית רק אחרי אישור מפורש במסך ההתאמה.
  */
-export function overpaymentDebtCloseAutoAdjustIntents(params: {
+export function overpaymentDebtCloseAutoAdjustIntents(_params: {
   orders: PaymentIntakeOrderRow[];
   includedOrderIds: string[] | null;
   enteredByBucket: EnteredBucketUsd[];
@@ -65,28 +63,5 @@ export function overpaymentDebtCloseAutoAdjustIntents(params: {
   exchangeRate?: number | null;
   customerOpenDebtUsd: number;
 }): PaymentIntentLine[] | null {
-  const gate = classifyMethodIntakeGate({
-    orders: params.orders,
-    includedOrderIds: params.includedOrderIds,
-    enteredByBucket: params.enteredByBucket,
-    totalPaymentUsd: params.totalPaymentUsd,
-  });
-  if (gate.kind !== "METHOD_DEVIATION") return null;
-  if (params.totalPaymentUsd + 0.02 < params.customerOpenDebtUsd) return null;
-  const intents = intentsFromDraftPaymentLines(params.paymentLines);
-  if (intents.length === 0) return null;
-  const after = resolveIntakeOrdersAfterAutoAdjustIntents({
-    orders: params.orders,
-    intents,
-    exchangeRate: params.exchangeRate,
-    customerOpenDebtUsd: params.customerOpenDebtUsd,
-  });
-  const nextGate = classifyMethodIntakeGate({
-    orders: after,
-    includedOrderIds: params.includedOrderIds,
-    enteredByBucket: params.enteredByBucket,
-    totalPaymentUsd: params.totalPaymentUsd,
-  });
-  if (nextGate.kind === "METHOD_DEVIATION" || nextGate.kind === "DEBT_TRANSFER") return null;
-  return intents;
+  return null;
 }

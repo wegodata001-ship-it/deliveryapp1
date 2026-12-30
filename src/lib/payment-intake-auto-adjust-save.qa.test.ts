@@ -252,7 +252,7 @@ describe("auto-adjust save validation", () => {
     assert.equal(realMismatch.kind, "METHOD_DEVIATION");
   });
 
-  it("check ILS overpayment against a bank order auto-adjusts only the debt close", () => {
+  it("check ILS overpayment against a bank order stays a method deviation until explicit adjust", () => {
     const before = [order("o1", 149.55, "BANK_TRANSFER")];
     const entered = [{ bucket: "CHECK" as const, label: "צ׳קים", enteredUsd: 169.49 }];
     const staleGate = classifyMethodIntakeGate({
@@ -278,22 +278,15 @@ describe("auto-adjust save validation", () => {
       exchangeRate: RATE,
       customerOpenDebtUsd: 149.55,
     });
-    assert.ok(intents && intents.length > 0);
-    const after = resolveIntakeOrdersAfterAutoAdjustIntents({
-      orders: before,
-      intents,
-      exchangeRate: RATE,
-      customerOpenDebtUsd: 149.55,
-    });
-    assert.equal(after[0]?.breakdown.find((row) => row.method === "CHECK")?.method, "CHECK");
-    assert.equal(after[0]?.breakdown.some((row) => row.method === "BANK_TRANSFER" && row.remainingUsd > 0.02), false);
-    const gate = classifyMethodIntakeGate({
-      orders: after,
-      includedOrderIds: null,
-      enteredByBucket: entered,
+    assert.equal(intents, null);
+    const blocked = evaluatePaymentBusinessRules({
+      plannedByMethod: buildIntakeBreakdownPlan(before, null),
+      enteredByMethod: entered,
+      totalDebtUsd: 149.55,
       totalPaymentUsd: 169.49,
+      surplusDisposition: "credit",
     });
-    assert.equal(gate.kind, "SURPLUS_AFTER_CLOSURE");
+    assert.equal(blocked.code, "INVALID_METHODS");
   });
 
   it("partial cash payment against a bank order still requires an explicit auto-adjust", () => {
