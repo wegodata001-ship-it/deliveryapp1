@@ -66,7 +66,9 @@ describe("Post-save payment intake outcome", () => {
 
   it("overpayment stays blocked until surplus disposition is approved", () => {
     const d = evaluatePaymentBusinessRules({
-      plannedByMethod: [],
+      plannedByMethod: [
+        { bucket: "CASH" as const, label: "מזומן", plannedUsd: 52.72, remainingUsd: 52.72 },
+      ],
       enteredByMethod: [{ bucket: "CASH", label: "מזומן", enteredUsd: 60 }],
       totalDebtUsd: 52.72,
       totalPaymentUsd: 60,

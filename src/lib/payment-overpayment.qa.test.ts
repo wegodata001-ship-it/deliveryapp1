@@ -156,7 +156,14 @@ describe("P1 Overpayment — composite payments (method gate + business rules)",
 
   it("Backend blocks save without surplusDisposition when overpayment exists", () => {
     const decision = evaluatePaymentBusinessRules({
-      plannedByMethod: [],
+      plannedByMethod: [
+        {
+          bucket: "CASH" as const,
+          label: PAYMENT_BUCKET_LABELS.CASH,
+          plannedUsd: 100,
+          remainingUsd: 100,
+        },
+      ],
       enteredByMethod: [
         { bucket: "CASH", label: PAYMENT_BUCKET_LABELS.CASH, enteredUsd: 110 },
       ],
@@ -168,7 +175,14 @@ describe("P1 Overpayment — composite payments (method gate + business rules)",
     assert.equal(decision.ok, false);
 
     const withDisposition = evaluatePaymentBusinessRules({
-      plannedByMethod: [],
+      plannedByMethod: [
+        {
+          bucket: "CASH" as const,
+          label: PAYMENT_BUCKET_LABELS.CASH,
+          plannedUsd: 100,
+          remainingUsd: 100,
+        },
+      ],
       enteredByMethod: [
         { bucket: "CASH", label: PAYMENT_BUCKET_LABELS.CASH, enteredUsd: 110 },
       ],

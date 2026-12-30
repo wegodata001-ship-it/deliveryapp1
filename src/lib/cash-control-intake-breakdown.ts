@@ -17,6 +17,16 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+function orderBreakdownRemainingUsd(order: PaymentIntakeOrderRow): number {
+  return round2(
+    order.breakdown.reduce((sum, row) => sum + Math.max(0, Number(row.remainingUsd) || 0), 0),
+  );
+}
+
+function orderMethodDebtUsd(order: PaymentIntakeOrderRow): number {
+  return round2(Math.max(Number(order.dbRemainingUsd) || 0, orderBreakdownRemainingUsd(order)));
+}
+
 export function buildIntakeBreakdownPlan(
   orders: PaymentIntakeOrderRow[],
   includedOrderIds: string[] | null,
@@ -25,7 +35,7 @@ export function buildIntakeBreakdownPlan(
   const payable = orders.filter(
     (o) =>
       o.breakdown.length > 0 &&
-      Number(o.dbRemainingUsd) > CASH_CONTROL_EPS &&
+      orderMethodDebtUsd(o) > CASH_CONTROL_EPS &&
       (!idSet || idSet.has(o.id)),
   );
   const planByBucket = new Map<PaymentBucketKey, PlannedBucketUsd>();
@@ -64,6 +74,20 @@ function fmtSignedUsd(n: number): string {
   return r > 0 ? `+${fmtUsd(r)}` : `-${fmtUsd(Math.abs(r))}`;
 }
 
+function enteredMethodsArePlanned(
+  openPlan: PlannedBucketUsd[],
+  enteredByBucket: EnteredBucketUsd[],
+  eps: number,
+): boolean {
+  const planMap = new Map(openPlan.map((p) => [p.bucket, p] as const));
+  for (const entered of enteredByBucket) {
+    if (entered.enteredUsd <= eps) continue;
+    const plan = planMap.get(entered.bucket);
+    if (!plan || plan.plannedUsd <= eps) return false;
+  }
+  return true;
+}
+
 function canTreatViolationsAsPureSurplus(params: {
   openPlan: PlannedBucketUsd[];
   enteredByBucket: EnteredBucketUsd[];
@@ -72,8 +96,18 @@ function canTreatViolationsAsPureSurplus(params: {
   surplusUsd: number;
   eps: number;
 }): boolean {
+  const openPlannedUsd = params.openPlan.reduce(
+    (sum, row) => sum + Math.max(0, row.remainingUsd),
+    0,
+  );
+  // אין חוב פתוח ואין אמצעי מתוכנן פתוח — הקליטה נשמרת כיתרת זכות.
+  if (params.totalDebtUsd <= params.eps && openPlannedUsd <= params.eps) {
+    return params.totalPaymentUsd > params.eps;
+  }
   const coversAllDebt = params.totalPaymentUsd >= params.totalDebtUsd - params.eps;
   if (!coversAllDebt || params.surplusUsd <= params.eps) return false;
+  // עודף על אמצעי מתוכנן בלבד. אמצעי שלא תוכנן נשאר חריגה גם כשהלקוח ביתרת זכות.
+  if (!enteredMethodsArePlanned(params.openPlan, params.enteredByBucket, params.eps)) return false;
   const enteredMap = new Map(params.enteredByBucket.map((e) => [e.bucket, e.enteredUsd] as const));
   const openUnpaidOtherMethod = params.openPlan.some((p) => {
     if (p.remainingUsd <= params.eps) return false;
@@ -104,17 +138,21 @@ export function computeIntakeSaveDeviations(params: {
   const methodViolations = enforceBreakdownAgainstEntered(methodPlan, enteredByBucket);
 
   let totalRemaining = 0;
+  let methodDebtUsd = 0;
   for (const o of includedOrders) {
     totalRemaining += Math.max(0, Number(o.dbRemainingUsd) || 0);
+    methodDebtUsd += orderMethodDebtUsd(o);
   }
   totalRemaining = round2(totalRemaining);
+  methodDebtUsd = round2(methodDebtUsd);
   const globalOverageUsd = round2(Math.max(0, totalPaymentUsd - totalRemaining));
+  const methodSurplusUsd = round2(Math.max(0, totalPaymentUsd - methodDebtUsd));
   const pureSurplusOverMethodPlan = canTreatViolationsAsPureSurplus({
     openPlan: methodPlan,
     enteredByBucket,
-    totalDebtUsd: totalRemaining,
+    totalDebtUsd: methodDebtUsd,
     totalPaymentUsd,
-    surplusUsd: globalOverageUsd,
+    surplusUsd: methodSurplusUsd,
     eps: CASH_CONTROL_EPS,
   });
 
@@ -556,7 +594,7 @@ export function classifyMethodIntakeGate(params: {
   const idSet = params.includedOrderIds ? new Set(params.includedOrderIds) : null;
   for (const o of params.orders) {
     if (idSet && !idSet.has(o.id)) continue;
-    totalDebtUsd += Math.max(0, Number(o.dbRemainingUsd) || 0);
+    totalDebtUsd += orderMethodDebtUsd(o);
   }
   totalDebtUsd = round2(totalDebtUsd);
   const totalPaymentUsd = round2(Math.max(0, params.totalPaymentUsd));

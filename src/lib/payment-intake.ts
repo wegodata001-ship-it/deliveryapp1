@@ -386,10 +386,14 @@ export function applyDebtWithdrawalToIntakeOrders(
   const after = applyDebtWithdrawalFifoToRemainders(afterWithdrawal, creditToApply);
   return orders.map((order, i) => {
     const nextRemaining = after[i] ?? 0;
-    if (Math.abs(nextRemaining - (before[i] ?? 0)) <= ALLOC_EPS) return order;
+    const methodRemaining = afterWithdrawal[i] ?? 0;
+    const remainingChanged = Math.abs(nextRemaining - (before[i] ?? 0)) > ALLOC_EPS;
+    const methodChanged = Math.abs(methodRemaining - (before[i] ?? 0)) > ALLOC_EPS;
+    if (!remainingChanged && !methodChanged) return order;
     const total = Number(order.totalAmountUsd) || 0;
     const paid = Number(order.dbPaidUsd) || 0;
-    const breakdown = reconcileOrderBreakdownWithLedger(order.breakdown, nextRemaining);
+    // זכות לקוח מקטינה יתרה לגבייה, אבל לא מוחקת אמצעים מתוכננים שעדיין פתוחים בספרים.
+    const breakdown = reconcileOrderBreakdownWithLedger(order.breakdown, methodRemaining);
     return {
       ...order,
       dbRemainingUsd: nextRemaining.toFixed(2),

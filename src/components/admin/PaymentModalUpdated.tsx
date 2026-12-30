@@ -4133,6 +4133,12 @@ export function PaymentModalUpdated({
   }
 
   function openInlineOverageModal(mode: "new" | "close" | null = null): boolean {
+    if (hasMethodMismatchLive) {
+      setIntakeDevRows(liveIntakeDevRows);
+      setIntakeCorrectionPopupOpen(true);
+      setSaveErr("אמצעי התשלום בפועל שונים מהחלוקה שהוגדרה. יש לעדכן את ההזמנה לפני הקליטה.");
+      return false;
+    }
     const preview = buildInlineOveragePreview();
     if (!preview) return false;
     saveAfterOverageRef.current = mode;
@@ -4285,6 +4291,14 @@ export function PaymentModalUpdated({
       return;
     }
     if (!customer || saveBusy || overageConfirmInFlightRef.current) return;
+    if (hasMethodMismatchLive) {
+      setOverageModalOpen(false);
+      setOveragePreview(null);
+      setIntakeDevRows(liveIntakeDevRows);
+      setIntakeCorrectionPopupOpen(true);
+      setSaveErr("אמצעי התשלום בפועל שונים מהחלוקה שהוגדרה. יש לעדכן את ההזמנה לפני הקליטה.");
+      return;
+    }
     overageConfirmInFlightRef.current = true;
     try {
       const mode = saveAfterOverageRef.current;

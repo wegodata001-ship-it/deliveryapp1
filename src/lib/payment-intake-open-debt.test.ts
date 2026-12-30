@@ -97,6 +97,16 @@ describe("customer 105 leftover vs debt withdrawal", () => {
     );
   });
 
+  it("customer credit reduces collectible remaining without clearing unpaid planned methods", () => {
+    const orders = applyDebtWithdrawalToIntakeOrders(
+      [row({ id: "credit-open", dbRemainingUsd: "200.00" })],
+      0,
+      500,
+    );
+    assert.equal(orders[0]?.dbRemainingUsd, "0.00");
+    assert.equal(orders[0]?.breakdown[0]?.remainingUsd, 200);
+  });
+
   it("intake rows and auto-adjust use the same $0 after withdrawal FIFO", () => {
     const orders = applyDebtWithdrawalToIntakeOrders(
       [

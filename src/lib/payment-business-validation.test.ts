@@ -112,7 +112,7 @@ describe("Business validation — אמצעי תשלום מתוכננים", () =>
 
   it("מבקש בחירת יעד לעודף", () => {
     const decision = evaluatePaymentBusinessRules({
-      plannedByMethod: [],
+      plannedByMethod: planned,
       enteredByMethod: entered(300, 200),
       totalDebtUsd: 400,
       totalPaymentUsd: 500,

@@ -45,6 +45,7 @@ import {
 import { loadPaymentIntakeOrdersForCustomer } from "@/lib/payment-intake-load";
 import { buildIntakeBreakdownPlan } from "@/lib/cash-control-intake-breakdown";
 import {
+  canTreatMethodViolationsAsPureSurplus,
   classifySettlementIntent,
   paymentMethodMismatchMessage,
   validatePaymentMethods,
@@ -149,7 +150,24 @@ export async function executePaymentIntake(params: {
     enteredUsd,
   }));
   const methodViolations = validatePaymentMethods(plannedMethods, enteredMethods, INTAKE_EPS);
-  if (methodViolations.length > 0) {
+  const rebuildDebtUsd = roundMoney2(
+    intakeOrdersResult.orders
+      .filter((order) => input.selectedOrderIds == null || input.selectedOrderIds.includes(order.id))
+      .reduce((sum, order) => sum + Math.max(0, Number(order.dbRemainingUsd) || 0), 0),
+  );
+  const rebuildPaymentUsd = roundMoney2(
+    enteredMethods.reduce((sum, row) => sum + Math.max(0, row.enteredUsd), 0),
+  );
+  if (
+    methodViolations.length > 0 &&
+    !canTreatMethodViolationsAsPureSurplus({
+      plannedByMethod: plannedMethods,
+      enteredByMethod: enteredMethods,
+      totalDebtUsd: rebuildDebtUsd,
+      totalPaymentUsd: rebuildPaymentUsd,
+      eps: INTAKE_EPS,
+    })
+  ) {
     return { ok: false, error: paymentMethodMismatchMessage(methodViolations) };
   }
 

@@ -143,6 +143,41 @@ function snapshot(planned: PaymentBucketKey, paid: PaymentBucketKey, amount: num
   return { deviations, visible, gate, control, server, over, net };
 }
 
+function snapshotUnplanned(unplanned: PaymentIntakeOrderRow, amount: number) {
+  const orders = [unplanned];
+  const enteredByBucket = entered("CASH", amount);
+  const deviations = computeIntakeSaveDeviations({
+    orders,
+    includedOrderIds: null,
+    enteredByBucket,
+    formRateN: RATE,
+    totalPaymentUsd: amount,
+  });
+  const over = computePaymentOverpayment(DEBT, amount);
+  const state = over.hasOverpayment ? "surplus" : amount + 0.02 < DEBT ? "debt" : "cleared";
+  const visible = filterIntakeCorrectionRowsForDisplay(deviations, state);
+  const gate = classifyMethodIntakeGate({
+    orders,
+    includedOrderIds: null,
+    enteredByBucket,
+    totalPaymentUsd: amount,
+  });
+  const server = evaluatePaymentBusinessRules({
+    plannedByMethod: buildIntakeBreakdownPlan(orders, null),
+    enteredByMethod: enteredByBucket,
+    totalDebtUsd: DEBT,
+    totalPaymentUsd: amount,
+    surplusDisposition: over.hasOverpayment ? "credit" : null,
+    deferShortageResolution: true,
+  });
+  const net = projectCustomerNetBalanceUsd({
+    openDebtUsd: DEBT,
+    availableCreditUsd: 0,
+    applyUsd: amount,
+  });
+  return { deviations, visible, gate, server, over, net };
+}
+
 describe("overpayment keeps planned-method deviation", () => {
   it("preview remaining $0 does not drop the open order from method validation", () => {
     const live = order("BANK_TRANSFER");
@@ -256,7 +291,81 @@ describe("overpayment keeps planned-method deviation", () => {
     const surplusIdx = save.indexOf("paymentIntakeRequiresOverpaymentApproval");
     assert.ok(methodIdx > 0 && surplusIdx > methodIdx);
     const openOverage = modal.slice(modal.indexOf("function openInlineOverageModal"));
-    assert.match(openOverage.slice(0, 500), /setSaveErr\(null\)/);
+    assert.match(openOverage.slice(0, 700), /hasMethodMismatchLive/);
+    assert.match(openOverage.slice(0, 700), /setSaveErr\(null\)/);
+    assert.match(modal, /if \(hasMethodMismatchLive\) \{\s*setOverageModalOpen\(false\)/);
+  });
+
+  it("unplanned overpayment stays blocked until auto-adjust, including credit surplus", () => {
+    const unplanned: PaymentIntakeOrderRow = {
+      ...order("BANK_TRANSFER"),
+      id: "ov-no-plan",
+      orderNumber: "TR-155-NOPLAN",
+      breakdown: [],
+    };
+    const partial = snapshotUnplanned(unplanned, PARTIAL);
+    assert.equal(partial.gate.kind, "METHOD_DEVIATION");
+    assert.equal(partial.visible.length > 0, true);
+    assert.equal(partial.server.code, "INVALID_METHODS");
+
+    const over = snapshotUnplanned(unplanned, OVER);
+    assert.equal(over.over.hasOverpayment, true);
+    assert.equal(formatCustomerNetBalanceUsd(over.net), "+$188.00");
+    assert.equal(over.gate.kind, "METHOD_DEVIATION");
+    assert.equal(intakeHasMethodMismatch(over.deviations), true);
+    assert.equal(over.visible.length > 0, true);
+    assert.equal(over.server.code, "INVALID_METHODS");
+    assert.equal(
+      paymentIntakeRequiresOverpaymentApproval({ openDebtUsd: DEBT, incomingPaymentUsd: OVER }),
+      true,
+    );
+  });
+
+  it("customer credit does not hide unpaid planned methods or allow save without matching", () => {
+    const creditCovered: PaymentIntakeOrderRow = {
+      ...order("BANK_TRANSFER"),
+      dbRemainingUsd: "0.00",
+      status: "paid",
+    };
+    const cashOver = snapshotUnplanned(creditCovered, OVER);
+    assert.equal(cashOver.gate.kind, "METHOD_DEVIATION");
+    assert.equal(intakeHasMethodMismatch(cashOver.deviations), true);
+    assert.equal(cashOver.visible.length > 0, true);
+    assert.equal(cashOver.server.code, "INVALID_METHODS");
+
+    const server = evaluatePaymentBusinessRules({
+      plannedByMethod: [
+        {
+          bucket: "BANK_TRANSFER",
+          label: PAYMENT_BUCKET_LABELS.BANK_TRANSFER,
+          plannedUsd: DEBT,
+          remainingUsd: DEBT,
+        },
+      ],
+      enteredByMethod: entered("CASH", OVER),
+      totalDebtUsd: 0,
+      totalPaymentUsd: OVER,
+      surplusDisposition: "credit",
+    });
+    assert.equal(server.code, "INVALID_METHODS");
+  });
+
+  it("customer credit with no open debt does not require method matching", () => {
+    const gate = classifyMethodIntakeGate({
+      orders: [],
+      includedOrderIds: null,
+      enteredByBucket: entered("CASH", 500),
+      totalPaymentUsd: 500,
+    });
+    assert.equal(gate.kind, "SURPLUS_AFTER_CLOSURE");
+    const server = evaluatePaymentBusinessRules({
+      plannedByMethod: [],
+      enteredByMethod: entered("CASH", 500),
+      totalDebtUsd: 0,
+      totalPaymentUsd: 500,
+      surplusDisposition: "credit",
+    });
+    assert.equal(server.code, "READY");
   });
 
   it("editing a saved capture restores closed debt and still requires surplus approval", () => {

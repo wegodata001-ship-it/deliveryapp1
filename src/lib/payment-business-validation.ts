@@ -160,14 +160,13 @@ export function validatePaymentMethods(
   enteredRows: EnteredBucketUsd[],
   eps: number,
 ): PaymentMethodViolation[] {
-  // מסמכים ישנים ללא תכנון מפורט נשארים ניתנים לקליטה.
-  if (plannedRows.length === 0) return [];
   // אכיפה מול יתרות פתוחות בלבד — אמצעי נעול (remaining=0) אינו מקבל תשלום אוטומטי.
   const openRows = plannedRows
     .filter((p) => p.remainingUsd > eps)
     .map((p) => ({ ...p, plannedUsd: p.remainingUsd }));
   if (openRows.length === 0) {
     // אין אמצעים פתוחים — כל הזנה תיחשב חריגה (אלא אם אין הזנה).
+    // גם הזמנה בלי תכנון מפורט נחסמת עד התאמה; יתרת זכות בלי חוב נבדקת בנפרד.
     return enforceBreakdownAgainstEntered(
       plannedRows.map((p) => ({ ...p, remainingUsd: 0, plannedUsd: 0 })),
       enteredRows,
@@ -231,12 +230,25 @@ export function canTreatMethodViolationsAsPureSurplus(params: {
   eps?: number;
 }): boolean {
   const eps = params.eps ?? PAYMENT_BUSINESS_EPS;
+  const plannedOpenUsd = params.plannedByMethod.reduce(
+    (sum, row) => sum + Math.max(0, row.remainingUsd),
+    0,
+  );
+  // אין חוב פתוח ואין אמצעי מתוכנן פתוח — הקליטה נשמרת כיתרת זכות.
+  if (params.totalDebtUsd <= eps && plannedOpenUsd <= eps) return params.totalPaymentUsd > eps;
   const surplusUsd = roundMoney2(Math.max(0, params.totalPaymentUsd - params.totalDebtUsd));
   if (params.totalPaymentUsd < params.totalDebtUsd - eps || surplusUsd <= eps) return false;
   const enteredMap = new Map(
     params.enteredByMethod.map((e) => [e.bucket, e.enteredUsd] as const),
   );
-  const openUnpaidOtherMethod = params.plannedByMethod.some((p) => {
+  const plannedOpen = params.plannedByMethod.filter((p) => p.remainingUsd > eps);
+  const hasUnplannedEntered = params.enteredByMethod.some((entered) => {
+    if (entered.enteredUsd <= eps) return false;
+    const plan = plannedOpen.find((p) => p.bucket === entered.bucket);
+    return !plan || plan.remainingUsd <= eps;
+  });
+  if (hasUnplannedEntered) return false;
+  const openUnpaidOtherMethod = plannedOpen.some((p) => {
     if (p.remainingUsd <= eps) return false;
     return (enteredMap.get(p.bucket) ?? 0) <= eps;
   });

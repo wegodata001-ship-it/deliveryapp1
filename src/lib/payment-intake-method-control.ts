@@ -48,7 +48,11 @@ function buildBucketTargets(
   const byBucket = new Map<PaymentBucketKey, Map<string, LivePaymentMethodControlTarget>>();
   for (const o of orders) {
     if (idSet && !idSet.has(o.id)) continue;
-    if (Number(o.dbRemainingUsd) <= CASH_CONTROL_EPS) continue;
+    const breakdownRemainingUsd = o.breakdown.reduce(
+      (sum, row) => sum + Math.max(0, Number(row.remainingUsd) || 0),
+      0,
+    );
+    if (Number(o.dbRemainingUsd) <= CASH_CONTROL_EPS && breakdownRemainingUsd <= CASH_CONTROL_EPS) continue;
     if (o.breakdown.length === 0) continue;
     const orderNumber = o.orderNumber?.trim() || o.id.slice(0, 8);
     for (const b of o.breakdown) {
@@ -145,7 +149,11 @@ export function buildLivePaymentMethodControlRows(
   let totalRemaining = 0;
   for (const o of orders) {
     if (idSet && !idSet.has(o.id)) continue;
-    totalRemaining += Math.max(0, Number(o.dbRemainingUsd) || 0);
+    const breakdownRemainingUsd = o.breakdown.reduce(
+      (sum, row) => sum + Math.max(0, Number(row.remainingUsd) || 0),
+      0,
+    );
+    totalRemaining += Math.max(Number(o.dbRemainingUsd) || 0, breakdownRemainingUsd);
   }
   totalRemaining = round2(totalRemaining);
   const paymentTotal = round2(totalPaymentUsd ?? kpis.totalPaymentUsd ?? 0);
@@ -273,7 +281,8 @@ export function buildLivePaymentMethodControlDetailRows(
     .filter(
       (o) =>
         o.breakdown.length > 0 &&
-        Number(o.dbRemainingUsd) > CASH_CONTROL_EPS &&
+        (Number(o.dbRemainingUsd) > CASH_CONTROL_EPS ||
+          o.breakdown.some((row) => Number(row.remainingUsd) > CASH_CONTROL_EPS)) &&
         (!idSet || idSet.has(o.id)),
     )
     .slice()
