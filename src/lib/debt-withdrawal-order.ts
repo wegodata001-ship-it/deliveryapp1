@@ -45,13 +45,27 @@ export function orderCustomerCreditUsd(o: OrderMoneyUsdFields): number {
   return Math.max(0, orderUsdTotalValue(o));
 }
 
-/** לתצוגה: שלילי למשיכה מחוב, חיובי להזמנה רגילה. */
+/**
+ * סכום חתום לסיכום הזמנות, כולל עמלה.
+ * משיכה מחוב: אם הסכום כבר שלילי — נספר פעם אחת; אחרת מופחת פעם אחת.
+ */
 export function orderDisplayUsdSigned(o: OrderMoneyUsdFields): number {
   if (isDebtWithdrawalOrderStatus(o.status)) {
+    const total = orderUsdTotalValue(o);
+    if (total < 0) return total;
+    if (total > 0) return -total;
+    const applied = o.debtWithdrawalUsd != null ? Number(o.debtWithdrawalUsd) : 0;
+    if (Number.isFinite(applied) && applied < 0) return applied;
     const credit = orderCustomerCreditUsd(o);
     return credit > 0 ? -credit : 0;
   }
   return orderUsdTotalValue(o);
+}
+
+/** סכום נטו לחתך פעיל: מבוטלת לא נכללת; משיכה מחוב מופחתת גם כשהיא הושלם. */
+export function orderActiveNetUsd(o: OrderMoneyUsdFields): number {
+  if ((o.status ?? "").trim() === OS.CANCELLED) return 0;
+  return orderDisplayUsdSigned(o);
 }
 
 export function formatSignedUsdDisplay(signed: number): string {

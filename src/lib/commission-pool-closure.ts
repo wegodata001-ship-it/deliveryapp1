@@ -9,6 +9,7 @@ import { COMMISSION_POOL_DEBIT_USER_CHOICE } from "@/lib/customer-commission-bal
 import { COMMISSION_DEBT_CLOSURE_LEDGER_LABEL } from "@/lib/commission-debt-closure";
 import { buildPaymentAdjustmentFeeCreateData } from "@/lib/payment-adjustment-fee";
 import { normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
+import { assertOrdersNotOperationCompleted } from "@/lib/order-completion";
 import { PAYMENT_RECORD_STATUS_ACTIVE } from "@/lib/payment-record-status-shared";
 
 export type CommissionPoolClosureInput = {
@@ -43,6 +44,7 @@ export async function applyCommissionPoolDebtClosureInTx(
   if (resetUsd.lte(new Prisma.Decimal("0.01"))) {
     throw new Error("סכום איפוס מעמלה לא תקין");
   }
+  await assertOrdersNotOperationCompleted([input.orderId]);
 
   const ctx = input.paymentCaptureContext;
   let capturePaymentId = ctx?.paymentId?.trim() || null;

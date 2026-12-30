@@ -68,6 +68,10 @@ export function activityActionLabelHe(actionType: string): string {
       return "ביטול תשלום";
     case "OrderCancelled":
       return "ביטול הזמנה";
+    case "ORDER_OPERATION_COMPLETED":
+      return "סימון הזמנה כהושלמה ונעילת עריכה";
+    case "ORDER_OPERATION_REOPENED":
+      return "הסרת סימון הושלם ופתיחת עריכה";
     case "PaymentRestored":
       return "שחזור תשלום";
     case "INVOICE_CANCEL_REQUEST_CREATED":
@@ -108,7 +112,7 @@ export function activityActionLabelHe(actionType: string): string {
 }
 
 export type RecordActivityAuditInput = {
-  userId: string;
+  userId: string | null;
   actionType: string;
   entityType: string;
   entityId?: string | null;

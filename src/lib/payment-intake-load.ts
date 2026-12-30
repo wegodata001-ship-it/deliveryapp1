@@ -52,8 +52,6 @@ const INTAKE_ORDER_CORE_SELECT = {
   exchangeRate: true,
   usdRateUsed: true,
   snapshotFinalDollarRate: true,
-  rateSplitRootOrderId: true,
-  rateSplitSequence: true,
   totalIlsWithVat: true,
   totalIls: true,
   sourceCountry: true,
@@ -97,8 +95,6 @@ type RawIntakeOrderRow = {
   exchangeRate: unknown;
   usdRateUsed: unknown;
   snapshotFinalDollarRate: unknown;
-  rateSplitRootOrderId: string | null;
-  rateSplitSequence: number | null;
   totalIlsWithVat: unknown;
   totalIls: unknown;
   sourceCountry: IntakeOrderCore["sourceCountry"];
@@ -130,7 +126,7 @@ async function loadIntakeOrdersWithBreakdown(params: {
     prisma.$queryRaw<RawIntakeOrderRow[]>`
       SELECT o.id, o."orderNumber", o."orderDate", o."weekCode", o."amountUsd", o."commissionUsd",
              o."totalUsd", o."exchangeRate", o.usd_rate_used AS "usdRateUsed",
-             o."snapshotFinalDollarRate", o."rateSplitRootOrderId", o."rateSplitSequence",
+             o."snapshotFinalDollarRate",
              o."totalIlsWithVat", o."totalIls", o."sourceCountry", o.status, o."paymentMethod",
              o."createdAt"
       FROM "Order" o
@@ -179,8 +175,6 @@ async function loadIntakeOrdersWithBreakdown(params: {
     exchangeRate: asDecimal(order.exchangeRate),
     usdRateUsed: asDecimal(order.usdRateUsed),
     snapshotFinalDollarRate: asDecimal(order.snapshotFinalDollarRate),
-    rateSplitRootOrderId: order.rateSplitRootOrderId,
-    rateSplitSequence: order.rateSplitSequence,
     totalIlsWithVat: asDecimal(order.totalIlsWithVat),
     totalIls: asDecimal(order.totalIls),
     sourceCountry: order.sourceCountry,
@@ -386,8 +380,6 @@ function mapOrderToIntakeRow(
     dateYmd: o.orderDate ? formatLocalYmd(new Date(o.orderDate)) : "—",
     week: o.weekCode?.trim() || null,
     rate: rateN > 0 ? rateN.toFixed(4) : "—",
-    rateSplitRootOrderId: o.rateSplitRootOrderId,
-    rateSplitSequence: o.rateSplitSequence,
     amountUsd: deal.toFixed(2),
     commissionUsd: com.toFixed(2),
     totalIls: ilsDec.toFixed(2),
@@ -833,10 +825,14 @@ export async function loadPaymentIntakeBalancesForCustomer(
     "@/lib/customer-account-balances"
   );
 
-  const { currentCustomerFinancialScopeForWorkCountry } = await import("@/lib/customer-financial-scope");
+  const { paymentIntakeWeekFinancialScope } = await import("@/lib/customer-financial-scope");
+  const { orderSourceCountryFromWorkCountry } = await import("@/lib/work-country");
   const accounts = await getCustomerAccountBalances(
     cid,
-    currentCustomerFinancialScopeForWorkCountry(paymentWorkCountry),
+    paymentIntakeWeekFinancialScope({
+      selectedWeekCode: params.weekCodeForOpenBalances,
+      sourceCountry: orderSourceCountryFromWorkCountry(paymentWorkCountry),
+    }),
   );
   const financial = financialStateFromAccounts(accounts);
   const internalSignedUsd = Number(

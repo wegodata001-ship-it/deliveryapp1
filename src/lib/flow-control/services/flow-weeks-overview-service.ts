@@ -13,7 +13,8 @@ import { allCashControlChannels } from "@/lib/cash-control-channel";
 import { formatAhWeekLabel } from "@/lib/weeks/ah-week";
 import { CASH_WEEK_FLOW_LINE_IDS } from "@/lib/cash-control-week-flow";
 import { groupByActivePayments } from "@/lib/payment-record-status";
-import { computeOrderLedgerView, resolveOrderTotalUsd } from "@/lib/order-remaining-debt";
+import { computeOrderLedgerView } from "@/lib/order-remaining-debt";
+import { orderActiveNetUsd } from "@/lib/debt-withdrawal-order";
 import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
 import { summarizeCustomerBooks } from "@/lib/flow-control/customer-books-display";
 import { OrderStatus as OS } from "@prisma/client";
@@ -38,6 +39,7 @@ type OverviewOrderRow = {
   totalUsd: unknown;
   amountUsd: unknown;
   commissionUsd: unknown;
+  debtWithdrawalUsd: unknown;
   status: string;
   weekCode: string | null;
 };
@@ -64,6 +66,7 @@ async function loadOneWeekOverview(
         totalUsd: true,
         amountUsd: true,
         commissionUsd: true,
+        debtWithdrawalUsd: true,
         status: true,
         weekCode: true,
       },
@@ -106,12 +109,7 @@ async function loadOneWeekOverview(
   let collectibleAfterFifoUsd = 0;
   const signedDebts: number[] = [];
   for (const o of orderRows) {
-    const orderTotal = resolveOrderTotalUsd({
-      totalUsd: o.totalUsd,
-      amountUsd: o.amountUsd,
-      commissionUsd: o.commissionUsd,
-    });
-    totalOrdersUsd += orderTotal;
+    totalOrdersUsd += orderActiveNetUsd(o);
     if (o.status === OS.DEBT_WITHDRAWAL) continue;
     const ledger = computeOrderLedgerView({
       orderId: o.id,
@@ -220,6 +218,7 @@ export async function loadFlowWeeksOverview(
         totalUsd: true,
         amountUsd: true,
         commissionUsd: true,
+        debtWithdrawalUsd: true,
         status: true,
         weekCode: true,
       },

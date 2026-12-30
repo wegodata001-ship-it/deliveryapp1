@@ -217,7 +217,7 @@ export function buildOrdersExportWhereFromPreset(
 
   switch (preset) {
     case "all":
-      return baseDate;
+      return { ...baseDate, status: { not: OS.CANCELLED } };
     case "open":
       return { ...baseDate, status: OS.OPEN };
     case "completed":
@@ -226,7 +226,7 @@ export function buildOrdersExportWhereFromPreset(
       return { ...baseDate, status: OS.CANCELLED };
     case "current_week": {
       const weekCode = getWeekCodeForLocalDate(new Date());
-      return { deletedAt: null, weekCode };
+      return { deletedAt: null, weekCode, status: { not: OS.CANCELLED } };
     }
     default:
       return baseDate;

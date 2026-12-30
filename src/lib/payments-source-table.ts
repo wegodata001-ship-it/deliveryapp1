@@ -14,7 +14,21 @@ import {
 } from "@/lib/payments-source-shared";
 import { paymentWhereForCountryScope, requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { type WorkCountryCode } from "@/lib/work-country";
-import { DEFAULT_WEEK_CODE, formatLocalYmd } from "@/lib/work-week";
+import { formatLocalYmd, getAhWeekRange, normalizeAhWeekCode, parseLocalDate } from "@/lib/work-week";
+import { addDaysYmd } from "@/lib/weeks/ah-week";
+import { cashflowWeekPaymentsWhere } from "@/lib/flow-control/simple-cash-flow-week";
+import { cashControlExcludeInternalPaymentsWhere } from "@/lib/cash-control-internal-payments";
+import {
+  buildPaymentsListMethodBreakdown,
+  paymentsListDisplayDateYmd,
+  sumPaymentsListMethodBreakdowns,
+  type PaymentsListMethodBreakdown,
+} from "@/lib/payments-source-breakdown";
+import {
+  formatPaymentsCollectionAmount,
+  paymentsCollectionSummaryFromBreakdown,
+  type PaymentsCollectionSummary,
+} from "@/lib/payments-collection-summary";
 
 export {
   PAYMENT_METHOD_LABELS,
@@ -30,6 +44,9 @@ export type PaymentsSourceFilters = {
   customerCode?: string;
   customerName?: string;
   paymentMethod?: string;
+  currency?: "ILS" | "USD" | string;
+  collectionScope?: "ils" | "usd" | string;
+  weekCode?: string;
   workCountry?: WorkCountryCode;
   fromYmd?: string;
   toYmd?: string;
@@ -50,7 +67,10 @@ export type PaymentsSourceRow = {
   customerName: string;
   customerCode: string;
   paymentDateYmd: string;
-  /** סה״כ דולר בכל הקצאות הקליטה */
+  /** תאריך ביצוע התשלום המקורי — נשמר בנפרד מתאריך התצוגה */
+  originalPaymentDateYmd: string;
+  weekCode: string;
+  /** סה״כ דולר מפירוט התקבולים המקורי */
   totalUsd: string;
   totalUsdNum: number;
   usd: string;
@@ -60,6 +80,7 @@ export type PaymentsSourceRow = {
   paymentMethod: string;
   methodLabel: string;
   methodTone: PaymentMethodTone;
+  breakdown: PaymentsListMethodBreakdown;
   allocationCount: number;
   status: string;
   statusLabel: string;
@@ -70,6 +91,7 @@ export type PaymentsSourceListResult = {
   page: number;
   limit: number;
   hasMore: boolean;
+  totals: PaymentsListMethodBreakdown;
 };
 
 export type PaymentsSourceKpis = {
@@ -78,7 +100,84 @@ export type PaymentsSourceKpis = {
   totalIls: string;
   weekPayments: number;
   weekCode: string;
+  cashIls: string;
+  cashUsd: string;
+  bankIls: string;
+  bankUsd: string;
+  creditIls: string;
+  checkIls: string;
+  collection: PaymentsCollectionSummary;
 };
+
+const PAYMENT_METHOD_FILTER_ALIASES: Record<string, string[]> = {
+  CASH: ["CASH"],
+  BANK_TRANSFER: ["BANK_TRANSFER", "TRANSFER", "BANK", "BANK_TRANSFER_DONE"],
+  CREDIT: ["CREDIT", "CREDIT_CARD", "CARD"],
+  CHECK: ["CHECK", "CHECKS", "CHEQUE"],
+};
+
+const paymentsCollectionReceiptWhere: Prisma.PaymentWhereInput = {
+  AND: [
+    activePaidPaymentWhere,
+    cashControlExcludeInternalPaymentsWhere,
+    { NOT: { businessType: "ADJUSTMENT_FEE" } },
+  ],
+};
+
+function normalizeFilterCurrency(raw: string | null | undefined): "ILS" | "USD" | null {
+  const cur = (raw ?? "").trim().toUpperCase();
+  if (cur === "USD" || cur === "ILS") return cur;
+  return null;
+}
+
+function methodFilterAliases(method: string): string[] {
+  const key = method.trim().toUpperCase();
+  return PAYMENT_METHOD_FILTER_ALIASES[key] ?? [method.trim()];
+}
+
+function enumPaymentMethods(methods: string[]): PaymentMethod[] {
+  return methods.filter((method): method is PaymentMethod =>
+    Object.values(PaymentMethod).includes(method as PaymentMethod),
+  );
+}
+
+function fallbackMethodWhere(methods: string[] | null): Prisma.PaymentWhereInput | null {
+  if (!methods?.length) return null;
+  const enumMethods = enumPaymentMethods(methods);
+  return {
+    OR: [
+      ...(enumMethods.length ? [{ paymentMethod: { in: enumMethods } }] : []),
+      { usdPaymentMethod: { in: methods } },
+      { ilsPaymentMethod: { in: methods } },
+    ],
+  };
+}
+
+function allocationMethodCurrencyWhere(
+  methods: string[] | null,
+  currency: "ILS" | "USD" | null,
+): Prisma.PaymentWhereInput {
+  const allocationSome: Prisma.PaymentMethodAllocationWhereInput = {};
+  if (methods?.length) allocationSome.method = { in: methods };
+  if (currency) allocationSome.currency = currency;
+
+  const fallbackAnd: Prisma.PaymentWhereInput[] = [{ methodAllocations: { none: {} } }];
+  const methodWhere = fallbackMethodWhere(methods);
+  if (methodWhere) fallbackAnd.push(methodWhere);
+  if (currency === "USD") {
+    fallbackAnd.push({
+      OR: [{ sourceCurrency: "USD" }, { amountUsd: { gt: 0 }, amountIls: { lte: 0 } }, { usdPaymentMethod: { not: null } }],
+    });
+  } else if (currency === "ILS") {
+    fallbackAnd.push({
+      OR: [{ sourceCurrency: "ILS" }, { amountIls: { gt: 0 } }, { ilsPaymentMethod: { not: null } }],
+    });
+  }
+
+  return {
+    OR: [{ methodAllocations: { some: allocationSome } }, { AND: fallbackAnd }],
+  };
+}
 
 function parseYmdStart(ymd: string): Date {
   return new Date(`${ymd.trim()}T00:00:00`);
@@ -104,8 +203,17 @@ function decNum(n: unknown): number {
 export function buildPaymentsSourceWhere(filters: PaymentsSourceFilters = {}): Prisma.PaymentWhereInput {
   const and: Prisma.PaymentWhereInput[] = [
     paymentWhereForCountryScope(requireExplicitCountryScope(filters.workCountry)),
-    /** שורה ראשית לקליטה — לא שורות הקצאה להזמנה */
-    { paymentCode: { not: null } },
+    /**
+     * שורה ראשית לקליטה, או תקבול עצמאי בלי קוד.
+     * שורות FIFO אחיות חולקות paymentNumber ולכן נשארות מחוץ לרשימה.
+     */
+    {
+      OR: [
+        { paymentCode: { not: null } },
+        { AND: [{ paymentCode: null }, { paymentNumber: null }] },
+      ],
+    },
+    { NOT: { businessType: { in: ["CUSTOMER_CREDIT", "CREDIT_APPLICATION", "BALANCE_RESET", "ADJUSTMENT_FEE"] } } },
   ];
 
   const code = filters.paymentCode?.trim();
@@ -142,9 +250,27 @@ export function buildPaymentsSourceWhere(filters: PaymentsSourceFilters = {}): P
     });
   }
 
+  const weekCode = normalizeAhWeekCode(filters.weekCode);
+  if (weekCode) {
+    const range = getAhWeekRange(weekCode);
+    const spanStart = range ? parseLocalDate(range.from) : null;
+    const spanEnd = range ? parseLocalDate(addDaysYmd(range.to, 1)) : null;
+    and.push(cashflowWeekPaymentsWhere([weekCode], spanStart, spanEnd));
+  }
+
   const method = filters.paymentMethod?.trim();
-  if (method && Object.values(PaymentMethod).includes(method as PaymentMethod)) {
-    and.push({ paymentMethod: method as PaymentMethod });
+  const currency = normalizeFilterCurrency(filters.currency);
+  const collectionScope = (filters.collectionScope ?? "").trim().toLowerCase();
+  const methodAliases = method ? methodFilterAliases(method) : null;
+
+  if (collectionScope === "ils") {
+    and.push(
+      allocationMethodCurrencyWhere(["CASH", "BANK_TRANSFER", "TRANSFER", "BANK", "BANK_TRANSFER_DONE", "CREDIT", "CREDIT_CARD", "CARD", "CHECK", "CHECKS", "CHEQUE"], "ILS"),
+    );
+  } else if (collectionScope === "usd") {
+    and.push(allocationMethodCurrencyWhere(["CASH", "BANK_TRANSFER", "TRANSFER", "BANK", "BANK_TRANSFER_DONE"], "USD"));
+  } else if (methodAliases || currency) {
+    and.push(allocationMethodCurrencyWhere(methodAliases, currency));
   }
 
   if (filters.fromYmd?.trim()) {
@@ -187,7 +313,7 @@ function orderByFromQuery(query: PaymentsSourceListQuery): Prisma.PaymentOrderBy
     case "customer":
       return { customer: { displayName: sortDir } };
     case "date":
-      return { paymentDate: sortDir };
+      return { weekCode: sortDir };
     case "usd":
       return { amountUsd: sortDir };
     case "total":
@@ -208,10 +334,19 @@ const paymentListSelect = {
   paymentCode: true,
   paymentNumber: true,
   paymentDate: true,
+  intakeDate: true,
+  weekCode: true,
   amountUsd: true,
   amountIls: true,
+  sourceCurrency: true,
+  sourceAmount: true,
   paymentMethod: true,
+  usdPaymentMethod: true,
+  ilsPaymentMethod: true,
   status: true,
+  methodAllocations: {
+    select: { method: true, currency: true, sourceAmount: true, amountUsd: true },
+  },
   customerId: true,
   customer: {
     select: {
@@ -303,8 +438,24 @@ function mapPaymentRow(
   const ilsNum = decNum(r.amountIls);
   const batchKey = captureBatchKey(r.paymentNumber, r.customerId);
   const batch = batchKey ? batchTotals.get(batchKey) : null;
-  const totalUsdNum = batch?.totalUsd ?? usdNum;
+  const breakdown = buildPaymentsListMethodBreakdown({
+    allocations: r.methodAllocations.map((row) => ({
+      method: row.method,
+      currency: row.currency,
+      sourceAmount: decNum(row.sourceAmount),
+      amountUsd: decNum(row.amountUsd),
+    })),
+    paymentMethod: r.paymentMethod,
+    usdPaymentMethod: r.usdPaymentMethod,
+    ilsPaymentMethod: r.ilsPaymentMethod,
+    sourceCurrency: r.sourceCurrency,
+    sourceAmount: decNum(r.sourceAmount),
+    amountUsd: usdNum,
+    amountIls: ilsNum,
+  });
+  const totalUsdNum = breakdown.totalUsd > 0 ? breakdown.totalUsd : (batch?.totalUsd ?? usdNum);
   const status = r.status ?? "ACTIVE";
+  const originalPaymentDateYmd = r.paymentDate ? formatLocalYmd(r.paymentDate) : "—";
 
   return {
     id: r.id,
@@ -312,7 +463,9 @@ function mapPaymentRow(
     customerId: r.customerId ?? r.customer?.id ?? "",
     customerName,
     customerCode: r.customer?.customerCode?.trim() || "—",
-    paymentDateYmd: r.paymentDate ? formatLocalYmd(r.paymentDate) : "—",
+    paymentDateYmd: paymentsListDisplayDateYmd(r.weekCode, originalPaymentDateYmd),
+    originalPaymentDateYmd,
+    weekCode: r.weekCode?.trim() || "",
     totalUsd: fmtMoney(totalUsdNum),
     totalUsdNum,
     usd: fmtMoney(usdNum),
@@ -322,10 +475,51 @@ function mapPaymentRow(
     paymentMethod: pm,
     methodLabel: pm ? PAYMENT_METHOD_LABELS[pm] ?? pm : "—",
     methodTone: paymentMethodTone(pm),
+    breakdown,
     allocationCount: batch?.allocationCount ?? 0,
     status,
     statusLabel: paymentStatusLabel(status),
   };
+}
+
+function breakdownFromPaymentRow(r: PaymentListRow): PaymentsListMethodBreakdown {
+  return buildPaymentsListMethodBreakdown({
+    allocations: r.methodAllocations.map((row) => ({
+      method: row.method,
+      currency: row.currency,
+      sourceAmount: decNum(row.sourceAmount),
+      amountUsd: decNum(row.amountUsd),
+    })),
+    paymentMethod: r.paymentMethod,
+    usdPaymentMethod: r.usdPaymentMethod,
+    ilsPaymentMethod: r.ilsPaymentMethod,
+    sourceCurrency: r.sourceCurrency,
+    sourceAmount: decNum(r.sourceAmount),
+    amountUsd: decNum(r.amountUsd),
+    amountIls: decNum(r.amountIls),
+  });
+}
+
+async function loadPaymentsSourceCollection(filters: PaymentsSourceFilters): Promise<{
+  totals: PaymentsListMethodBreakdown;
+  collection: PaymentsCollectionSummary;
+}> {
+  const where = buildPaymentsSourceWhere(filters);
+  const rows = await prisma.payment.findMany({
+    where: { AND: [where, paymentsCollectionReceiptWhere] },
+    select: paymentListSelect,
+  });
+  const totals = sumPaymentsListMethodBreakdowns(rows.map(breakdownFromPaymentRow));
+  return {
+    totals,
+    collection: paymentsCollectionSummaryFromBreakdown(totals, rows.length),
+  };
+}
+
+async function loadPaymentsSourceTotals(
+  filters: PaymentsSourceFilters,
+): Promise<PaymentsListMethodBreakdown> {
+  return (await loadPaymentsSourceCollection(filters)).totals;
 }
 
 export async function listPaymentsSourceTable(
@@ -354,7 +548,14 @@ export async function listPaymentsSourceTable(
     rows = [...rows].sort((a, b) => (a.totalUsdNum - b.totalUsdNum) * dir);
   }
 
-  return { rows, page, limit, hasMore };
+  const totals = await loadPaymentsSourceTotals(query.filters ?? {});
+  return { rows, page, limit, hasMore, totals };
+}
+
+export async function loadPaymentsSourceCollectionSummary(
+  filters: PaymentsSourceFilters = {},
+): Promise<PaymentsCollectionSummary> {
+  return (await loadPaymentsSourceCollection(filters)).collection;
 }
 
 export async function listPaymentsSourceForExport(
@@ -417,29 +618,22 @@ export async function getPaymentCaptureAllocations(
 export async function getPaymentsSourceKpis(
   filters: PaymentsSourceFilters = {},
 ): Promise<PaymentsSourceKpis> {
-  const where = buildPaymentsSourceWhere(filters);
-  const activeWhere: Prisma.PaymentWhereInput = { AND: [where, activePaidPaymentWhere] };
-  const weekCode = DEFAULT_WEEK_CODE;
-
-  const captureWhere: Prisma.PaymentWhereInput = {
-    AND: [activeWhere, { paymentCode: { not: null } }],
-  };
-
-  const [totalPayments, agg, weekPayments] = await Promise.all([
-    prisma.payment.count({ where: captureWhere }),
-    prisma.payment.aggregate({
-      where: activeWhere,
-      _sum: { amountUsd: true, amountIls: true },
-    }),
-    prisma.payment.count({ where: { AND: [activeWhere, { weekCode }] } }),
-  ]);
+  const { collection } = await loadPaymentsSourceCollection(filters);
+  const weekCode = normalizeAhWeekCode(filters.weekCode) ?? "";
 
   return {
-    totalPayments,
-    totalUsd: fmtMoney(agg._sum.amountUsd) === "—" ? "0.00" : fmtMoney(agg._sum.amountUsd),
-    totalIls: fmtMoney(agg._sum.amountIls) === "—" ? "0.00" : fmtMoney(agg._sum.amountIls),
-    weekPayments,
+    totalPayments: collection.captureCount,
+    totalUsd: formatPaymentsCollectionAmount(collection.totalUsd, "USD").slice(1),
+    totalIls: formatPaymentsCollectionAmount(collection.totalIls, "ILS").slice(1),
+    weekPayments: collection.captureCount,
     weekCode,
+    cashIls: formatPaymentsCollectionAmount(collection.cashIls, "ILS").slice(1),
+    cashUsd: formatPaymentsCollectionAmount(collection.cashUsd, "USD").slice(1),
+    bankIls: formatPaymentsCollectionAmount(collection.bankIls, "ILS").slice(1),
+    bankUsd: formatPaymentsCollectionAmount(collection.bankUsd, "USD").slice(1),
+    creditIls: formatPaymentsCollectionAmount(collection.creditIls, "ILS").slice(1),
+    checkIls: formatPaymentsCollectionAmount(collection.checkIls, "ILS").slice(1),
+    collection,
   };
 }
 

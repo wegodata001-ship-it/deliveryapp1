@@ -6,6 +6,7 @@ import {
   shouldShowLedgerPaymentMethodSubrows,
 } from "@/lib/ledger-payment-detail";
 import { formatLedgerPaymentTotalUsd } from "@/lib/ledger-payment-display";
+import { ledgerRowOriginalPaymentUsd } from "@/lib/customer-ledger-display";
 import { formatUsdDisplay, parseMoneyStringOrZero } from "@/lib/money-format";
 import { formatLocalYmd, getWeekCodeForLocalDate, parseLocalDate } from "@/lib/work-week";
 import { formatLedgerActorDisplay } from "@/lib/ledger-actor-display";
@@ -135,9 +136,10 @@ function formatPaymentCell(row: CustomerLedgerRow): string {
     const n = parseMoneyStringOrZero(row.paymentUsd);
     return n > 0 ? fmtUsd(row.paymentUsd) : "—";
   }
-  const n = parseMoneyStringOrZero(row.paymentUsd);
+  const displayUsd = ledgerRowOriginalPaymentUsd(row);
+  const n = parseMoneyStringOrZero(displayUsd);
   if (n <= 0) return "—";
-  return formatLedgerPaymentTotalUsd(row.paymentDetail?.totalUsd ?? row.paymentUsd);
+  return formatLedgerPaymentTotalUsd(displayUsd);
 }
 
 function pushPaymentDetailExportRows(out: LedgerExportTableRow[], row: CustomerLedgerRow): void {
@@ -423,6 +425,7 @@ export async function exportCustomerLedgerExcel(
   const XLSX = await import("xlsx-js-style");
   const tableRows = buildLedgerExportTableRows(ledger);
   const currentBalance = formatLedgerRunningBalance(ledger.balanceUsd);
+  const balanceLabel = meta.toYmd.trim() ? "יתרה לתאריך" : "יתרה נוכחית";
 
   const headerStyle = {
     font: { bold: true, sz: 14, color: { rgb: "0F172A" } },
@@ -484,7 +487,7 @@ export async function exportCustomerLedgerExcel(
     [],
     ['סה"כ חיובים', fmtUsd(ledger.totalChargesUsd)],
     ['סה"כ תשלומים', fmtUsd(ledger.totalPaymentsUsd)],
-    ["יתרה נוכחית", currentBalance],
+    [balanceLabel, currentBalance],
     [],
     [...LEDGER_EXPORT_HEADERS],
     ...tableRows.map((r) => [

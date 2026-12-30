@@ -19,6 +19,7 @@ import {
   COMMISSION_REMOVE_FROM_BALANCE_LABEL,
   formatCommissionSignedCompact,
 } from "@/lib/commission-lineage-view";
+import { formatLocalYmd } from "@/lib/work-week";
 
 export type LedgerPaymentMethodBucket = {
   method: string;
@@ -80,6 +81,10 @@ export type LedgerPaymentDetail = {
   /** תוספת/הפחתה לעמלות שנוצרה מתשלום זה */
   commissionToFeeUsd?: string | null;
   commissionFees?: LedgerPaymentCommissionFee[];
+  /** תשלום מבוטל — פרטים מקוריים לקריאה בלבד */
+  isCancelled?: boolean;
+  cancelledAtYmd?: string | null;
+  cancelReason?: string | null;
 };
 
 export type LedgerPaymentMethodDisplayLine = {
@@ -323,10 +328,21 @@ function bucketsFromIntakeNotesBreakdown(
   return buckets;
 }
 
-function bucketsFromBatchRows(batchRows: LedgerPaymentBatchRow[]): Map<string, MethodAmountAcc> {
+function batchFullyCancelled(batchRows: LedgerPaymentBatchRow[]): boolean {
+  return batchRows.length > 0 && batchRows.every((row) => row.status === "CANCELLED");
+}
+
+function skipCancelledDetailRow(row: LedgerPaymentBatchRow, includeCancelled: boolean): boolean {
+  return !includeCancelled && row.status === "CANCELLED";
+}
+
+function bucketsFromBatchRows(
+  batchRows: LedgerPaymentBatchRow[],
+  includeCancelled = false,
+): Map<string, MethodAmountAcc> {
   const buckets = new Map<string, MethodAmountAcc>();
   for (const row of batchRows) {
-    if (row.status === "CANCELLED" || isInternalLedgerPaymentRow(row)) continue;
+    if (skipCancelledDetailRow(row, includeCancelled) || isInternalLedgerPaymentRow(row)) continue;
     const rate = Number(row.exchangeRate ?? 0);
     const usdAmt = Number(row.amountUsd ?? 0);
     if (Number.isFinite(usdAmt) && usdAmt > 0) {
@@ -347,10 +363,11 @@ function bucketsFromBatchRows(batchRows: LedgerPaymentBatchRow[]): Map<string, M
 function mergeOrderAllocations(
   batchRows: LedgerPaymentBatchRow[],
   orderNumberById: Map<string, string>,
+  includeCancelled = false,
 ): LedgerPaymentOrderAllocation[] {
   const byKey = new Map<string, number>();
   for (const row of batchRows) {
-    if (row.status === "CANCELLED") continue;
+    if (skipCancelledDetailRow(row, includeCancelled)) continue;
     const oid = row.orderId?.trim();
     if (!oid) continue;
     const amt = paymentRowUsdEquivalent(row);
@@ -440,6 +457,8 @@ export type LedgerPaymentBatchRow = {
   notes: string | null;
   status: PaymentRecordStatus;
   businessType?: PaymentBusinessType;
+  cancelledAt?: Date | null;
+  cancelReason?: string | null;
   /** כסף שהתקבל בפועל — SSOT לקליטה, לא סכום FIFO לחוב */
   methodAllocations?: LedgerPaymentMethodAllocationRow[];
 };
@@ -509,24 +528,38 @@ export function paymentBatchGroupKey(p: LedgerPaymentBatchRow): string {
  * קליטה בלי הזמנה שומרת קבלה STANDARD במלוא הסכום וגם CUSTOMER_CREDIT באותו סכום.
  * ספירת שניהם מכפילה את יתרת הזכות. עודף אחרי הקצאה להזמנה נשאר שורת זכות נפרדת.
  */
-export function ledgerCaptureRunningPaymentUsd(batchRows: LedgerPaymentBatchRow[]): number {
-  const active = batchRows.filter((row) => row.status !== "CANCELLED");
-  const hasCreditOnlyReceipt = active.some((row) => {
+function ledgerCapturePaymentUsd(
+  batchRows: LedgerPaymentBatchRow[],
+  includeCancelled: boolean,
+): number {
+  const rows = includeCancelled
+    ? batchRows
+    : batchRows.filter((row) => row.status !== "CANCELLED");
+  const hasCreditOnlyReceipt = rows.some((row) => {
     if (isInternalLedgerPaymentRow(row) || row.orderId) return false;
     return paymentRowUsdEquivalent(row) > 0.005;
   });
   let sum = 0;
-  for (const row of active) {
+  for (const row of rows) {
     if (hasCreditOnlyReceipt && row.businessType === "CUSTOMER_CREDIT") continue;
     sum += paymentRowUsdEquivalent(row);
   }
   return roundMoney2(sum);
 }
 
-function sumBatchIls(batchRows: LedgerPaymentBatchRow[]): number {
+export function ledgerCaptureRunningPaymentUsd(batchRows: LedgerPaymentBatchRow[]): number {
+  return ledgerCapturePaymentUsd(batchRows, false);
+}
+
+/** סכום מקורי של קליטה מבוטלת — לתצוגה בלבד, לא ליתרה רצה */
+export function ledgerCaptureOriginalPaymentUsd(batchRows: LedgerPaymentBatchRow[]): number {
+  return ledgerCapturePaymentUsd(batchRows, true);
+}
+
+function sumBatchIls(batchRows: LedgerPaymentBatchRow[], includeCancelled = false): number {
   let sum = 0;
   for (const row of batchRows) {
-    if (row.status === "CANCELLED") continue;
+    if (skipCancelledDetailRow(row, includeCancelled)) continue;
     const ils = Number(row.amountIls ?? 0);
     if (Number.isFinite(ils) && ils > 0) sum += ils;
   }
@@ -595,6 +628,7 @@ export function buildLedgerPaymentDetail(params: {
   const defaultMethod = mapPrismaMethod(
     primary.usdPaymentMethod ?? primary.ilsPaymentMethod ?? primary.paymentMethod,
   );
+  const includeCancelled = batchFullyCancelled(batchRows);
 
   const received = receivedFromMethodAllocations(batchRows);
 
@@ -618,7 +652,7 @@ export function buildLedgerPaymentDetail(params: {
     ? cloneMethodBuckets(received.methods)
     : mergeBucketMaps(
         fromNotes,
-        notesHaveMethodBreakdown(notes) ? new Map() : bucketsFromBatchRows(batchRows),
+        notesHaveMethodBreakdown(notes) ? new Map() : bucketsFromBatchRows(batchRows, includeCancelled),
       );
 
   const checkUsd = checkAmountUsdByPaymentId?.get(primary.id) ?? 0;
@@ -628,12 +662,14 @@ export function buildLedgerPaymentDetail(params: {
 
   let creditSurplusUsd = 0;
   for (const row of batchRows) {
-    if (row.status === "CANCELLED") continue;
+    if (skipCancelledDetailRow(row, includeCancelled)) continue;
     if (row.businessType === "CUSTOMER_CREDIT") {
       creditSurplusUsd += paymentRowUsdEquivalent(row);
     }
   }
-  const allocatedUsd = ledgerCaptureRunningPaymentUsd(batchRows);
+  const allocatedUsd = includeCancelled
+    ? ledgerCaptureOriginalPaymentUsd(batchRows)
+    : ledgerCaptureRunningPaymentUsd(batchRows);
   creditSurplusUsd = roundMoney2(creditSurplusUsd);
   // מלוא הקליטה — allocations; FIFO rows הם רק הקצאה לחוב/זכות.
   const totalUsd = received ? received.totalUsd : allocatedUsd;
@@ -644,8 +680,11 @@ export function buildLedgerPaymentDetail(params: {
 
   const totalIlsN = received
     ? received.totalIls
-    : sumBatchIls(batchRows.filter((r) => !isInternalLedgerPaymentRow(r)));
-  const orders = mergeOrderAllocations(batchRows, orderNumberById);
+    : sumBatchIls(
+        batchRows.filter((r) => !isInternalLedgerPaymentRow(r)),
+        includeCancelled,
+      );
+  const orders = mergeOrderAllocations(batchRows, orderNumberById, includeCancelled);
   const debtClosedUsd = roundMoney2(
     orders.reduce((sum, o) => sum + Number(o.amountUsd), 0),
   );
@@ -675,7 +714,7 @@ export function buildLedgerPaymentDetail(params: {
   }
   if (commissionFees.length === 0) {
     for (const row of batchRows) {
-      if (row.status === "CANCELLED" || row.businessType !== "ADJUSTMENT_FEE") continue;
+      if (skipCancelledDetailRow(row, includeCancelled) || row.businessType !== "ADJUSTMENT_FEE") continue;
       const amt = paymentRowUsdEquivalent(row);
       if (Math.abs(amt) <= 0.005) continue;
       commissionToFeeUsd += amt;
@@ -701,6 +740,9 @@ export function buildLedgerPaymentDetail(params: {
     creditSurplusUsd: creditSurplusUsd > 0.005 ? creditSurplusUsd.toFixed(2) : null,
     commissionToFeeUsd: Math.abs(commissionToFeeUsd) > 0.005 ? commissionToFeeUsd.toFixed(2) : null,
     commissionFees: commissionFees.length > 0 ? commissionFees : undefined,
+    isCancelled: includeCancelled,
+    cancelledAtYmd: includeCancelled && primary.cancelledAt ? formatLocalYmd(primary.cancelledAt) : null,
+    cancelReason: includeCancelled ? primary.cancelReason?.trim() || null : null,
   };
 }
 
@@ -888,7 +930,17 @@ export function formatLedgerPaymentMethodAmount(
 export function formatLedgerPaymentDetailLines(detail: LedgerPaymentDetail | undefined | null): string[] {
   if (!detail) return [];
   const totalDisp = formatLedgerPaymentTotalUsd(detail.totalUsd);
-  const lines: string[] = [`${detail.paymentCode} · סה״כ ${totalDisp}`];
+  const lines: string[] = [
+    detail.isCancelled
+      ? `${detail.paymentCode} · מבוטל · סה״כ ${totalDisp}`
+      : `${detail.paymentCode} · סה״כ ${totalDisp}`,
+  ];
+  if (detail.isCancelled && detail.cancelledAtYmd) {
+    lines.push(`תאריך ביטול: ${detail.cancelledAtYmd}`);
+  }
+  if (detail.isCancelled && detail.cancelReason) {
+    lines.push(`סיבת ביטול: ${detail.cancelReason}`);
+  }
   for (const row of ledgerPaymentExpandLines(detail)) {
     lines.push(`↳ ${row.label}: ${row.display}`);
   }

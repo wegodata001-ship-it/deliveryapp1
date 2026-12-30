@@ -996,6 +996,68 @@
   line-height: 1.45;
 }
 
+.adm-ledger-payment-detail--cancelled {
+  color: #991b1b;
+}
+
+.adm-ledger-payment-detail-cancelled-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fde8e8;
+  color: #991b1b;
+  font-weight: 700;
+}
+
+.adm-ledger-payment-detail-cancelled-badge,
+.adm-ws-cancelled-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+}
+
+.adm-ws-cancelled-badge {
+  margin-inline-start: 8px;
+}
+
+.adm-ledger-payment-detail-status {
+  margin-top: 4px;
+  color: #b91c1c;
+  font-weight: 800;
+}
+
+.adm-ledger-payment-detail-cancel-meta {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.adm-ledger-payment-detail-cancel-meta span {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.ledger-row-detail-modal--cancelled.adm-mini-modal {
+  border: 1px solid #fecaca;
+  background: #fff7f7;
+}
+
 .adm-ledger-payment-detail-head {
   display: flex;
   flex-wrap: wrap;

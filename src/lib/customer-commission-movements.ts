@@ -65,6 +65,7 @@ export type CommissionOrderSource = {
   orderDate: Date | null;
   createdAt: Date;
   commissionUsd: unknown;
+  status?: string | null;
 };
 
 export type CommissionFeeSource = {
@@ -81,7 +82,7 @@ export type CommissionFeeSource = {
   createdAt: Date;
   createdById: string | null;
   createdBy?: { fullName: string | null } | null;
-  payment?: { paymentCode: string | null } | null;
+  payment?: { paymentCode: string | null; paymentDate?: Date | null } | null;
 };
 
 const EPS = 0.001;
@@ -133,12 +134,18 @@ export function projectCustomerCommissionMovements(input: {
   const orderNumberById = new Map(
     input.orders.map((o) => [o.id, o.orderNumber?.trim() || o.id.slice(0, 8)] as const),
   );
+  const cancelledOrderIds = new Set(
+    input.orders
+      .filter((o) => (o.status ?? "").trim().toUpperCase() === "CANCELLED")
+      .map((o) => o.id),
+  );
 
   for (const o of input.orders) {
     const com = roundOrderMoney2(Number(o.commissionUsd ?? 0));
     if (Math.abs(com) <= EPS) continue;
     const sortDate = o.orderDate ?? o.createdAt;
     const orderNumber = o.orderNumber?.trim() || o.id.slice(0, 8);
+    const cancelled = cancelledOrderIds.has(o.id);
     raw.push({
       id: `order-${o.id}`,
       customerId: cid,
@@ -156,9 +163,10 @@ export function projectCustomerCommissionMovements(input: {
       sourceDocument: orderNumber,
       amountUsd: com,
       direction: "CREDIT",
-      reason: null,
+      reason: cancelled ? "הזמנה מבוטלת" : null,
       createdById: null,
       createdByName: null,
+      isCancelled: cancelled || undefined,
       sortDate,
     });
   }
@@ -167,7 +175,9 @@ export function projectCustomerCommissionMovements(input: {
     if (isLegacyCommissionOrderMutationFee(f.userChoice)) continue;
     const amount = roundOrderMoney2(Number(f.amountUsd ?? 0));
     if (Math.abs(amount) <= EPS) continue;
-    const cancelled = (f.status ?? "").trim().toUpperCase() === "CANCELLED";
+    const cancelled =
+      (f.status ?? "").trim().toUpperCase() === "CANCELLED" ||
+      Boolean(f.orderId && cancelledOrderIds.has(f.orderId));
     const type = feeMovementType({
       amountUsd: amount,
       reason: f.reason,

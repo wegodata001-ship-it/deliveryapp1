@@ -15,19 +15,22 @@ export function LedgerRowDetailModal({ row, onClose, onOpenPayment, onOpenOrder 
   if (!row) return null;
   const view = buildLedgerRowDetailView(row);
   const paymentDetail = row.kind === "PAYMENT" ? row.paymentDetail : undefined;
+  const paymentCancelled = row.isPaymentCancelled === true || paymentDetail?.isCancelled === true;
 
   return (
     <div className="adm-mini-modal-layer" role="presentation" onClick={onClose}>
       <div
-        className={`adm-mini-modal ledger-row-detail-modal${paymentDetail ? " ledger-row-detail-modal--payment" : ""}`}
+        className={`adm-mini-modal ledger-row-detail-modal${paymentDetail ? " ledger-row-detail-modal--payment" : ""}${paymentCancelled ? " ledger-row-detail-modal--cancelled" : ""}`}
         role="dialog"
         aria-modal="true"
-        aria-label={paymentDetail ? "פרטי תשלום" : view.title}
+        aria-label={paymentDetail ? (paymentCancelled ? "פרטי תשלום מבוטל" : "פרטי תשלום") : view.title}
         onClick={(e) => e.stopPropagation()}
         dir="rtl"
       >
         <div className="ledger-row-detail-modal__head">
-          <h3 className="adm-mini-modal-title">{paymentDetail ? "פרטי תשלום" : view.title}</h3>
+          <h3 className="adm-mini-modal-title">
+            {paymentDetail ? (paymentCancelled ? "פרטי תשלום מבוטל" : "פרטי תשלום") : view.title}
+          </h3>
           <button type="button" className="adm-btn adm-btn--ghost adm-btn--dense" onClick={onClose}>
             סגור
           </button>
@@ -53,7 +56,7 @@ export function LedgerRowDetailModal({ row, onClose, onOpenPayment, onOpenOrder 
               className="adm-btn adm-btn--ghost"
               onClick={() => onOpenPayment(view.openPaymentId!)}
             >
-              פתח תשלום
+              {paymentCancelled ? "צפה בתשלום" : "פתח תשלום"}
             </button>
           ) : null}
           {view.openOrderId && onOpenOrder ? (

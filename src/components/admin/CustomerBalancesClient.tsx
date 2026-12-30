@@ -1433,6 +1433,7 @@ export function CustomerBalancesClient({
         customerId={commissionDetailCustomer?.customerId ?? null}
         customerLabel={commissionDetailCustomer?.customerName ?? null}
         previewBalanceUsd={commissionDetailCustomer?.commissionUsd ?? null}
+        country={balancesFilters.sourceCountry}
         toYmd={
           resolveBalancesQueryScope(balancesFilters).scopeKind === "HISTORICAL"
             ? resolveBalancesQueryScope(balancesFilters).snapshotTo

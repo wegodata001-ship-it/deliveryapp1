@@ -4,7 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { PM } from "@/lib/payment-method-slugs";
 import { isDebtWithdrawalOrderStatus } from "@/lib/debt-withdrawal-order";
 import { OS } from "@/lib/order-status-slugs";
-import { dispatchOrdersListRefresh } from "@/lib/orders-list-refresh-bus";
+import { ORDER_OPERATION_COMPLETED_READONLY_ERROR, isOrderOperationCompleted } from "@/lib/order-completion-lock";
+import {
+  dispatchOrdersListRefresh,
+  WEGO_ORDER_COMPLETION_CHANGED_EVENT,
+  type OrderCompletionChangedDetail,
+} from "@/lib/orders-list-refresh-bus";
 import { computeOrderCaptureMoneyBreakdown } from "@/lib/order-usd-payment-model";
 import {
   type OrderCapturePaymentLineCurrency,
@@ -396,7 +401,13 @@ export function OrderCreatePanel({
   const [loadOrderBusy, setLoadOrderBusy] = useState(false);
   const [loadedSourceCountry, setLoadedSourceCountry] = useState<OrderCountryCode | "">("");
   const [editGate, setEditGate] = useState<OrderWorkPanelPayload["editGate"] | null>(null);
+  const [operationCompletedLocked, setOperationCompletedLocked] = useState(false);
   const [editInitialSnapshot, setEditInitialSnapshot] = useState<OrderEditSnapshot | null>(null);
+  const [loadedFeeUsd, setLoadedFeeUsd] = useState<number | null>(null);
+  const [loadedAmountUsd, setLoadedAmountUsd] = useState("");
+  const [loadedCommissionPercentStr, setLoadedCommissionPercentStr] = useState("");
+  const [loadedPaymentMethod, setLoadedPaymentMethod] = useState("");
+  const [loadedFinalRateStr, setLoadedFinalRateStr] = useState("");
   const [editRequestOpen, setEditRequestOpen] = useState(false);
   const [editRequestReason, setEditRequestReason] = useState("");
   const [editRequestBusy, setEditRequestBusy] = useState(false);
@@ -647,6 +658,7 @@ export function OrderCreatePanel({
   useEffect(() => {
     if (!isEdit) {
       setEditGate(null);
+      setOperationCompletedLocked(false);
       setEditInitialSnapshot(null);
       setEditRequestFlash(null);
     }
@@ -669,6 +681,7 @@ export function OrderCreatePanel({
     setLoadOrderBusy(true);
     setErr(null);
     setEditGate(null);
+    setOperationCompletedLocked(false);
     setEditInitialSnapshot(null);
     void getOrderForWorkPanelAction(editOrderId).then((row) => {
       if (cancelled) return;
@@ -678,6 +691,7 @@ export function OrderCreatePanel({
         return;
       }
       setEditGate(row.editGate);
+      setOperationCompletedLocked(isOrderOperationCompleted(row));
       setEditInitialSnapshot(snapshotFromWorkPanel(row));
       skipSearchRef.current = true;
       setOrderExecutionDateYmd(row.orderExecutionDateYmd);
@@ -705,8 +719,16 @@ export function OrderCreatePanel({
       setNotes(row.notes);
       setDealUsdStr(row.amountUsd);
       setEditPaidUsd(parseNum(row.existingPaymentsUsdSum) ?? 0);
-      setFinalRateStr(row.usdRateUsed?.trim() ? row.usdRateUsed.trim() : finalRateStr);
-      setCommissionPercentStr(row.commissionPercent?.trim() ? row.commissionPercent.trim() : systemDefaultCommissionStr);
+      const savedRate = row.usdRateUsed?.trim() ?? "";
+      setFinalRateStr(savedRate || "0.0000");
+      setLoadedFinalRateStr(savedRate || "0.0000");
+      finalRateTouchedRef.current = false;
+      const savedCommissionPercent = row.commissionPercent?.trim() ? row.commissionPercent.trim() : "0.00";
+      setCommissionPercentStr(savedCommissionPercent);
+      setLoadedCommissionPercentStr(savedCommissionPercent);
+      setLoadedAmountUsd(roundMoney2(parseNum(row.amountUsd) ?? 0).toFixed(2));
+      setLoadedFeeUsd(roundMoney2(parseNum(row.feeUsd) ?? 0));
+      setLoadedPaymentMethod(row.paymentMethod?.trim() ?? "");
       commissionPercentTouchedRef.current = true;
       setSelectedCustomer({
         id: row.customerId,
@@ -735,7 +757,22 @@ export function OrderCreatePanel({
     return () => {
       cancelled = true;
     };
-  }, [isEdit, editOrderId, systemDefaultCommissionStr]);
+  }, [isEdit, editOrderId]);
+
+  useEffect(() => {
+    if (!isEdit || !editOrderId) return;
+    const onCompletionChanged = (event: Event) => {
+      const detail = (event as CustomEvent<OrderCompletionChangedDetail>).detail;
+      if (!detail || detail.orderId !== editOrderId) return;
+      void getOrderForWorkPanelAction(editOrderId).then((row) => {
+        if (!row) return;
+        setOperationCompletedLocked(isOrderOperationCompleted(row));
+        setOrderStatus(row.status);
+      });
+    };
+    window.addEventListener(WEGO_ORDER_COMPLETION_CHANGED_EVENT, onCompletionChanged);
+    return () => window.removeEventListener(WEGO_ORDER_COMPLETION_CHANGED_EVENT, onCompletionChanged);
+  }, [isEdit, editOrderId]);
 
   const applyExtras = useCallback((ex: CustomerExtrasPayload) => {
     skipSearchRef.current = true;
@@ -815,7 +852,25 @@ export function OrderCreatePanel({
     return roundMoney2(dealUsdTotal * (commissionPct / 100));
   }, [dealUsdTotal, commissionPct]);
 
-  const commissionUsdEffective = useMemo(() => commissionUsdCalc, [commissionUsdCalc]);
+  const commissionUsdEffective = useMemo(() => {
+    if (
+      isEdit &&
+      loadedFeeUsd != null &&
+      roundMoney2(dealUsdTotal).toFixed(2) === loadedAmountUsd &&
+      commissionPercentStr.trim() === loadedCommissionPercentStr.trim()
+    ) {
+      return loadedFeeUsd;
+    }
+    return commissionUsdCalc;
+  }, [
+    commissionPercentStr,
+    commissionUsdCalc,
+    dealUsdTotal,
+    isEdit,
+    loadedAmountUsd,
+    loadedCommissionPercentStr,
+    loadedFeeUsd,
+  ]);
 
   const totalUsdCalc = useMemo(() => {
     if (!Number.isFinite(dealUsdTotal) || dealUsdTotal <= 0) return 0;
@@ -1366,6 +1421,11 @@ export function OrderCreatePanel({
     commissionUsdEffective,
     commissionUsdCalc,
     commissionPercentStr,
+    loadedFeeUsd,
+    loadedAmountUsd,
+    loadedCommissionPercentStr,
+    loadedPaymentMethod,
+    loadedFinalRateStr,
     orderExecutionDateYmd,
     intakeDateYmd,
     intakeTimeHm,
@@ -1401,6 +1461,11 @@ export function OrderCreatePanel({
     commissionUsdEffective,
     commissionUsdCalc,
     commissionPercentStr,
+    loadedFeeUsd,
+    loadedAmountUsd,
+    loadedCommissionPercentStr,
+    loadedPaymentMethod,
+    loadedFinalRateStr,
     orderExecutionDateYmd,
     intakeDateYmd,
     intakeTimeHm,
@@ -1529,10 +1594,14 @@ export function OrderCreatePanel({
         const payable = roundMoney2(s.dealUsdTotal + s.commissionUsdEffective);
         const primaryPaymentMethod = isCompositePaymentMethod(s.paymentMethod)
           ? COMPOSITE_PM
-          : (s.paymentMethod.trim() || PM.CASH);
+          : s.isEdit
+            ? s.paymentMethod.trim()
+            : (s.paymentMethod.trim() || PM.CASH);
         const breakdownForSave = isCompositePaymentMethod(s.paymentMethod)
           ? s.paymentBreakdown
-          : paymentBreakdownForSave(primaryPaymentMethod, [], payable, finalRate);
+          : primaryPaymentMethod
+            ? paymentBreakdownForSave(primaryPaymentMethod, [], payable, finalRate)
+            : [];
 
         const savePayload = (feeStr: string) =>
           s.isEdit
@@ -1548,6 +1617,7 @@ export function OrderCreatePanel({
                 feeUsd: feeStr,
                 commissionPercent: s.commissionPercentStr,
                 finalRateOverride: s.finalRate > 0 ? String(s.finalRate) : null,
+                keepExistingOrderRates: !finalRateTouchedRef.current,
                 paymentMethod: primaryPaymentMethod,
                 paymentBreakdown: breakdownForSave,
                 status: s.orderStatus,
@@ -1626,6 +1696,9 @@ export function OrderCreatePanel({
           if (!res.ok) throw new Error(res.error);
           const draftKey = docDraftKeyRef.current;
           const savedOrderId = res.saved?.orderId;
+          if (savedOrderId && savedOrderId !== s.editOrderId) {
+            throw new Error("השמירה יצרה הזמנה אחרת במקום לעדכן את ההזמנה הקיימת");
+          }
           orderDocsLinkedRef.current = true;
           setIsSaving(false);
           onToast("ההזמנה נשמרה");
@@ -1745,9 +1818,13 @@ export function OrderCreatePanel({
   const onSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
+      if (operationCompletedLocked) {
+        setErr(ORDER_OPERATION_COMPLETED_READONLY_ERROR);
+        return;
+      }
       void performSave(false);
     },
-    [performSave],
+    [operationCompletedLocked, performSave],
   );
 
   /** Initial focus on customer code input (create mode) + keyboard shortcuts */
@@ -1890,7 +1967,7 @@ export function OrderCreatePanel({
     );
   }
 
-  const formLocked = Boolean(isEdit && editGate?.hasPendingEditRequest);
+  const formLocked = Boolean(isEdit && (editGate?.hasPendingEditRequest || operationCompletedLocked));
   const fieldDisabled = isSaving || formLocked;
 
 
@@ -1906,7 +1983,12 @@ export function OrderCreatePanel({
             <span className="adm-oc-pro-header__icon" aria-hidden>
               <FileText size={18} strokeWidth={2.2} />
             </span>
-            <h2>{isEdit ? "עריכת הזמנה" : "קליטת הזמנה"}</h2>
+            <h2>{isEdit ? (operationCompletedLocked ? "צפייה בהזמנה" : "עריכת הזמנה") : "קליטת הזמנה"}</h2>
+            {isEdit && operationCompletedLocked ? (
+              <span className="adm-order-update-req-badge adm-order-update-req-badge--pending">
+                {ORDER_OPERATION_COMPLETED_READONLY_ERROR}
+              </span>
+            ) : null}
             {isEdit && editGate?.latestUpdateRequestStatus === OrderEditRequestStatus.PENDING ? (
               <span className="adm-order-update-req-badge adm-order-update-req-badge--pending">ממתין לאישור עדכון</span>
             ) : null}
@@ -2794,7 +2876,7 @@ export function OrderCreatePanel({
             <button
               type="submit"
               className={`adm-oc-pro-save${isSaving ? " is-loading" : ""}`}
-              disabled={isSaving || (isEdit ? !canEditOrders : !canCreateOrders) || formLocked}
+              disabled={isSaving || (isEdit ? !canEditOrders : !canCreateOrders) || formLocked || operationCompletedLocked}
               title="שמירה (Ctrl+Enter)"
             >
               <Save size={15} strokeWidth={2.2} aria-hidden />

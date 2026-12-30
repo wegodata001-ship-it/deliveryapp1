@@ -29,11 +29,10 @@ describe("orders list load error", () => {
     assert.doesNotMatch(listData, /\$executeRaw/);
   });
 
-  it("rate split save resyncs order method paid from that order's payment rows", () => {
-    const persist = readFileSync(join(process.cwd(), "src/lib/payment-intake-rate-split-persist.ts"), "utf8");
+  it("payment save does not update or split orders because intake rate differs", () => {
     const save = readFileSync(join(process.cwd(), "src/app/admin/payments-updated/actions.ts"), "utf8");
-    assert.match(persist, /syncOrderBreakdownFromPaymentsInTx/);
-    assert.match(persist, /orderPaymentBreakdown/);
-    assert.match(save, /syncOrderBreakdownFromPaymentsInTx/);
+    assert.doesNotMatch(save, /applyOrderRateSplitPlanInTx/);
+    assert.doesNotMatch(save, /form\.rateReconciliation/);
+    assert.doesNotMatch(save, /rateSplitRequestId/);
   });
 });

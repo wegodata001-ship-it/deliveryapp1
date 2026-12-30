@@ -7,6 +7,10 @@ import {
   parseOrdersKpiFilters,
   type OrdersKpiFilterKey,
 } from "@/lib/orders-status-kpi-filter";
+import {
+  ordersListCancelledExclusionWhere,
+  ordersListExplicitlyRequestsCancelled,
+} from "@/lib/orders-list-cancelled-filter";
 import { normalizeAhWeekCode, parseOrdersListDateFilterFromSearchParams } from "@/lib/work-week";
 
 /** OR בין ריבועי KPI. בוצע ≠ הושלם; שניהם יחד = איחוד מפורש. */
@@ -171,6 +175,7 @@ function buildOrdersListPhoneWhere(phone: string): Prisma.OrderWhereInput | unde
  */
 export function buildOrdersListWhereFromSearchParams(
   sp: Record<string, string | string[] | undefined>,
+  opts?: { includeCancelled?: boolean },
 ): Prisma.OrderWhereInput {
   const range = parseOrdersListDateFilterFromSearchParams(sp);
   const countryScope = resolveCountryScope(sp);
@@ -210,8 +215,18 @@ export function buildOrdersListWhereFromSearchParams(
   if (phoneWhere) filterParts.push(phoneWhere);
 
   const statusWhere = buildInOrSingle(statusValues, "status");
-  const kpiWhere = buildOrdersKpiWhere(parseOrdersKpiFilters(sp));
+  const kpiKeys = parseOrdersKpiFilters(sp);
+  const kpiWhere = buildOrdersKpiWhere(kpiKeys);
   if (kpiWhere) filterParts.push(kpiWhere);
+  const cancelledExclusion = opts?.includeCancelled
+    ? undefined
+    : ordersListCancelledExclusionWhere(
+        ordersListExplicitlyRequestsCancelled({ kpiKeys, statusValues }),
+      );
+  if (cancelledExclusion) filterParts.push(cancelledExclusion);
+  if (paymentLocationRaw === "NONE") {
+    filterParts.push({ paymentPointId: null }, { locationId: null });
+  }
   const createdByWhere = buildInOrSingle(createdByIds, "createdById");
   const paymentMethodWhere = buildPaymentMethodWhere(paymentTypes);
 
@@ -244,11 +259,9 @@ export function buildOrdersListWhereFromSearchParams(
     ...(countryWhere ?? {}),
     ...(createdByWhere ?? {}),
     ...(paymentMethodWhere ?? {}),
-    ...(paymentLocationRaw === "NONE"
-      ? { AND: [{ paymentPointId: null }, { locationId: null }] }
-      : paymentLocationRaw
-        ? { OR: [{ paymentPointId: paymentLocationRaw }, { locationId: paymentLocationRaw }] }
-        : {}),
+    ...(paymentLocationRaw && paymentLocationRaw !== "NONE"
+      ? { OR: [{ paymentPointId: paymentLocationRaw }, { locationId: paymentLocationRaw }] }
+      : {}),
     ...(amountMin != null || amountMax != null
       ? {
           amountUsd: {

@@ -1,4 +1,5 @@
 import { VAT_RATE } from "./vat";
+import { convertUsdToIlsWithAddedVat } from "./usd-balance-ils-vat";
 import { normalizePaymentMethodId, PM } from "./payment-method-slugs";
 
 export type PaymentLineCurrency = "ILS" | "USD";
@@ -235,6 +236,11 @@ export function paymentMethodUsesCommissionCloaking(method: PaymentLineMethod): 
   return method === "BANK_TRANSFER";
 }
 
+export function paymentMethodAllowsVatMode(method: PaymentLineMethod): boolean {
+  const id = normalizePaymentMethodId(String(method ?? "").trim()).toUpperCase();
+  return id === PM.BANK_TRANSFER || id === PM.CREDIT || id === PM.CHECK || method === "BANK_TRANSFER" || method === "CREDIT" || method === "CHECK";
+}
+
 export function effectiveVatModeForPaymentMethod(method: PaymentLineMethod): PaymentLineVatMode {
   return paymentMethodUsesCommissionCloaking(method) ? "INCLUDING_VAT" : "EXEMPT";
 }
@@ -242,15 +248,21 @@ export function effectiveVatModeForPaymentMethod(method: PaymentLineMethod): Pay
 export function effectiveVatModeForLine(line: PaymentLine): PaymentLineVatMode {
   const p = normalizePaymentLine(line);
   const method = linePaymentMethod(p);
-  if (!paymentMethodUsesCommissionCloaking(method)) {
+  if (!paymentMethodAllowsVatMode(method) && !paymentMethodUsesCommissionCloaking(method)) {
     return "EXEMPT";
   }
-  if (p.vatMode === "BEFORE_VAT" || p.vatMode === "INCLUDING_VAT") return p.vatMode;
-  return "INCLUDING_VAT";
+  if (p.vatMode === "BEFORE_VAT" || p.vatMode === "INCLUDING_VAT" || p.vatMode === "EXEMPT") {
+    return p.vatMode;
+  }
+  return paymentMethodUsesCommissionCloaking(method) ? "INCLUDING_VAT" : "EXEMPT";
 }
 
 export function vatModeForPaymentMethodChange(method: PaymentLineMethod): PaymentLineVatMode {
   return effectiveVatModeForPaymentMethod(method);
+}
+
+export function paymentLineAppliesVat(line: PaymentLine): boolean {
+  return effectiveVatModeForLine(line) !== "EXEMPT";
 }
 
 export function calculateVat(amount: number | "", vatMode: PaymentLineVatMode, vatRate: number = DEFAULT_VAT_RATE): VatCalc {
@@ -298,12 +310,11 @@ export function calculateLineTotalPaymentUsd(
   vatRate: number = DEFAULT_VAT_RATE,
 ): number {
   const n = normalizePaymentLine(line);
-  const method = linePaymentMethod(n);
   const vatMode = effectiveVatModeForLine(n);
   const usdRaw = typeof n.usdAmount === "number" && n.usdAmount > 0 ? n.usdAmount : 0;
   const ils = sectionCalc(n.ilsAmount, "ILS", vatMode, vatRate);
   const rate = Number.isFinite(usdRate) && usdRate > 0 ? usdRate : 0;
-  const ilsUsdBaseAmount = method === "BANK_TRANSFER" ? ils.baseAmount : ils.finalAmount;
+  const ilsUsdBaseAmount = paymentLineAppliesVat(n) ? ils.baseAmount : ils.finalAmount;
   const convertedIlsUsd = rate > 0 && ils.hasAmount ? roundMoney2(ilsUsdBaseAmount / rate) : 0;
   return roundMoney2(usdRaw + convertedIlsUsd);
 }
@@ -312,11 +323,10 @@ export function calculateLineTotalPaymentUsd(
 export function calculatePaymentLine(line: PaymentLine, usdRate: number, vatRate: number = DEFAULT_VAT_RATE): PaymentLineCalc {
   const n = normalizePaymentLine(line);
   const vatMode = effectiveVatModeForLine(n);
-  const method = linePaymentMethod(n);
-  const usd = sectionCalc(n.usdAmount, "USD", vatMode, vatRate);
+  const usd = sectionCalc(n.usdAmount, "USD", "EXEMPT", vatRate);
   const ils = sectionCalc(n.ilsAmount, "ILS", vatMode, vatRate);
   const rate = Number.isFinite(usdRate) && usdRate > 0 ? usdRate : 0;
-  const ilsUsdBaseAmount = method === "BANK_TRANSFER" ? ils.baseAmount : ils.finalAmount;
+  const ilsUsdBaseAmount = paymentLineAppliesVat(n) ? ils.baseAmount : ils.finalAmount;
   const convertedIlsUsd = rate > 0 && ils.hasAmount ? roundMoney2(ilsUsdBaseAmount / rate) : 0;
   const totalPaymentUsd = calculateLineTotalPaymentUsd(line, usdRate, vatRate);
   return {
@@ -347,6 +357,49 @@ export function calculateTotals(lines: PaymentLine[], usdRate: number, vatRate: 
     /** מספר שורות תשלום פעילות בטופס (לא תשלומים שמורים ב-DB) */
     totalPaymentsCount: lines.length,
   };
+}
+
+export type PaymentIntakeIlsBreakdown = {
+  totalIlsWithoutVat: number;
+  vatAmount: number;
+  totalIlsWithVat: number;
+};
+
+/** סכום שקלי לתצוגה ולשמירה: שקל שהוזן + דולר×שער, ומע״מ מתווסף רק כשהשורה אינה פטורה. */
+export function paymentIntakeIlsBreakdown(
+  lines: PaymentLine[],
+  usdRate: number,
+  vatRate: number = DEFAULT_VAT_RATE,
+): PaymentIntakeIlsBreakdown {
+  let withoutVat = 0;
+  let withVat = 0;
+  const rate = Number.isFinite(usdRate) && usdRate > 0 ? usdRate : 0;
+  for (const line of lines) {
+    if (!paymentLineHasAmount(line)) continue;
+    const calc = calculatePaymentLine(line, rate, vatRate);
+    const n = normalizePaymentLine(line);
+    const usd = typeof n.usdAmount === "number" && n.usdAmount > 0 ? n.usdAmount : 0;
+    if (calc.ils.hasAmount) {
+      withoutVat += paymentLineAppliesVat(n) ? calc.ils.baseAmount : calc.ils.finalAmount;
+      withVat += calc.ils.finalAmount;
+    }
+    if (usd > 0 && rate > 0) {
+      const converted = convertUsdToIlsWithAddedVat(usd, rate, paymentLineAppliesVat(n));
+      withoutVat += converted.ilsNet;
+      withVat += converted.ilsGrossWithVat;
+    }
+  }
+  const totalIlsWithoutVat = roundMoney2(withoutVat);
+  const totalIlsWithVat = roundMoney2(withVat);
+  return {
+    totalIlsWithoutVat,
+    vatAmount: roundMoney2(totalIlsWithVat - totalIlsWithoutVat),
+    totalIlsWithVat,
+  };
+}
+
+export function paymentIntakeIlsTotal(lines: PaymentLine[], usdRate: number, vatRate: number = DEFAULT_VAT_RATE): number {
+  return paymentIntakeIlsBreakdown(lines, usdRate, vatRate).totalIlsWithVat;
 }
 
 /** סכום בסיס לפני מע״מ בדולרים — רק ממדד דולר */

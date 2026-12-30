@@ -25,6 +25,7 @@ export type PaymentEntryPayload = {
   commissionPercent: string;
   status: PaymentRecordStatus;
   cancelReason: string | null;
+  cancelledAtYmd: string | null;
   customer: {
     id: string;
     displayName: string;
@@ -160,6 +161,7 @@ function transformPaymentEntryRow(row: {
   notes: string | null;
   status: PaymentRecordStatus;
   cancelReason: string | null;
+  cancelledAt: Date | null;
   customerId: string | null;
   checks?: SavedPaymentCheck[];
   customer: {
@@ -207,6 +209,7 @@ function transformPaymentEntryRow(row: {
       commissionPercent: commissionPercentStr,
       status: row.status,
       cancelReason: row.cancelReason?.trim() || null,
+      cancelledAtYmd: row.cancelledAt ? formatLocalYmd(row.cancelledAt) : null,
       customer: {
         id: row.customerId,
         displayName: cust.displayName ?? "",
@@ -244,6 +247,7 @@ const paymentEntrySelect = {
   notes: true,
   status: true,
   cancelReason: true,
+  cancelledAt: true,
   customerId: true,
   customer: {
     select: {
@@ -305,7 +309,7 @@ export async function loadPaymentEntryPayload(id: string): Promise<PaymentEntryP
       customerId: row.customerId,
       paymentNumber: row.paymentNumber,
       orderId: { not: null },
-      status: { not: "CANCELLED" },
+      status: row.status === "CANCELLED" ? "CANCELLED" : { not: "CANCELLED" },
       businessType: { not: "CUSTOMER_CREDIT" },
     },
     select: {

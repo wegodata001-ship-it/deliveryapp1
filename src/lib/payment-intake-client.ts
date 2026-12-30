@@ -258,6 +258,7 @@ export async function savePaymentIntakeClient(form: unknown): Promise<PaymentInt
 export async function fetchCustomerCommissionLedgerClient(
   customerId: string,
   toYmd?: string | null,
+  country?: string | null,
 ): Promise<
   | {
       ok: true;
@@ -272,6 +273,7 @@ export async function fetchCustomerCommissionLedgerClient(
 > {
   const params = new URLSearchParams({ customerId: customerId.trim() });
   if (toYmd?.trim()) params.set("toYmd", toYmd.trim());
+  if (country?.trim()) params.set("country", country.trim());
   const res = await fetch(`/api/payment-intake/commission-ledger?${params}`, NO_STORE);
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;

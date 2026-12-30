@@ -77,6 +77,10 @@ import {
 } from "@/lib/payment-intake-preview";
 import { convertDebtUsdToIlsIncludingVat } from "@/lib/usd-balance-ils-vat";
 import { softRefreshPaymentIntakeOrders } from "@/lib/payment-intake-orders-source";
+import {
+  overpaymentDebtCloseAutoAdjustIntents,
+  resolveIntakeOrdersAfterAutoAdjustIntents,
+} from "@/lib/payment-intake-auto-adjust-save";
 import { PaymentDocumentRateIcons } from "@/components/admin/PaymentDocumentRateIcons";
 import { attachDraftDocumentsAction, discardDraftDocumentsAction } from "@/app/admin/documents/actions";
 import {
@@ -170,6 +174,7 @@ import { getNextAhWeek, getPrevAhWeek } from "@/lib/weeks/ah-week";
 import { resolvePaymentIntakeAccountingPeriod } from "@/lib/payment-intake-accounting-period";
 import {
   defaultPaymentIntakeDateYmd,
+  defaultPaymentIntakeDateYmdForNewCapture,
   defaultPaymentIntakeWeekCode,
 } from "@/lib/payment-intake-default-week";
 import {
@@ -180,6 +185,7 @@ import {
 import {
   calculateTotalBaseIls,
   calculateTotals,
+  paymentIntakeIlsTotal,
   coercePaymentLineToIlsOnly,
   createDefaultPaymentLine,
   DEFAULT_VAT_RATE,
@@ -213,7 +219,11 @@ import {
   PaymentShortfallAfterSaveModal,
   type PaymentShortfallResolution,
 } from "@/components/admin/PaymentShortfallAfterSaveModal";
-import { computePaymentOverpayment, formatOverpaymentUsdSigned } from "@/lib/payment-overpayment";
+import {
+  computePaymentOverpayment,
+  formatOverpaymentUsdSigned,
+  paymentIntakeRequiresOverpaymentApproval,
+} from "@/lib/payment-overpayment";
 import {
   paymentCommissionResetDebtUsd,
   shouldShowPaymentCommissionResetButton,
@@ -235,12 +245,11 @@ import {
 } from "@/lib/payment-intake-dollar-rate";
 import { buildPaymentIntakeFxDetail } from "@/lib/payment-intake-fx-detail";
 import { PaymentIntakeFxDetailControl } from "@/components/admin/PaymentIntakeFxDetailControl";
-import { PaymentRateReconciliationModal } from "@/components/admin/PaymentRateReconciliationModal";
 import {
-  applyPaymentRateReconciliation,
-  previewPaymentRateReconciliation,
-  type PaymentRateReconciliationAudit,
-} from "@/lib/payment-intake-rate-reconciliation";
+  allocatedOrderIdsForRateCheck,
+  paymentIntakeOrderRateGate,
+} from "@/lib/payment-intake-order-rate-match";
+import { PaymentIntakeOrderRateMismatchNotice } from "@/components/admin/PaymentIntakeOrderRateMismatchNotice";
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
 import {
   cancelCustomerSearch,
@@ -480,6 +489,7 @@ type PaymentEntryResponse = {
   commissionPercent?: string | null;
   status?: "ACTIVE" | "CANCELLED";
   cancelReason?: string | null;
+  cancelledAtYmd?: string | null;
   customer: {
     id: string;
     displayName: string;
@@ -498,11 +508,12 @@ const NEW_CAPTURE_ROW_ID = "";
 
 function createNewCaptureLoadedPayment(
   paymentCode: string,
-  homeWeek?: string,
+  intakeWeek?: string,
+  paymentDateYmd?: string,
 ): PaymentEntryResponse {
   const now = new Date();
-  const week = defaultPaymentIntakeWeekCode(homeWeek);
-  const closing = defaultPaymentIntakeDateYmd(week);
+  const week = normalizeAhWeekCode(intakeWeek ?? "") ?? defaultPaymentIntakeWeekCode();
+  const closing = paymentDateYmd?.trim() || defaultPaymentIntakeDateYmd(week);
   return {
     id: NEW_CAPTURE_ROW_ID,
     paymentCode,
@@ -553,6 +564,7 @@ const PaymentIntakeLineCard = memo(function PaymentIntakeLineCard({
   onRemoveLine,
   onToggleCollapsed,
   onEnterInFirstAmount,
+  readOnly = false,
 }: {
   line: PaymentLine;
   idx: number;
@@ -569,6 +581,7 @@ const PaymentIntakeLineCard = memo(function PaymentIntakeLineCard({
   onRemoveLine: (id: string) => void;
   onToggleCollapsed: (line: PaymentLine, idx: number) => void;
   onEnterInFirstAmount?: () => void;
+  readOnly?: boolean;
 }) {
   const handleUpdate = useCallback(
     (patch: Partial<PaymentLine>) => onUpdateLine(line.id, patch),
@@ -592,6 +605,7 @@ const PaymentIntakeLineCard = memo(function PaymentIntakeLineCard({
       onRemove={handleRemove}
       allowedMethods={allowedMethods}
       onEnterInFirstAmount={onEnterInFirstAmount}
+      readOnly={readOnly}
     />
   );
 });
@@ -727,6 +741,8 @@ export function PaymentModalUpdated({
   const [customer, setCustomer] = useState<PaymentIntakeCustomerPayload | null>(null);
   const [customerPayments, setCustomerPayments] = useState<PaymentIntakeCustomerPaymentRow[]>([]);
   const [orders, setOrders] = useState<PaymentIntakeOrderRow[]>([]);
+  const ordersRef = useRef<PaymentIntakeOrderRow[]>([]);
+  ordersRef.current = orders;
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [loadingCustomer, setLoadingCustomer] = useState(false);
   const [ordersLoading, setOrdersLoading] = useState(false);
@@ -746,22 +762,26 @@ export function PaymentModalUpdated({
 
   /** קליטה שנטענה מ־GET /api/payments/entry או מעטפת קליטה חדשה */
   const [loadedPayment, setLoadedPayment] = useState<PaymentEntryResponse>(() =>
-    createNewCaptureLoadedPayment("", globalWeek),
+    createNewCaptureLoadedPayment(
+      "",
+      defaultPaymentIntakeWeekCode(globalWeek),
+      defaultPaymentIntakeDateYmdForNewCapture(globalWeek),
+    ),
   );
   /** קוד תשלום לתצוגה בלבד — נטען ברקע, לא מעדכן את loadedPayment (מונע remount / איבוד פוקוס) */
   const [previewPaymentCode, setPreviewPaymentCode] = useState<string | null>(null);
   const [paymentCodePreviewPending, setPaymentCodePreviewPending] = useState(true);
   const [paymentDateYmd, setPaymentDateYmd] = useState(() =>
-    defaultPaymentIntakeDateYmd(defaultPaymentIntakeWeekCode(globalWeek)),
+    defaultPaymentIntakeDateYmdForNewCapture(globalWeek),
   );
   /** תאריך מקור ההזמנות (שבת שבוע מקור) — נפרד מתאריך ביצוע התשלום */
   const [orderSourceDateYmd, setOrderSourceDateYmd] = useState(() =>
     defaultOrderSourceDateYmdForIntakeWeek(defaultPaymentIntakeWeekCode(globalWeek)),
   );
   const [editingOrderSourceDate, setEditingOrderSourceDate] = useState(false);
-  /** תאריך ביצוע קליטת תשלום — שבת השבוע הפיננסי (N−1), לא שבת שבוע הקליטה */
+  /** תאריך ביצוע קליטת תשלום — נשאר לפי השבוע הגלובלי בפתיחת קליטה חדשה */
   const [intakeDateYmd, setIntakeDateYmd] = useState(() =>
-    defaultPaymentIntakeDateYmd(defaultPaymentIntakeWeekCode(globalWeek)),
+    defaultPaymentIntakeDateYmdForNewCapture(globalWeek),
   );
   const [paymentTimeHm, setPaymentTimeHm] = useState(() => formatLocalHm(new Date()));
   const [weekDraft, setWeekDraft] = useState(() => defaultPaymentIntakeWeekCode(globalWeek));
@@ -815,11 +835,6 @@ export function PaymentModalUpdated({
   const [intakeDevAutoFixBusy, setIntakeDevAutoFixBusy] = useState(false);
   const [methodControlOpen, setMethodControlOpen] = useState(false);
   const [autoAdjustOpen, setAutoAdjustOpen] = useState(false);
-  const [rateReconcileOpen, setRateReconcileOpen] = useState(false);
-  const [rateReconcileOrderId, setRateReconcileOrderId] = useState<string | null>(null);
-  const [rateReconciliationAudit, setRateReconciliationAudit] = useState<PaymentRateReconciliationAudit | null>(null);
-  const [rateReconcileAllocations, setRateReconcileAllocations] = useState<Record<string, number> | null>(null);
-  const [rateSplitRequestId, setRateSplitRequestId] = useState("");
   const [paymentCardOpenIds, setPaymentCardOpenIds] = useState<Record<string, boolean>>({});
   /** רענון מקור ההזמנות המשותף (טבלה ראשית + חלון מתוכננים) */
   const [sharedOrdersRefreshing, setSharedOrdersRefreshing] = useState(false);
@@ -832,7 +847,12 @@ export function PaymentModalUpdated({
       surplusDisposition?: SurplusDisposition | null,
       options?: {
         paymentsOverride?: PaymentLine[];
-        autoAdjustIntents?: Array<{ method: string; currency: "USD" | "ILS"; amountNative: number }>;
+        autoAdjustIntents?: Array<{
+          method: string;
+          currency: "USD" | "ILS";
+          amountNative: number;
+          vatMode?: "EXEMPT" | "BEFORE_VAT" | "INCLUDING_VAT" | null;
+        }>;
       },
     ) => ReturnType<typeof performSave>) | null
   >(null);
@@ -1060,7 +1080,7 @@ export function PaymentModalUpdated({
     return normalizeAhWeekCode(weekDraft.trim()) ?? DEFAULT_WEEK_CODE;
   }, [weekDraft]);
 
-  /** שבוע מקור ההזמנות — שבוע קודם לקליטה, או לפי תאריך מקור ידני */
+  /** שבוע מקור ההזמנות — אותו שבוע קליטה שנבחר, או לפי תאריך מקור ידני */
   const orderSourceWeekCode = useMemo(() => {
     return (
       weekCodeForPaymentIntakeOrders(intakeWeekCode, orderSourceDateYmd) ??
@@ -1201,9 +1221,12 @@ export function PaymentModalUpdated({
       return;
     }
     const gen = ++customerOpenDebtFetchGenRef.current;
-    const res = await fetchPaymentIntakeSnapshotClient(cid, null, intakeDocumentWorkCountry, {
-      forceNetwork: true,
-    });
+    const res = await fetchPaymentIntakeSnapshotClient(
+      cid,
+      orderSourceWeekCode,
+      intakeDocumentWorkCountry,
+      { forceNetwork: true },
+    );
     if (gen !== customerOpenDebtFetchGenRef.current) return;
     if (res.ok) {
       setCustomerOpenDebtSignedUsd(parseMoneyStringOrZero(String(res.openDebtSignedUsd)));
@@ -1216,7 +1239,7 @@ export function PaymentModalUpdated({
         cur?.id === cid ? { ...cur, customerBalanceUsd: res.internalSignedUsd } : cur,
       );
     }
-  }, [intakeDocumentWorkCountry]);
+  }, [intakeDocumentWorkCountry, orderSourceWeekCode]);
 
   useEffect(() => {
     if (!customer?.id?.trim()) {
@@ -1463,6 +1486,45 @@ export function PaymentModalUpdated({
     ],
   );
 
+  const orderRateMismatches = useMemo(() => {
+    if (!customer || !(totals.totalUsd > 0.02) || !(rateN > 0)) return [];
+    const rateOrders =
+      isExistingPayment && (loadedPayment.orderAllocations?.length ?? 0) > 0
+        ? restoreIntakeOrdersForExistingCapture(orders, loadedPayment.orderAllocations ?? [])
+        : orders;
+    const rateAmountUsd = isExistingPayment ? totals.totalUsd : paymentApplyUsd;
+    const matchedRows = matchPaymentToOrders(
+      toPaymentIntakeBases(rateOrders),
+      rateAmountUsd,
+      prioritizedSet,
+    );
+    let allocatedOrderIds = allocatedOrderIdsForRateCheck(
+      matchedRows.map((row) => ({ orderId: row.id, amountUsd: row.allocationUsd })),
+    );
+    if (allocatedOrderIds.length === 0) {
+      const included = includedIds ? new Set(includedIds) : null;
+      allocatedOrderIds = rateOrders
+        .filter((order) => Number(order.dbRemainingUsd) > 0.02 && (!included || included.has(order.id)))
+        .map((order) => order.id);
+    }
+    const gate = paymentIntakeOrderRateGate({
+      paymentRate: rateN,
+      orders: rateOrders,
+      allocatedOrderIds,
+    });
+    return gate.ok ? [] : gate.mismatches;
+  }, [
+    customer,
+    orders,
+    includedIds,
+    isExistingPayment,
+    loadedPayment.orderAllocations,
+    totals.totalUsd,
+    paymentApplyUsd,
+    rateN,
+    prioritizedSet,
+  ]);
+
   const hasMethodMismatchLive = useMemo(
     () => intakeHasMethodMismatch(liveIntakeDevRows),
     [liveIntakeDevRows],
@@ -1580,52 +1642,6 @@ export function PaymentModalUpdated({
     paymentPreview.collectibleDebtUsd,
   ]);
 
-  const rateReconcilePreview = useMemo(
-    () =>
-      previewPaymentRateReconciliation({
-        orders: orders.map((order) => ({
-          id: order.id,
-          orderNumber: order.orderNumber,
-          rate: String(order.rate ?? ""),
-          totalUsd: Number(order.totalAmountUsd) || 0,
-          paidUsd: Number(order.dbPaidUsd) || 0,
-          remainingUsd: Number.isFinite(Number(order.dbRemainingUsd))
-            ? Math.max(0, Number(order.dbRemainingUsd))
-            : Math.max(0, (Number(order.totalAmountUsd) || 0) - (Number(order.dbPaidUsd) || 0)),
-          commissionUsd: Number(order.commissionUsd) || 0,
-          rootOrderId: order.rateSplitRootOrderId,
-          splitSequence: order.rateSplitSequence,
-          dateYmd: order.dateYmd,
-        })),
-        includedIds,
-        allocatedOrderIds: isExistingPayment
-          ? (loadedPayment.orderAllocations ?? []).map((row) => row.orderId)
-          : null,
-        lines: payments,
-        intakeRate: rateN,
-        selectedOrderId: rateReconcileOrderId,
-        openDebtUsd: customerBalanceResetPending ? 0 : Number(customerOpenDebtSignedUsd) || 0,
-        availableCreditUsd: displayCreditBalanceUsd,
-        isExistingPayment,
-        savedBaselineTotalUsd: savedBaselinePaymentTotalUsd,
-        allocationOverrides: rateReconcileAllocations,
-      }),
-    [
-      orders,
-      includedIds,
-      isExistingPayment,
-      loadedPayment.orderAllocations,
-      payments,
-      rateN,
-      rateReconcileOrderId,
-      rateReconcileAllocations,
-      customerBalanceResetPending,
-      customerOpenDebtSignedUsd,
-      displayCreditBalanceUsd,
-      savedBaselinePaymentTotalUsd,
-    ],
-  );
-
   const customerNetBalanceToneValue = customerNetBalanceTone(customerNetBalanceUsd);
   const customerNetBalanceUsdText = formatCustomerNetBalanceUsd(customerNetBalanceUsd);
   const customerNetBalanceIls = convertDebtUsdToIlsIncludingVat(Math.abs(customerNetBalanceUsd), rateN);
@@ -1689,16 +1705,13 @@ export function PaymentModalUpdated({
     : customerNetBalanceToneValue;
 
   /**
-   * שורות חוסמות לתצוגה — אמצעי / שער.
+   * שורות חוסמות לתצוגה — אמצעי תשלום.
    * תשלום יתר (payment > openDebt) מטופל רק בחלון «התקבל תשלום יתר».
    * אין להציג באנר «נדרש עדכון חלוקת אמצעי תשלום» על excess במצב עודף.
    * חשוב: להשתמש ב-SSOT של יתרת התשלום (paymentBalance), לא בסיכום איפוס יתרה.
    */
   const intakeCorrectionRows = useMemo(
-    () =>
-      filterIntakeCorrectionRowsForDisplay(liveIntakeDevRows, paymentBalanceDisplay.state).filter(
-        (row) => row.rowTone !== "rate",
-      ),
+    () => filterIntakeCorrectionRowsForDisplay(liveIntakeDevRows, paymentBalanceDisplay.state),
     [liveIntakeDevRows, paymentBalanceDisplay.state],
   );
 
@@ -2127,8 +2140,6 @@ export function PaymentModalUpdated({
         dollarRateTouchedRef.current = true;
         setDollarRate(snap.dollarRate.trim());
       }
-      setRateReconciliationAudit(null);
-      setRateReconcileAllocations(null);
       setCommissionPercentStr(
         snap.commissionPercent?.trim() ? snap.commissionPercent.trim() : systemCommissionPercentStr,
       );
@@ -2180,8 +2191,6 @@ export function PaymentModalUpdated({
         dollarRateTouchedRef.current = true;
         setDollarRate(snap.dollarRate.trim());
       }
-      setRateReconciliationAudit(null);
-      setRateReconcileAllocations(null);
       setCommissionPercentStr(
         snap.commissionPercent?.trim() ? snap.commissionPercent.trim() : systemCommissionPercentStr,
       );
@@ -2412,8 +2421,6 @@ export function PaymentModalUpdated({
         dollarRateTouchedRef.current = true;
         setDollarRate(snap.dollarRate);
       }
-      setRateReconciliationAudit(null);
-      setRateReconcileAllocations(null);
       setCommissionPercentStr(snap.commissionPercentStr);
       setPayments(
         snap.payments.length > 0
@@ -2508,9 +2515,6 @@ export function PaymentModalUpdated({
       }
       setWeekDraft(norm);
       setWeekInputErr(null);
-      const closing = defaultPaymentIntakeDateYmd(norm);
-      setIntakeDateYmd(closing);
-      setPaymentDateYmd(closing);
       setOrderSourceDateYmd(defaultOrderSourceDateYmdForIntakeWeek(norm));
       if (opts?.reloadOrders && customer?.id) {
         const srcWeek = weekCodeForPaymentIntakeOrders(norm) ?? resolveOrderSourceWeekCode(norm);
@@ -2522,26 +2526,20 @@ export function PaymentModalUpdated({
 
   const shiftIntakeWeek = useCallback(
     (delta: -1 | 1) => {
+      if (loadedPayment?.status === "CANCELLED") return;
       const cur =
         normalizeAhWeekCode(weekDraft) ?? defaultPaymentIntakeWeekCode(globalWeek);
       const next =
         delta === -1 ? getPrevAhWeek(cur)?.code : getNextAhWeek(cur)?.code;
       if (next) applyIntakeWeekCode(next, { reloadOrders: true });
     },
-    [weekDraft, globalWeek, applyIntakeWeekCode],
+    [weekDraft, globalWeek, applyIntakeWeekCode, loadedPayment?.status],
   );
 
   const goToCurrentWorkWeek = useCallback(() => {
+    if (loadedPayment?.status === "CANCELLED") return;
     applyIntakeWeekCode(defaultPaymentIntakeWeekCode(globalWeek), { reloadOrders: true });
-  }, [applyIntakeWeekCode, globalWeek]);
-
-  useEffect(() => {
-    const isNewCapture = !loadedPayment.id?.trim();
-    if (!isNewCapture) return;
-    applyIntakeWeekCode(defaultPaymentIntakeWeekCode(globalWeek), {
-      reloadOrders: !!customer?.id?.trim(),
-    });
-  }, [globalWeek]); // eslint-disable-line react-hooks/exhaustive-deps -- sync new-capture intake week to selected work week
+  }, [applyIntakeWeekCode, globalWeek, loadedPayment?.status]);
 
   /** בחירת לקוח מיידית — פוקוס לסכום; הזמנות נטענות ברקע בלי לאפס את הטבלה */
   const selectCustomerQuick = useCallback(
@@ -2820,15 +2818,11 @@ export function PaymentModalUpdated({
     dollarRateTouchedRef.current = false;
     commissionPercentTouchedRef.current = false;
     setDollarRate(defaultRate.toFixed(4));
-    setRateReconciliationAudit(null);
-    setRateReconcileAllocations(null);
-    setRateReconcileOpen(false);
-    setRateReconcileOrderId(null);
     setCommissionPercentStr(systemCommissionPercentStr);
     const defWeek = defaultPaymentIntakeWeekCode(globalWeek);
     setWeekDraft(defWeek);
     setWeekInputErr(null);
-    const closing = defaultPaymentIntakeDateYmd(defWeek);
+    const closing = defaultPaymentIntakeDateYmdForNewCapture(globalWeek);
     setPaymentDateYmd(closing);
     setOrderSourceDateYmd(defaultOrderSourceDateYmdForIntakeWeek(defWeek));
     setIntakeDateYmd(closing);
@@ -2858,7 +2852,13 @@ export function PaymentModalUpdated({
     setCancelReasonDraft("");
     setCancelNotesDraft("");
     setCancelRequestHint({ status: "none" });
-    setLoadedPayment(createNewCaptureLoadedPayment("", globalWeek));
+    setLoadedPayment(
+      createNewCaptureLoadedPayment(
+        "",
+        defWeek,
+        defaultPaymentIntakeDateYmdForNewCapture(globalWeek),
+      ),
+    );
     clearPaymentEntryCaches();
     baselineSigRef.current = "";
     refreshPaymentCodePreview();
@@ -3187,6 +3187,7 @@ export function PaymentModalUpdated({
   }
 
   function addPaymentLine(preset?: Partial<PaymentLine>) {
+    if (loadedPayment?.status === "CANCELLED") return;
     // newest first — תשלום חדש מופיע ראשון, ישנים נדחפים למטה.
     setPayments((cur) => [{ ...createDefaultLine(), ...preset, id: newLineId() }, ...cur]);
     setPaymentCardOpenIds({});
@@ -3217,11 +3218,13 @@ export function PaymentModalUpdated({
   }, [payments.length]);
 
   const removePaymentLine = useCallback((id: string) => {
+    if (loadedPayment?.status === "CANCELLED") return;
     setPayments((cur) => cur.filter((x) => x.id !== id));
-  }, []);
+  }, [loadedPayment?.status]);
 
   const updatePaymentLine = useCallback(
     (id: string, patch: Partial<PaymentLine>) => {
+      if (loadedPayment?.status === "CANCELLED") return;
       setHighlightInvalidCheckFields(false);
       setPayments((cur) =>
         cur.map((x) => {
@@ -3233,10 +3236,11 @@ export function PaymentModalUpdated({
         }),
       );
     },
-    [isExistingPayment, rateN],
+    [isExistingPayment, rateN, loadedPayment?.status],
   );
 
   function updatePaymentLineCheck(lineId: string, checkId: string, patch: Partial<PaymentLineCheck>) {
+    if (loadedPayment?.status === "CANCELLED") return;
     setHighlightInvalidCheckFields(false);
     setPayments((cur) =>
       cur.map((line) => {
@@ -3251,6 +3255,7 @@ export function PaymentModalUpdated({
   }
 
   function addPaymentLineCheck(lineId: string) {
+    if (loadedPayment?.status === "CANCELLED") return;
     setHighlightInvalidCheckFields(false);
     setPayments((cur) =>
       cur.map((line) => {
@@ -3262,6 +3267,7 @@ export function PaymentModalUpdated({
   }
 
   function removePaymentLineCheck(lineId: string, checkId: string) {
+    if (loadedPayment?.status === "CANCELLED") return;
     setHighlightInvalidCheckFields(false);
     setPayments((cur) =>
       cur.map((line) => {
@@ -3294,7 +3300,12 @@ export function PaymentModalUpdated({
     surplusDisposition?: SurplusDisposition | null,
     options?: {
       paymentsOverride?: PaymentLine[];
-      autoAdjustIntents?: Array<{ method: string; currency: "USD" | "ILS"; amountNative: number }>;
+      autoAdjustIntents?: Array<{
+        method: string;
+        currency: "USD" | "ILS";
+        amountNative: number;
+        vatMode?: "EXEMPT" | "BEFORE_VAT" | "INCLUDING_VAT" | null;
+      }>;
       applyCustomerBalanceReset?: boolean;
       balanceResetOrderIds?: string[];
     },
@@ -3321,6 +3332,10 @@ export function PaymentModalUpdated({
     setSaveErr(null);
     setHighlightInvalidCheckFields(false);
     if (saveBusy || saveLockRef.current) return { ok: false };
+    if (loadedPayment?.status === "CANCELLED") {
+      setSaveErr("תשלום מבוטל — קריאה בלבד");
+      return { ok: false };
+    }
     if (!customer) {
       setSaveErr("יש לבחור לקוח מהרשימה");
       return { ok: false };
@@ -3348,6 +3363,19 @@ export function PaymentModalUpdated({
       return { ok: false };
     }
     }
+    if (
+      !resetOnly &&
+      paymentIntakeRequiresOverpaymentApproval({
+        openDebtUsd: totalDebtBeforePaymentUsd,
+        incomingPaymentUsd: saveTotals.totalUsd,
+        surplusDisposition: surplusDisposition ?? null,
+      })
+    ) {
+      if (!openInlineOverageModal(saveAfterOverageRef.current)) {
+        setSaveErr("זוהה תשלום יתר. יש לאשר את הטיפול בעודף לפני שמירת התשלום.");
+      }
+      return { ok: false };
+    }
     // חוק עסקי ראשון — אמצעי התשלום המתוכננים מחייבים.
     // אין העברת חוב בין אמצעים; שינוי אמצעי — רק במסך אמצעי מתוכננים.
     // עודף אמיתי לאחר סגירת כל החוב — חלון ייעודי.
@@ -3356,56 +3384,110 @@ export function PaymentModalUpdated({
       const freshEntry = await fetchPaymentEntryClient(savedCapturePaymentId, { forceNetwork: true });
       existingAllocations = freshEntry?.orderAllocations ?? [];
     }
-    const methodGateOrders =
+    const enteredByBucketForSave = options?.paymentsOverride
+      ? buildEnteredByBucket(aggregateLivePaymentFormKpis(saveLines, rateN))
+      : buildEnteredByBucket(liveFormKpis);
+    const totalPaymentUsdForSave = isExistingPayment ? saveTotals.totalUsd : paymentApplyUsd;
+    const restoreGateOrders = (source: PaymentIntakeOrderRow[]) =>
       isExistingPayment && existingAllocations.length > 0
-        ? restoreIntakeOrdersForExistingCapture(orders, existingAllocations)
-        : orders;
-    const methodGate = classifyMethodIntakeGate({
+        ? restoreIntakeOrdersForExistingCapture(source, existingAllocations)
+        : source;
+    const saveAutoAdjustIntents =
+      options?.autoAdjustIntents && options.autoAdjustIntents.length > 0
+        ? options.autoAdjustIntents
+        : overpaymentDebtCloseAutoAdjustIntents({
+            orders: restoreGateOrders(ordersRef.current),
+            includedOrderIds: includedIds,
+            enteredByBucket: enteredByBucketForSave,
+            totalPaymentUsd: totalPaymentUsdForSave,
+            paymentLines: saveLines,
+            exchangeRate: rateN,
+            customerOpenDebtUsd: totalDebtBeforePaymentUsd,
+          });
+    const resolveGateOrders = (source: PaymentIntakeOrderRow[]) =>
+      resolveIntakeOrdersAfterAutoAdjustIntents({
+        orders: restoreGateOrders(source),
+        intents: saveAutoAdjustIntents,
+        exchangeRate: rateN,
+        customerOpenDebtUsd: totalDebtBeforePaymentUsd,
+      });
+    let methodGateOrders = resolveGateOrders(ordersRef.current);
+    let methodGate = classifyMethodIntakeGate({
       orders: methodGateOrders,
       includedOrderIds: includedIds,
-      enteredByBucket: buildEnteredByBucket(liveFormKpis),
-      totalPaymentUsd: isExistingPayment ? saveTotals.totalUsd : paymentApplyUsd,
+      enteredByBucket: enteredByBucketForSave,
+      totalPaymentUsd: totalPaymentUsdForSave,
     });
-    // תשלום יתר שאושר (commission/credit) + כיסוי מלא של החוב:
-    // excess על אמצעי נספג כעודף ולא כחריגת חלוקה. DEBT_TRANSFER עדיין נחסם.
-    const surplusApproved =
-      surplusDisposition === "commission" || surplusDisposition === "credit";
-    const paymentCoversDebt = isExistingPayment
-      ? paymentApplyUsd + 0.01 >= totalDebtBeforePaymentUsd || isExistingPaymentUnchanged(paymentApplyUsd)
-      : saveTotals.totalUsd + 0.01 >= totalDebtBeforePaymentUsd;
-    const allowMethodExcessAsApprovedSurplus =
-      surplusApproved &&
-      paymentCoversDebt &&
-      methodGate.kind === "METHOD_DEVIATION";
     if (
       !resetOnly &&
-      (methodGate.kind === "METHOD_DEVIATION" || methodGate.kind === "DEBT_TRANSFER") &&
-      !allowMethodExcessAsApprovedSurplus
+      (methodGate.kind === "METHOD_DEVIATION" || methodGate.kind === "DEBT_TRANSFER")
+    ) {
+      // ולידציה מחדש מול החלוקה העדכנית בשרת — אחרי התאמה אוטומטית ה־state עלול להיות ישן.
+      const freshOrders = await refreshSharedPaymentIntakeOrders();
+      if (freshOrders) {
+        methodGateOrders = resolveGateOrders(freshOrders);
+        methodGate = classifyMethodIntakeGate({
+          orders: methodGateOrders,
+          includedOrderIds: includedIds,
+          enteredByBucket: enteredByBucketForSave,
+          totalPaymentUsd: totalPaymentUsdForSave,
+        });
+      }
+    }
+    if (
+      !resetOnly &&
+      (methodGate.kind === "METHOD_DEVIATION" || methodGate.kind === "DEBT_TRANSFER")
     ) {
       setIntakeDevRows(liveIntakeDevRows);
       setSaveErr("אמצעי התשלום בפועל שונים מהחלוקה שהוגדרה. יש לעדכן את ההזמנה לפני הקליטה.");
       return { ok: false };
     }
 
-    // חריגת שער נשמרת כהפרש שער. יתרת הלקוח נשארת לפי סכום הדולרים.
+    // שער התשלום חייב להיות זהה לשער כל הזמנה שמקבלת הקצאה. אין עדכון שער מתוך הקליטה.
     // חשוב: קרדיט קיים ללקוח לא אומר שצריך "לכפות" תשלום כיתרת זכות.
     // תמיד מנסים Allocation (FIFO) קודם; רק עודף מטופל כקרדיט/עמלה לפי בחירת משתמש.
     const forceCustomerCreditPayment = false;
+    const rateCheckOrders = restoreGateOrders(ordersRef.current);
+    const rateCheckBases =
+      rateCheckOrders === ordersRef.current ? bases : toPaymentIntakeBases(rateCheckOrders);
     const allocDiag = logPaymentAllocationPreSave({
       source: "payment-modal",
       customerId: customer?.id ?? null,
       customerLoaded: Boolean(customer),
       ordersLoading,
-      ordersCount: orders.length,
+      ordersCount: rateCheckOrders.length,
       paymentAmountUsd: saveTotals.totalUsd,
       selectedOrderIds: includedIds,
       weekCode: intakeWeekCode,
-      bases,
+      bases: rateCheckBases,
       prioritizedOrderIds: prioritizedSet,
       forceCustomerCreditPayment,
       lastCustomerSearchExactOnly: lastEditedFieldRef.current === "code",
       custSearchNoHits,
     });
+    if (!resetOnly) {
+      let allocatedOrderIds = allocatedOrderIdsForRateCheck(
+        allocDiag.allocationTargets.map((target) => ({
+          orderId: target.orderId,
+          amountUsd: target.amountUsd,
+        })),
+      );
+      if (allocatedOrderIds.length === 0) {
+        const included = includedIds ? new Set(includedIds) : null;
+        allocatedOrderIds = rateCheckOrders
+          .filter((order) => Number(order.dbRemainingUsd) > 0.02 && (!included || included.has(order.id)))
+          .map((order) => order.id);
+      }
+      const orderRateGate = paymentIntakeOrderRateGate({
+        paymentRate: rateN,
+        orders: rateCheckOrders,
+        allocatedOrderIds,
+      });
+      if (!orderRateGate.ok) {
+        setSaveErr(orderRateGate.error);
+        return { ok: false };
+      }
+    }
     const { byOrderId, unallocatedUsd } = {
       byOrderId: new Map(allocDiag.allocationTargets.map((t) => [t.orderId, t.amountUsd])),
       unallocatedUsd: allocDiag.unallocatedUsd,
@@ -3454,17 +3536,15 @@ export function PaymentModalUpdated({
       draftNameAr: draftCustomer.nameAr.trim() || null,
       draftNameEn: draftCustomer.nameEn.trim() || null,
       draftPhone: draftCustomer.phone.trim() || null,
-      deferSurplusDisposition: !surplusDisposition && (intakeCollectibleDebtUsd ?? 0) > 0.02,
+      deferSurplusDisposition: false,
       saveSurplusAsCredit:
         surplusDisposition === "credit" ||
         (!surplusDisposition && (intakeCollectibleDebtUsd ?? 0) <= 0.02),
       surplusDisposition:
         surplusDisposition ??
         ((intakeCollectibleDebtUsd ?? 0) <= 0.02 ? "credit" : null),
-      autoAdjustIntents: options?.autoAdjustIntents ?? null,
+      autoAdjustIntents: saveAutoAdjustIntents ?? null,
       existingPaymentId: isExistingPayment ? savedCapturePaymentId : null,
-      rateReconciliation: rateReconciliationAudit,
-      rateSplitRequestId: rateSplitRequestId || null,
     });
     } catch (error) {
       saveLockRef.current = false;
@@ -3479,8 +3559,6 @@ export function PaymentModalUpdated({
       setSaveErr(paymentIntakeUserErrorMessage(res.error));
       return { ok: false };
     }
-    setRateReconciliationAudit(null);
-    setRateReconcileAllocations(null);
     const primaryPaymentCode = res.saved.primaryPaymentCode?.trim() ?? "";
     if (!primaryPaymentCode) {
       saveLockRef.current = false;
@@ -3649,8 +3727,6 @@ export function PaymentModalUpdated({
     const cid = customer?.id;
     if (!cid) return;
     setPayments([createDefaultLine()]);
-    setRateReconciliationAudit(null);
-    setRateReconcileAllocations(null);
     setPaymentTimeHm(formatLocalHm(new Date()));
     setIncludedIds(null);
     setCustomerBalanceResetPending(false);
@@ -4078,9 +4154,9 @@ export function PaymentModalUpdated({
    * רענון אחד למקור ההזמנות המשותף — מעדכן את טבלת הקליטה ואת חלון האמצעים יחד.
    * לא מאפס בחירת הזמנות / טופס תשלום / טיוטת לקוח.
    */
-  async function refreshSharedPaymentIntakeOrders() {
+  async function refreshSharedPaymentIntakeOrders(): Promise<PaymentIntakeOrderRow[] | null> {
     const cid = customer?.id?.trim();
-    if (!cid) return;
+    if (!cid) return null;
     setSharedOrdersRefreshing(true);
     try {
       // ביטול cache ישן — KPI והטבלה חייבים להיגזר מנתונים טריים בלבד.
@@ -4090,7 +4166,8 @@ export function PaymentModalUpdated({
         weekCode: orderSourceWeekCode,
         workCountry: intakeDocumentWorkCountry,
       });
-      if (!res.ok) return;
+      if (!res.ok) return null;
+      ordersRef.current = res.orders;
       setOrders(res.orders);
       setCustomerOpenDebtSignedUsd(parseMoneyStringOrZero(String(res.openDebtSignedUsd)));
       setCustomerLedgerChargesUsd(Number(res.totalOrdersBeforeCommissionUsd) || 0);
@@ -4105,6 +4182,7 @@ export function PaymentModalUpdated({
           ? { ...cur, customerBalanceUsd: res.internalSignedUsd || res.customerBalanceUsd }
           : cur,
       );
+      return res.orders;
     } finally {
       setSharedOrdersRefreshing(false);
     }
@@ -4264,7 +4342,7 @@ export function PaymentModalUpdated({
 
   return (
     <>
-      <div className="payment-modal">
+      <div className={`payment-modal${paymentIsCancelled ? " payment-modal--cancelled" : ""}`}>
         <div className="payment-modal-split payment-layout">
           <div className="payment-modal-main payment-table" dir="rtl">
             <div className="payment-modal-rate-strip" dir="rtl">
@@ -4279,23 +4357,6 @@ export function PaymentModalUpdated({
                     title={!customer ? "יש לבחור לקוח לפני ביצוע התאמה" : "התאמה אוטומטית"}
                   >
                     ⚙ התאמה אוטומטית
-                  </button>
-                ) : null}
-                {canEditOrders &&
-                rateReconcilePreview.usdBefore > 0.001 &&
-                rateReconcilePreview.orders.some((row) => row.differs) ? (
-                  <button
-                    type="button"
-                    className="payment-upd-rate-reconcile-btn"
-                    onClick={() => {
-                      setRateReconcileOrderId(null);
-                      setRateReconcileAllocations(null);
-                      setRateReconcileOpen(true);
-                    }}
-                    disabled={!customer || captureReadOnly}
-                    title="התאמת שער דולר"
-                  >
-                    התאמת שער דולר
                   </button>
                 ) : null}
                 <span className="payment-modal-rate-strip-item">
@@ -4326,8 +4387,6 @@ export function PaymentModalUpdated({
                     onChange={(e) => {
                       dollarRateTouchedRef.current = true;
                       setDollarRate(sanitizePaymentIntakeRateInput(e.target.value));
-                      setRateReconciliationAudit(null);
-                      setRateReconcileAllocations(null);
                     }}
                     aria-label="שער דולר"
                     readOnly={captureReadOnly}
@@ -4387,6 +4446,7 @@ export function PaymentModalUpdated({
                         className="payment-modal-cust-lupe"
                         aria-label="חיפוש לפי קוד לקוח"
                         onClick={() => triggerFieldSearch("code")}
+                        disabled={captureReadOnly}
                       >
                         <Search size={16} strokeWidth={1.75} aria-hidden />
                       </button>
@@ -4401,6 +4461,7 @@ export function PaymentModalUpdated({
                         value={draftCustomer.code}
                         onChange={(e) => onDraftCustomerChange("code", e.target.value)}
                         onKeyDown={(e) => handleCustomerFieldKeyDown("code", e)}
+                        readOnly={captureReadOnly}
                       />
                       {customerCodeEnterBusy || (custSearching && custSearchField === "code") ? (
                         <span className="payment-modal-cust-code-busy-spin" aria-hidden>
@@ -4417,6 +4478,7 @@ export function PaymentModalUpdated({
                         className="payment-modal-cust-lupe"
                         aria-label="חיפוש לפי שם לקוח"
                         onClick={() => triggerFieldSearch("displayName")}
+                        disabled={captureReadOnly}
                       >
                         <Search size={16} strokeWidth={1.75} aria-hidden />
                       </button>
@@ -4428,6 +4490,7 @@ export function PaymentModalUpdated({
                       value={draftCustomer.displayName}
                       onChange={(e) => onDraftCustomerChange("displayName", e.target.value)}
                       onKeyDown={(e) => handleCustomerFieldKeyDown("displayName", e)}
+                      readOnly={captureReadOnly}
                     />
                   </label>
                   <label className="payment-modal-cust-inp-wrap">
@@ -4441,6 +4504,7 @@ export function PaymentModalUpdated({
                       value={draftCustomer.nameEn}
                       onChange={(e) => onDraftCustomerChange("nameEn", e.target.value)}
                       onKeyDown={(e) => handleCustomerFieldKeyDown("nameEn", e)}
+                      readOnly={captureReadOnly}
                     />
                   </label>
                   <label className="payment-modal-cust-inp-wrap">
@@ -4451,6 +4515,7 @@ export function PaymentModalUpdated({
                         className="payment-modal-cust-lupe"
                         aria-label="חיפוש לפי שם בערבית"
                         onClick={() => triggerFieldSearch("nameAr")}
+                        disabled={captureReadOnly}
                       >
                         <Search size={16} strokeWidth={1.75} aria-hidden />
                       </button>
@@ -4464,6 +4529,7 @@ export function PaymentModalUpdated({
                       value={draftCustomer.nameAr}
                       onChange={(e) => onDraftCustomerChange("nameAr", e.target.value)}
                       onKeyDown={(e) => handleCustomerFieldKeyDown("nameAr", e)}
+                      readOnly={captureReadOnly}
                     />
                   </label>
                 <label className="payment-modal-cust-inp-wrap">
@@ -4477,6 +4543,7 @@ export function PaymentModalUpdated({
                     value={draftCustomer.phone}
                     onChange={(e) => onDraftCustomerChange("phone", e.target.value)}
                     onKeyDown={(e) => handleCustomerFieldKeyDown("phone", e)}
+                    readOnly={captureReadOnly}
                   />
                 </label>
                   <label className="payment-modal-cust-inp-wrap">
@@ -4487,6 +4554,7 @@ export function PaymentModalUpdated({
                         className="payment-modal-cust-lupe"
                         aria-label="חיפוש לפי אינדקס"
                         onClick={() => triggerFieldSearch("index")}
+                        disabled={captureReadOnly}
                       >
                         <Search size={16} strokeWidth={1.75} aria-hidden />
                       </button>
@@ -4499,6 +4567,7 @@ export function PaymentModalUpdated({
                       value={draftCustomer.index}
                       onChange={(e) => onDraftCustomerChange("index", e.target.value)}
                       onKeyDown={(e) => handleCustomerFieldKeyDown("index", e)}
+                      readOnly={captureReadOnly}
                     />
                   </label>
                   <button
@@ -4710,7 +4779,7 @@ export function PaymentModalUpdated({
                     aria-label="שעה"
                   />
                 ) : (
-                  <button type="button" className="payment-modal-inline-static" onClick={() => setEditingBadge("time")} aria-label="שעה — עריכה">
+                  <button type="button" className="payment-modal-inline-static" onClick={() => { if (!captureReadOnly) setEditingBadge("time"); }} disabled={captureReadOnly} aria-label="שעה — עריכה">
                     <span dir="ltr">{paymentTimeHm?.trim() ? paymentTimeHm : "—"}</span>
                   </button>
                 )}
@@ -4732,7 +4801,7 @@ export function PaymentModalUpdated({
                     aria-label="תאריך ביצוע תשלום"
                   />
                 ) : (
-                  <button type="button" className="payment-modal-inline-static" onClick={() => setEditingBadge("date")} aria-label="תאריך ביצוע תשלום — עריכה">
+                  <button type="button" className="payment-modal-inline-static" onClick={() => { if (!captureReadOnly) setEditingBadge("date"); }} disabled={captureReadOnly} aria-label="תאריך ביצוע תשלום — עריכה">
                     <span dir="ltr">{formatSlashDate(paymentDateYmd)}</span>
                   </button>
                 )}
@@ -4757,7 +4826,7 @@ export function PaymentModalUpdated({
                     <option value="UAE">אמירויות</option>
                   </select>
                 ) : (
-                  <button type="button" className="payment-modal-inline-static" onClick={() => setEditingBadge("country")} aria-label="מדינה — עריכה">
+                  <button type="button" className="payment-modal-inline-static" onClick={() => { if (!captureReadOnly) setEditingBadge("country"); }} disabled={captureReadOnly} aria-label="מדינה — עריכה">
                     {countryBadgeDisplay}
                   </button>
                 )}
@@ -4766,6 +4835,7 @@ export function PaymentModalUpdated({
                   <AhWeekNavPrevButton
                     className="payment-modal-week-arrow"
                     variant="angle"
+                    disabled={captureReadOnly}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => shiftIntakeWeek(-1)}
                   />
@@ -4775,6 +4845,7 @@ export function PaymentModalUpdated({
                     aria-label="שבוע קליטה לפי בית"
                     title="חזרה לשבוע העבודה הנבחר"
                     disabled={
+                      captureReadOnly ||
                       normalizeAhWeekCode(intakeWeekCode) ===
                       normalizeAhWeekCode(defaultPaymentIntakeWeekCode(globalWeek))
                     }
@@ -4790,7 +4861,9 @@ export function PaymentModalUpdated({
                     list="pm-week-list-upd"
                     dir="ltr"
                     title={weekInputErr || undefined}
+                    readOnly={captureReadOnly}
                     onChange={(e) => {
+                      if (captureReadOnly) return;
                       const up = e.target.value.trim().toUpperCase();
                       setWeekDraft(up);
                       const num = parseWeekNumber(up);
@@ -4802,6 +4875,7 @@ export function PaymentModalUpdated({
                       applyIntakeWeekCode(toWeekCode(num), { reloadOrders: true });
                     }}
                     onBlur={() => {
+                      if (captureReadOnly) return;
                       const curRaw = weekDraft.trim().toUpperCase();
                       const num = parseWeekNumber(curRaw);
                       if (num == null) {
@@ -4815,6 +4889,7 @@ export function PaymentModalUpdated({
                   <AhWeekNavNextButton
                     className="payment-modal-week-arrow"
                     variant="angle"
+                    disabled={captureReadOnly}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => shiftIntakeWeek(1)}
                   />
@@ -4822,8 +4897,10 @@ export function PaymentModalUpdated({
                     type="button"
                     className="payment-modal-week-dd"
                     aria-label="רשימת שבועות"
+                    disabled={captureReadOnly}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
+                      if (captureReadOnly) return;
                       const el = document.querySelector<HTMLInputElement>(".payment-modal-week-inp");
                       el?.focus();
                     }}
@@ -4883,7 +4960,8 @@ export function PaymentModalUpdated({
                       type="button"
                       className="payment-modal-inline-static payment-modal-order-source__date-btn"
                       dir="ltr"
-                      onClick={() => setEditingOrderSourceDate(true)}
+                      onClick={() => { if (!captureReadOnly) setEditingOrderSourceDate(true); }}
+                      disabled={captureReadOnly}
                       aria-label="תאריך הזמנות — עריכה"
                     >
                       {formatSlashDate(orderSourceDateYmd)}
@@ -5185,6 +5263,7 @@ export function PaymentModalUpdated({
                   <button type="button" className="payment-upd-add-btn" onClick={() => addPaymentLine()} disabled={saveBusy || captureReadOnly}>
                     + הוסף תשלום
                   </button>
+                  {paymentIsCancelled ? null : (
                   <button
                     type="button"
                     ref={saveAndNewButtonRef}
@@ -5195,7 +5274,7 @@ export function PaymentModalUpdated({
                       e.preventDefault();
                       if (!saveBusy && customer) void onSaveAndNew();
                     }}
-                    disabled={saveBusy || !customer || paymentIsCancelled}
+                    disabled={saveBusy || !customer || paymentIsCancelled || orderRateMismatches.length > 0}
                     title="שומר את התשלום ומיד פותח טופס ריק לתשלום הבא — בלי לסגור את החלון"
                   >
                     {saveBusy ? (
@@ -5209,6 +5288,7 @@ export function PaymentModalUpdated({
                       "שמור וחדש"
                     )}
                   </button>
+                  )}
                   <div className="payment-upd-addrow-meta">
                     <span>מס׳ תשלומים: </span>
                     <strong>{payments.length}</strong>
@@ -5220,6 +5300,7 @@ export function PaymentModalUpdated({
                     type="button"
                     className={`payment-upd-planned-btn${methodControlRows.some((r) => r.status === "excess") ? " has-warn" : ""}${methodControlRows.some((r) => r.status === "remaining") && !hasMethodMismatchLive ? " has-remaining" : ""}`}
                     onClick={() => setMethodControlOpen(true)}
+                    disabled={captureReadOnly}
                   >
                     אמצעי תשלום מתוכננים
                     {methodControlRows.some((r) => r.status === "excess") ? (
@@ -5276,6 +5357,7 @@ export function PaymentModalUpdated({
                             method: intent.method,
                             currency: intent.currency,
                             amountNative: intent.amountNative,
+                            vatMode: intent.vatMode,
                           })),
                         });
                         if (!saved.ok) return false;
@@ -5287,6 +5369,14 @@ export function PaymentModalUpdated({
                         if (finish) await finish("new", saved);
                         return true;
                       }
+                      const nextOrders = resolveIntakeOrdersAfterAutoAdjustIntents({
+                        orders: ordersRef.current,
+                        intents: result.intents,
+                        exchangeRate: rateN,
+                        customerOpenDebtUsd: totalDebtBeforePaymentUsd,
+                      });
+                      ordersRef.current = nextOrders;
+                      setOrders(nextOrders);
                       setAutoAdjustOpen(false);
                       onToast(`בוצעה התאמה אוטומטית ב־${result.affectedOrders} הזמנות`);
                       await refreshSharedPaymentIntakeOrders();
@@ -5296,45 +5386,6 @@ export function PaymentModalUpdated({
                     }}
                   />
                 ) : null}
-                <PaymentRateReconciliationModal
-                  open={rateReconcileOpen}
-                  preview={rateReconcilePreview}
-                  onSelectOrder={setRateReconcileOrderId}
-                  onCancel={() => setRateReconcileOpen(false)}
-                  onResetFifo={() => setRateReconcileAllocations(null)}
-                  onAllocationChange={(orderId, amountUsd) => {
-                    setRateReconcileAllocations((current) => {
-                      const next = {
-                        ...(current ??
-                          Object.fromEntries(
-                            rateReconcilePreview.allocations.map((row) => [row.orderId, row.amountUsd]),
-                          )),
-                      };
-                      next[orderId] = Number.isFinite(amountUsd) ? Math.max(0, amountUsd) : 0;
-                      return next;
-                    });
-                  }}
-                  onConfirm={() => {
-                    const applied = applyPaymentRateReconciliation({
-                      preview: rateReconcilePreview,
-                      lines: payments,
-                      previousAudit: rateReconciliationAudit,
-                      countryCode: captureWorkCountry,
-                    });
-                    if (!applied.applied) {
-                      return;
-                    }
-                    setRateReconciliationAudit(applied.audit);
-                    setRateSplitRequestId((current) => current || crypto.randomUUID());
-                    setRateReconcileOpen(false);
-                    onToast(
-                      rateReconcilePreview.plan.requiresSplit
-                        ? "ההתאמה אושרה. הפיצול יישמר יחד עם התשלום."
-                        : "ההתאמה אושרה. שער ההזמנה יעודכן יחד עם שמירת התשלום.",
-                    );
-                  }}
-                />
-
                 <div
                   ref={paymentLinesContainerRef}
                   className="payment-upd-lines"
@@ -5360,6 +5411,7 @@ export function PaymentModalUpdated({
                         onUpdateLine={updatePaymentLine}
                         onRemoveLine={removePaymentLine}
                         allowedMethods={allowedMethods}
+                        readOnly={captureReadOnly}
                         onEnterInFirstAmount={
                           idx === 0 ? onEnterFirstAmountLine : undefined
                         }
@@ -5393,7 +5445,7 @@ export function PaymentModalUpdated({
                   <AnimatedMoneyValue
                     className="payment-upd-sticky-total-ils money-amount"
                     dir="ltr"
-                    value={`₪${fmtFooterAmount(rateN > 0 ? totals.totalUsd * rateN : stickyIlsEntered)}`}
+                    value={`₪${fmtFooterAmount(rateN > 0 ? paymentIntakeIlsTotal(payments, rateN) : stickyIlsEntered)}`}
                   />
                 </div>
               </div>
@@ -5406,11 +5458,21 @@ export function PaymentModalUpdated({
                 <div className="payment-modal-cancelled-banner payment-modal-cancelled-banner--invoice" role="status">
                   <span className="payment-modal-cancelled-badge">מבוטל</span>
                   חשבונית זו בוטלה — קריאה בלבד
+                  {loadedPayment?.cancelledAtYmd ? (
+                    <span className="payment-modal-cancelled-reason">
+                      {" "}
+                      · תאריך ביטול {loadedPayment.cancelledAtYmd}
+                    </span>
+                  ) : null}
                   {loadedPayment?.cancelReason ? (
                     <span className="payment-modal-cancelled-reason"> — {loadedPayment.cancelReason}</span>
                   ) : null}
                 </div>
               ) : null}
+              <PaymentIntakeOrderRateMismatchNotice
+                mismatches={orderRateMismatches}
+                onOpenOrder={openOrderForEdit}
+              />
               {saveErr ? (
                 <div className="payment-modal-err payment-modal-err--sm" style={{ whiteSpace: "pre-line" }}>
                   {saveErr}
@@ -5449,11 +5511,12 @@ export function PaymentModalUpdated({
                     </span>
                   </div>
                 ) : null}
+                {paymentIsCancelled ? null : (
                 <button
                   type="button"
                   ref={savePrimaryButtonRef}
                   className={`btn btn-primary btn-save payment-modal-save payment-modal-save--v2${saveBusy ? " loading" : ""}`}
-                  disabled={saveBusy || !customer || paymentIsCancelled}
+                  disabled={saveBusy || !customer || paymentIsCancelled || orderRateMismatches.length > 0}
                   onClick={() => void onSaveAndClose()}
                   onKeyDown={(e) => {
                     if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
@@ -5472,6 +5535,7 @@ export function PaymentModalUpdated({
                     "שמור תשלום"
                   )}
                 </button>
+                )}
                 </div>
               </div>
             </div>
@@ -5756,7 +5820,6 @@ export function PaymentModalUpdated({
       <PaymentIntakeDeviationModal
         open={intakeDevModalOpen && intakeDeviationViewLive != null}
         view={intakeDevModalOpen ? intakeDeviationViewLive : null}
-        rateRows={intakeDevRows}
         onClose={onIntakeDevCancel}
         onEditOrder={onIntakeDevEditOrder}
         onAutoFix={intakeDeviationViewLive?.autoFix ? onIntakeDevAutoFix : undefined}
@@ -5772,6 +5835,7 @@ export function PaymentModalUpdated({
             : null
         }
         previewBalanceUsd={displayCommissionBalanceUsd}
+        country={globalCountry}
         onClose={() => setCommissionPopoverOpen(false)}
         onOpenOrderDetail={(orderId, orderNumber) => {
           setCommissionPopoverOpen(false);

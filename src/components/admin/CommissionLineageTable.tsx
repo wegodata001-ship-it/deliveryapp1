@@ -27,6 +27,16 @@ export function CommissionLineageTable({ rows, onOpenOrder, onOpenPayment }: Pro
     <div className="commission-lineage">
       <div className="commission-balance-popover__table-wrap">
         <table className="commission-balance-popover__table commission-lineage-table" dir="rtl">
+          <colgroup>
+            <col className="commission-lineage-col--date" />
+            <col className="commission-lineage-col--type" />
+            <col className="commission-lineage-col--amount" />
+            <col className="commission-lineage-col--source" />
+            <col className="commission-lineage-col--order" />
+            <col className="commission-lineage-col--payment" />
+            <col className="commission-lineage-col--reason" />
+            <col className="commission-lineage-col--user" />
+          </colgroup>
           <thead>
             <tr>
               <th>תאריך</th>
@@ -42,7 +52,9 @@ export function CommissionLineageTable({ rows, onOpenOrder, onOpenPayment }: Pro
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
-                <td dir="ltr">{fmtDate(row.dateYmd)}</td>
+                <td dir="ltr" className="commission-nowrap">
+                  {fmtDate(row.dateYmd)}
+                </td>
                 <td>{row.typeLabel}</td>
                 <td
                   dir="ltr"
@@ -53,10 +65,10 @@ export function CommissionLineageTable({ rows, onOpenOrder, onOpenPayment }: Pro
                 >
                   {formatCommissionSignedCompact(row.amountUsd)}
                 </td>
-                <td dir="ltr" className="pm-mono">
+                <td dir="ltr" className="pm-mono commission-nowrap">
                   {row.sourceDocument ?? "—"}
                 </td>
-                <td dir="ltr" className="pm-mono">
+                <td dir="ltr" className="pm-mono commission-nowrap">
                   {row.orderId && row.orderNumber && onOpenOrder ? (
                     <button
                       type="button"
@@ -69,7 +81,7 @@ export function CommissionLineageTable({ rows, onOpenOrder, onOpenPayment }: Pro
                     row.orderNumber ?? "—"
                   )}
                 </td>
-                <td dir="ltr" className="pm-mono">
+                <td dir="ltr" className="pm-mono commission-nowrap">
                   {row.paymentCode && onOpenPayment && row.paymentId ? (
                     <button
                       type="button"

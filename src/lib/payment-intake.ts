@@ -265,8 +265,6 @@ export type PaymentIntakeOrderRow = {
   dateYmd: string;
   week: string | null;
   rate: string;
-  rateSplitRootOrderId?: string | null;
-  rateSplitSequence?: number | null;
   amountUsd: string;
   /**
    * עמלה נוכחית לתצוגה = commissionBaseUsd + Σ התאמות.

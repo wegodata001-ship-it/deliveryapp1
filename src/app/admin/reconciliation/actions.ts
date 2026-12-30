@@ -2,6 +2,7 @@
 
 import { Prisma } from "@prisma/client";
 import { requireAuth, userHasAnyPermission } from "@/lib/admin-auth";
+import { orderOperationCompletedLockError } from "@/lib/order-completion-lock";
 import { prisma } from "@/lib/prisma";
 import type { SystemOrderForRecon } from "@/lib/controls/reconcile-core";
 
@@ -99,11 +100,14 @@ export async function reconcileUpdateOrderAction(input: ReconcileEditInput): Pro
       amountUsd: true,
       orderDate: true,
       notes: true,
+      isCompleted: true,
       customerId: true,
       customer: { select: { customerCode: true, displayName: true } },
     },
   });
   if (!existing || existing === null) return { ok: false, error: "ההזמנה לא נמצאה" };
+  const completedLock = orderOperationCompletedLockError(existing);
+  if (completedLock) return { ok: false, error: completedLock };
 
   const newOrderNumber = input.orderNumber?.trim() || null;
   const newCustomerCode = input.customerCode?.trim() || null;

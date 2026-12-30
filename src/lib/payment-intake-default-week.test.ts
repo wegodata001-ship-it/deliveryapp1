@@ -2,31 +2,43 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   defaultPaymentIntakeDateYmd,
+  defaultPaymentIntakeDateYmdForNewCapture,
   defaultPaymentIntakeWeekCode,
 } from "@/lib/payment-intake-default-week";
 import { resolveOrderSourceWeekCode } from "@/lib/payment-intake-week-context";
-import { getAhWeekRange, getBusinessWeekClosingDate } from "@/lib/work-week";
+import { getAhWeekRange, getBusinessWeekClosingDate, prevWeekCode } from "@/lib/work-week";
 
 describe("defaultPaymentIntakeWeekCode", () => {
-  it("בית AH-141 → קליטה AH-141 → הזמנות AH-141", () => {
-    const payment = defaultPaymentIntakeWeekCode("AH-141");
-    assert.equal(payment, "AH-141");
-    assert.equal(resolveOrderSourceWeekCode(payment), "AH-141");
+  it("בית AH-155 → קליטה AH-154", () => {
+    const payment = defaultPaymentIntakeWeekCode("AH-155");
+    assert.equal(payment, "AH-154");
+    assert.equal(resolveOrderSourceWeekCode(payment), "AH-154");
   });
 
-  it("בית AH-136 → קליטה AH-136 (לא +1)", () => {
-    const payment = defaultPaymentIntakeWeekCode("AH-136");
-    assert.equal(payment, "AH-136");
-    assert.equal(resolveOrderSourceWeekCode(payment), "AH-136");
-    assert.notEqual(payment, "AH-137");
+  it("בית AH-156 → קליטה AH-155", () => {
+    const payment = defaultPaymentIntakeWeekCode("AH-156");
+    assert.equal(payment, "AH-155");
+    assert.equal(resolveOrderSourceWeekCode(payment), "AH-155");
+    assert.notEqual(payment, "AH-156");
   });
 
-  it("בית AH-137 → קליטה AH-137", () => {
-    assert.equal(defaultPaymentIntakeWeekCode("AH-137"), "AH-137");
+  it("בית AH-154 → קליטה AH-153", () => {
+    assert.equal(defaultPaymentIntakeWeekCode("AH-154"), "AH-153");
   });
 
   it("נורמליזציה של קלט", () => {
-    assert.equal(defaultPaymentIntakeWeekCode(" ah-141 "), "AH-141");
+    assert.equal(defaultPaymentIntakeWeekCode(" ah-155 "), "AH-154");
+  });
+
+  it("מעבר שנה: AH-156 (2027) → AH-155 שמתחיל ב-2026", () => {
+    assert.equal(getAhWeekRange("AH-156")?.from, "2027-01-03");
+    assert.equal(getAhWeekRange("AH-155")?.from, "2026-12-27");
+    assert.equal(defaultPaymentIntakeWeekCode("AH-156"), prevWeekCode("AH-156"));
+    assert.equal(defaultPaymentIntakeWeekCode("AH-156"), "AH-155");
+  });
+
+  it("AH-1 נשאר AH-1 כשאין שבוע קודם", () => {
+    assert.equal(defaultPaymentIntakeWeekCode("AH-1"), "AH-1");
   });
 });
 
@@ -66,5 +78,17 @@ describe("defaultPaymentIntakeDateYmd — Saturday of previous (financial) week"
     } finally {
       globalThis.Date = prev;
     }
+  });
+});
+
+describe("defaultPaymentIntakeDateYmdForNewCapture — תאריך ביצוע לא זז עם שבוע ברירת המחדל", () => {
+  it("בית AH-155: קליטה AH-154, תאריך נשאר שבת AH-154", () => {
+    assert.equal(defaultPaymentIntakeWeekCode("AH-155"), "AH-154");
+    assert.equal(defaultPaymentIntakeDateYmdForNewCapture("AH-155"), "2026-12-26");
+    assert.equal(defaultPaymentIntakeDateYmd("AH-155"), "2026-12-26");
+    assert.notEqual(
+      defaultPaymentIntakeDateYmdForNewCapture("AH-155"),
+      defaultPaymentIntakeDateYmd("AH-154"),
+    );
   });
 });

@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { prisma } from "@/lib/prisma";
+import { OS } from "@/lib/order-status-slugs";
+import { ORDER_CANCELLED_AUDIT_ACTION } from "@/lib/order-cancellation";
+import { runWeekOpenOrderAutoCancel } from "@/lib/week-open-order-auto-cancel";
+import {
+  WEEK_END_AUTO_CANCEL_REASON,
+  WEEK_END_AUTO_CANCEL_REVIEW_REASON,
+} from "@/lib/week-open-order-auto-cancel-policy";
+import { getCustomerCommissionBalanceUsd } from "@/lib/customer-commission-balance";
+import { getCustomerAccountBalances } from "@/lib/customer-account-balances";
+import { paymentIntakeWeekFinancialScope } from "@/lib/customer-financial-scope";
+
+const TEST_CODE = "WKCAN155";
+const AH155_NOW = new Date("2026-12-29T12:00:00+02:00");
+const AH156_NOW = new Date("2027-01-03T00:30:00+02:00");
+
+function isolatedDb(): boolean {
+  const url = process.env.DATABASE_URL ?? "";
+  return url.includes("127.0.0.1:55440") || url.includes("wego_intake");
+}
+
+describe("week open order auto cancel — isolated DB", () => {
+  it("AH-155 to AH-156 cancels unpaid OPEN orders and holds paid ones for review", async (t) => {
+    if (!isolatedDb()) {
+      t.skip("isolated DATABASE_URL required");
+      return;
+    }
+
+    const admin = await prisma.user.findFirst({
+      where: { role: "ADMIN", isActive: true },
+      select: { id: true },
+    });
+    assert.ok(admin, "admin user required");
+
+    const existing = await prisma.customer.findFirst({
+      where: { customerCode: TEST_CODE },
+      select: { id: true },
+    });
+    if (existing) {
+      await prisma.orderEditRequest.deleteMany({ where: { order: { customerId: existing.id } } });
+      await prisma.payment.deleteMany({ where: { customerId: existing.id } });
+      await prisma.order.deleteMany({ where: { customerId: existing.id } });
+      await prisma.customer.delete({ where: { id: existing.id } });
+    }
+
+    const customer = await prisma.customer.create({
+      data: {
+        customerCode: TEST_CODE,
+        displayName: "Week Cancel 155",
+        nameHe: "Week Cancel 155",
+        countryCode: "TR",
+      },
+      select: { id: true },
+    });
+
+    const unpaid = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        orderNumber: "WKCAN-155-OPEN",
+        weekCode: "AH-155",
+        countryCode: "TR",
+        sourceCountry: "TURKEY",
+        status: OS.OPEN,
+        orderDate: new Date("2026-12-29T12:00:00"),
+        amountUsd: 100,
+        commissionUsd: 5,
+        totalUsd: 105,
+        customerCodeSnapshot: TEST_CODE,
+        customerNameSnapshot: "Week Cancel 155",
+      },
+    });
+    const paid = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        orderNumber: "WKCAN-155-PAID",
+        weekCode: "AH-155",
+        countryCode: "TR",
+        sourceCountry: "TURKEY",
+        status: OS.OPEN,
+        orderDate: new Date("2026-12-29T12:00:00"),
+        amountUsd: 80,
+        commissionUsd: 4,
+        totalUsd: 84,
+        customerCodeSnapshot: TEST_CODE,
+        customerNameSnapshot: "Week Cancel 155",
+      },
+    });
+    const currentWeek = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        orderNumber: "WKCAN-156-OPEN",
+        weekCode: "AH-156",
+        countryCode: "TR",
+        sourceCountry: "TURKEY",
+        status: OS.OPEN,
+        orderDate: new Date("2027-01-03T12:00:00"),
+        amountUsd: 50,
+        commissionUsd: 2,
+        totalUsd: 52,
+        customerCodeSnapshot: TEST_CODE,
+        customerNameSnapshot: "Week Cancel 155",
+      },
+    });
+    const completed = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        orderNumber: "WKCAN-155-DONE",
+        weekCode: "AH-155",
+        countryCode: "TR",
+        sourceCountry: "TURKEY",
+        status: OS.COMPLETED,
+        orderDate: new Date("2026-12-28T12:00:00"),
+        amountUsd: 40,
+        commissionUsd: 2,
+        totalUsd: 42,
+        customerCodeSnapshot: TEST_CODE,
+        customerNameSnapshot: "Week Cancel 155",
+      },
+    });
+
+    await prisma.payment.create({
+      data: {
+        customerId: customer.id,
+        orderId: paid.id,
+        countryCode: "TR",
+        weekCode: "AH-155",
+        paymentDate: new Date("2026-12-29T12:00:00"),
+        amountUsd: 10,
+        currency: "USD",
+        paymentMethod: "CASH",
+        isPaid: true,
+        status: "ACTIVE",
+      },
+    });
+
+    const during155 = await runWeekOpenOrderAutoCancel({
+      now: AH155_NOW,
+      onlyCustomerId: customer.id,
+    });
+    assert.equal(during155.currentWeekCode, "AH-155");
+    const stillOpen = await prisma.order.findUnique({ where: { id: unpaid.id }, select: { status: true } });
+    assert.equal(stillOpen?.status, OS.OPEN);
+
+    const commissionBefore = await getCustomerCommissionBalanceUsd(customer.id, {
+      sourceCountry: "TURKEY",
+    });
+
+    const rolled = await runWeekOpenOrderAutoCancel({
+      now: AH156_NOW,
+      onlyCustomerId: customer.id,
+    });
+    assert.equal(rolled.currentWeekCode, "AH-156");
+
+    const unpaidAfter = await prisma.order.findUnique({
+      where: { id: unpaid.id },
+      select: { status: true, deletedAt: true },
+    });
+    const paidAfter = await prisma.order.findUnique({
+      where: { id: paid.id },
+      select: { status: true, deletedAt: true },
+    });
+    const currentAfter = await prisma.order.findUnique({
+      where: { id: currentWeek.id },
+      select: { status: true },
+    });
+    const completedAfter = await prisma.order.findUnique({
+      where: { id: completed.id },
+      select: { status: true },
+    });
+
+    assert.equal(unpaidAfter?.status, OS.CANCELLED);
+    assert.equal(unpaidAfter?.deletedAt, null);
+    assert.equal(paidAfter?.status, OS.OPEN);
+    assert.equal(paidAfter?.deletedAt, null);
+    assert.equal(currentAfter?.status, OS.OPEN);
+    assert.equal(completedAfter?.status, OS.COMPLETED);
+
+    const audits = await prisma.auditLog.findMany({
+      where: {
+        actionType: ORDER_CANCELLED_AUDIT_ACTION,
+        entityId: unpaid.id,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    const audit = audits.find((row) => {
+      const value = row.newValue as { cancelReason?: string } | null;
+      return value?.cancelReason === WEEK_END_AUTO_CANCEL_REASON;
+    });
+    assert.ok(audit);
+    const newValue = audit?.newValue as { cancelReason?: string; cancelledAt?: string } | null;
+    assert.equal(newValue?.cancelReason, WEEK_END_AUTO_CANCEL_REASON);
+    assert.ok(newValue?.cancelledAt);
+    assert.equal(audits.length >= 1, true);
+
+    const review = await prisma.orderEditRequest.findFirst({
+      where: { orderId: paid.id, requestReason: WEEK_END_AUTO_CANCEL_REVIEW_REASON },
+    });
+    assert.ok(review);
+    assert.equal(review?.status, "PENDING");
+
+    const second = await runWeekOpenOrderAutoCancel({
+      now: AH156_NOW,
+      onlyCustomerId: customer.id,
+    });
+    const unpaidAgain = await prisma.order.findUnique({
+      where: { id: unpaid.id },
+      select: { status: true },
+    });
+    assert.equal(unpaidAgain?.status, OS.CANCELLED);
+    const reviewCount = await prisma.orderEditRequest.count({
+      where: { orderId: paid.id, requestReason: WEEK_END_AUTO_CANCEL_REVIEW_REASON },
+    });
+    assert.equal(reviewCount, 1);
+    assert.equal(second.cancelledCount, 0);
+
+    const commissionAfter = await getCustomerCommissionBalanceUsd(customer.id, {
+      sourceCountry: "TURKEY",
+    });
+    assert.ok(commissionAfter <= commissionBefore - 4.99);
+
+    const books = await getCustomerAccountBalances(
+      customer.id,
+      paymentIntakeWeekFinancialScope({ selectedWeekCode: "AH-156", sourceCountry: "TURKEY" }),
+    );
+    assert.equal(books.ordersCount >= 1, true);
+    const cancelledInDebt = await prisma.order.count({
+      where: { id: unpaid.id, status: OS.CANCELLED },
+    });
+    assert.equal(cancelledInDebt, 1);
+  });
+});

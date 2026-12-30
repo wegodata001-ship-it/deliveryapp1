@@ -22,7 +22,9 @@ const TTL_MS = 300_000;
 let statusIdsCache: { set: Set<string>; expires: number } | null = null;
 let statusWarmInFlight: Promise<Set<string>> | null = null;
 let financialCache: { row: FinancialSettings; expires: number } | null = null;
+let financialInFlight: Promise<FinancialSettings> | null = null;
 let countriesCache: { list: OrderCountryCode[]; expires: number } | null = null;
+let countriesInFlight: Promise<OrderCountryCode[]> | null = null;
 
 let paymentMethodIdsCache: { set: Set<string>; expires: number } | null = null;
 let paymentMethodWarmInFlight: Promise<Set<string>> | null = null;
@@ -90,26 +92,32 @@ export async function getActiveOrderStatusIdsCached(): Promise<Set<string>> {
 export async function getCaptureFinancialSettingsCached(): Promise<FinancialSettings> {
   const now = Date.now();
   if (financialCache && financialCache.expires > now) return financialCache.row;
+  if (financialInFlight) return financialInFlight;
 
-  logFinanceSourceTable("capture-cache");
-  const row = (await getCurrentFinancialSettings()) ?? (await ensureDefaultFinancialSettings());
-  const serialized = serializeFinancialRowFromDb(
-    row
-      ? {
-          ...row,
-          updatedBy: null,
-        }
-      : null,
-  );
-  logFinanceLoadedValues("capture-cache", {
-    id: row.id,
-    baseDollarRate: serialized.baseDollarRate,
-    dollarFee: serialized.dollarFee,
-    finalDollarRate: serialized.finalDollarRate,
-    defaultCommissionPercent: serialized.defaultCommissionPercent,
+  financialInFlight = (async () => {
+    logFinanceSourceTable("capture-cache");
+    const row = (await getCurrentFinancialSettings()) ?? (await ensureDefaultFinancialSettings());
+    const serialized = serializeFinancialRowFromDb(
+      row
+        ? {
+            ...row,
+            updatedBy: null,
+          }
+        : null,
+    );
+    logFinanceLoadedValues("capture-cache", {
+      id: row.id,
+      baseDollarRate: serialized.baseDollarRate,
+      dollarFee: serialized.dollarFee,
+      finalDollarRate: serialized.finalDollarRate,
+      defaultCommissionPercent: serialized.defaultCommissionPercent,
+    });
+    financialCache = { row, expires: Date.now() + TTL_MS };
+    return row;
+  })().finally(() => {
+    financialInFlight = null;
   });
-  financialCache = { row, expires: now + TTL_MS };
-  return row;
+  return financialInFlight;
 }
 
 async function readCountriesFromSettingsTable(): Promise<OrderCountryCode[]> {
@@ -133,16 +141,22 @@ async function readCountriesFromSettingsTable(): Promise<OrderCountryCode[]> {
 export async function getSelectedCountriesForCaptureCached(): Promise<OrderCountryCode[]> {
   const now = Date.now();
   if (countriesCache && countriesCache.expires > now) return countriesCache.list;
+  if (countriesInFlight) return countriesInFlight;
 
-  try {
-    const list = await readCountriesFromSettingsTable();
-    countriesCache = { list, expires: now + TTL_MS };
-    return list;
-  } catch {
-    const fallback = [...ORDER_COUNTRY_CODES] as OrderCountryCode[];
-    countriesCache = { list: fallback, expires: now + TTL_MS };
-    return fallback;
-  }
+  countriesInFlight = (async () => {
+    try {
+      const list = await readCountriesFromSettingsTable();
+      countriesCache = { list, expires: Date.now() + TTL_MS };
+      return list;
+    } catch {
+      const fallback = [...ORDER_COUNTRY_CODES] as OrderCountryCode[];
+      countriesCache = { list: fallback, expires: Date.now() + TTL_MS };
+      return fallback;
+    }
+  })().finally(() => {
+    countriesInFlight = null;
+  });
+  return countriesInFlight;
 }
 
 /** טעינת מדינות מופעלות — עם מדידת capture.loadSettings */
@@ -154,7 +168,9 @@ export function invalidateCaptureHotPathCache(): void {
   statusIdsCache = null;
   paymentMethodIdsCache = null;
   financialCache = null;
+  financialInFlight = null;
   countriesCache = null;
+  countriesInFlight = null;
   statusWarmInFlight = null;
   paymentMethodWarmInFlight = null;
 }

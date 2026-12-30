@@ -8,21 +8,31 @@ import { buildAdjustedBreakdownForOrder } from "@/lib/payment-method-auto-adjust
 import type { PaymentBalanceCurrency } from "@/lib/payment-method-captured-balances";
 import type { PaymentMethodKpiKey } from "@/lib/payment-intake-customer-kpi";
 import { PAYMENT_METHOD_KPI_META } from "@/lib/payment-intake-customer-kpi";
-import { calculatePaymentIntentDeduction } from "@/lib/payment-intent-vat";
+import {
+  calculatePaymentIntentDeduction,
+  effectivePaymentIntentVatMode,
+} from "@/lib/payment-intent-vat";
+import type { PaymentLineVatMode } from "@/lib/payment-updated";
+import { convertDebtUsdToIlsIncludingVat, convertUsdToIlsNet } from "@/lib/usd-balance-ils-vat";
 import { computePaymentOverpayment, type PaymentOverpaymentPreview } from "@/lib/payment-overpayment";
 import { detectSameCurrencyOverpayment } from "@/lib/payment-intake-same-currency";
 import { firstPaymentMethodCurrencyError, USD_CREDIT_OR_CHECK_ERROR } from "@/lib/payment-method-currency-rules";
-import { paymentMethodRequiresIlsOnly } from "@/lib/payment-updated";
+import { paymentMethodRequiresIlsOnly, paymentMethodUsesCommissionCloaking } from "@/lib/payment-updated";
 
 const EPS = 0.02;
+
+export const PAYMENT_INTENT_ALREADY_MATCHED_ERROR =
+  "אמצעי התשלום המתוכננים בהזמנות כבר תואמים לתשלום שהוזן — אין צורך בהתאמה. אפשר להמשיך לקליטת התשלום.";
 
 export type PaymentIntentLine = {
   method: string;
   currency: PaymentBalanceCurrency;
   amountNative: number;
+  vatMode?: PaymentLineVatMode | null;
 };
 
 export type CalculatedPaymentIntentLine = PaymentIntentLine & {
+  vatMode: PaymentLineVatMode;
   amountUsd: number;
   /** ILS gross entered by the user; null for USD. */
   grossIls: number | null;
@@ -132,6 +142,7 @@ function intentToUsd(
   currency: PaymentBalanceCurrency,
   rate: number | null,
   method?: string | null,
+  vatMode?: PaymentLineVatMode | null,
 ):
   | {
       ok: true;
@@ -149,6 +160,7 @@ function intentToUsd(
     currency,
     exchangeRate: rate,
     method,
+    vatMode: effectivePaymentIntentVatMode(method, vatMode),
   });
   if (deduction.amountUsd == null) {
     return { ok: false, error: "נדרש שער דולר להזנת סכום בשקלים" };
@@ -181,21 +193,37 @@ function breakdownLineUsdAmount(amount: number, currency: PaymentBalanceCurrency
 function breakdownLinesToOrderRows(
   lines: OrderBreakdownLineInput[],
   rate: number | null = null,
+  previous: OrderBreakdownMethodRow[] = [],
 ): OrderBreakdownMethodRow[] {
+  const paidByKey = new Map<string, { paid: number; paidUsd: number }>();
+  for (const row of previous) {
+    const key = `${paymentMethodBucketKey(row.method)}:${row.currency ?? "USD"}`;
+    const current = paidByKey.get(key) ?? { paid: 0, paidUsd: 0 };
+    paidByKey.set(key, {
+      paid: roundMoney2(current.paid + Math.max(0, row.paid ?? row.paidUsd)),
+      paidUsd: roundMoney2(current.paidUsd + Math.max(0, row.paidUsd)),
+    });
+  }
   return lines.map((line) => {
     const amount = roundMoney2(Number(line.amount) || 0);
     const currency: PaymentBalanceCurrency = line.currency === "ILS" ? "ILS" : "USD";
     const amountUsd = breakdownLineUsdAmount(amount, currency, rate);
+    const previousPaid = paidByKey.get(`${paymentMethodBucketKey(line.paymentMethod)}:${currency}`) ?? {
+      paid: 0,
+      paidUsd: 0,
+    };
+    const paidUsd = roundMoney2(Math.min(amountUsd, previousPaid.paidUsd));
+    const paid = roundMoney2(Math.min(amount, previousPaid.paid));
     return {
       method: line.paymentMethod,
       label: methodLabel(line.paymentMethod),
       currency,
       planned: amount,
       plannedUsd: amountUsd,
-      paid: 0,
-      paidUsd: 0,
-      remaining: amount,
-      remainingUsd: amountUsd,
+      paid,
+      paidUsd,
+      remaining: roundMoney2(Math.max(0, amount - paid)),
+      remainingUsd: roundMoney2(Math.max(0, amountUsd - paidUsd)),
     };
   });
 }
@@ -244,6 +272,21 @@ export function allocatePaymentIntentsAgainstDebt(
   });
 }
 
+/** סכום מקור שסוגר חוב — העודף לא נכנס להתאמת אמצעים. */
+export function appliedNativeFromAllocation(
+  row: PaymentIntentMethodAllocation,
+  exchangeRate?: number | null,
+): number {
+  if (!(row.amountUsd > EPS) || !(row.appliedUsd > EPS)) return 0;
+  if (row.appliedUsd + EPS >= row.amountUsd) return roundMoney2(row.amountNative);
+  if (row.currency !== "ILS") return roundMoney2(row.appliedUsd);
+  const rate = exchangeRate && exchangeRate > 0 ? exchangeRate : null;
+  if (!rate) return roundMoney2(row.amountNative * (row.appliedUsd / row.amountUsd));
+  return row.vatIls > EPS
+    ? convertDebtUsdToIlsIncludingVat(row.appliedUsd, rate)
+    : convertUsdToIlsNet(row.appliedUsd, rate);
+}
+
 export function applyIntentOrderChangesToIntakeOrders<
   T extends { id: string; breakdown: PaymentIntakeOrderRow["breakdown"]; rate?: string | null },
 >(orders: T[], changes: PaymentIntentOrderChange[], exchangeRate?: number | null): T[] {
@@ -255,7 +298,7 @@ export function applyIntentOrderChangesToIntakeOrders<
     const orderRate = Number(String(order.rate ?? "").replace(",", "."));
     const rate =
       exchangeRate && exchangeRate > 0 ? exchangeRate : Number.isFinite(orderRate) && orderRate > 0 ? orderRate : null;
-    return { ...order, breakdown: breakdownLinesToOrderRows(change.afterBreakdown, rate) };
+    return { ...order, breakdown: breakdownLinesToOrderRows(change.afterBreakdown, rate, order.breakdown) };
   });
 }
 
@@ -290,13 +333,14 @@ export function planPaymentIntentAdjustments(params: {
     if (paymentMethodRequiresIlsOnly(method) && intent.currency !== "ILS") {
       return { ok: false, error: USD_CREDIT_OR_CHECK_ERROR };
     }
-    const usd = intentToUsd(amountNative, intent.currency, rate, method);
+    const usd = intentToUsd(amountNative, intent.currency, rate, method, intent.vatMode);
     if (!usd.ok) return usd;
     if (!(usd.amountUsd > EPS)) continue;
     normalized.push({
       method,
       currency: intent.currency,
       amountNative,
+      vatMode: effectivePaymentIntentVatMode(method, intent.vatMode),
       amountUsd: usd.amountUsd,
       grossIls: usd.grossIls,
       vatIls: usd.vatIls,
@@ -328,10 +372,11 @@ export function planPaymentIntentAdjustments(params: {
   const hasOverpayment = sameCurrency.hasOverpayment || allocation.hasOverpayment;
   const methodAllocation = allocatePaymentIntentsAgainstDebt(normalized, openDebtUsd);
 
+  // התאמה אוטומטית רק לסכום שסוגר חוב. העודף נשאר מחוץ לחלוקת ההזמנות.
   const needByTo = new Map<string, number>();
-  for (const row of normalized) {
-    const key = paymentMethodBucketKey(row.method);
-    needByTo.set(key, roundMoney2((needByTo.get(key) ?? 0) + row.amountUsd));
+  for (const row of methodAllocation) {
+    if (!(row.appliedUsd > EPS)) continue;
+    needByTo.set(row.method, roundMoney2((needByTo.get(row.method) ?? 0) + row.appliedUsd));
   }
 
   const plannedByMethod = new Map<string, number>();
@@ -351,10 +396,11 @@ export function planPaymentIntentAdjustments(params: {
   }
 
   const nativeNeedByTo = new Map<string, number>();
-  for (const row of normalized) {
-    const key = paymentMethodBucketKey(row.method);
-    if (!paymentMethodRequiresIlsOnly(key) || row.currency !== "ILS") continue;
-    nativeNeedByTo.set(key, roundMoney2((nativeNeedByTo.get(key) ?? 0) + row.amountNative));
+  for (const row of methodAllocation) {
+    if (!paymentMethodRequiresIlsOnly(row.method) || row.currency !== "ILS") continue;
+    const appliedNative = appliedNativeFromAllocation(row, rate);
+    if (!(appliedNative > EPS)) continue;
+    nativeNeedByTo.set(row.method, roundMoney2((nativeNeedByTo.get(row.method) ?? 0) + appliedNative));
   }
 
   const convertNeedByTo = new Map<string, number>();
@@ -382,8 +428,7 @@ export function planPaymentIntentAdjustments(params: {
     }
     return {
       ok: false,
-      error:
-        "אמצעי התשלום המתוכננים בהזמנות כבר תואמים לתשלום שהוזן — אין צורך בהתאמה. אפשר להמשיך לקליטת התשלום.",
+      error: PAYMENT_INTENT_ALREADY_MATCHED_ERROR,
     };
   }
 
@@ -463,7 +508,7 @@ export function planPaymentIntentAdjustments(params: {
           if (paymentMethodRequiresIlsOnly(toKey) && targetNative != null) {
             leftNativeTarget = roundMoney2(Math.max(0, leftNativeTarget - targetNative));
           }
-          order.breakdown = breakdownLinesToOrderRows(after, rate);
+          order.breakdown = breakdownLinesToOrderRows(after, rate, order.breakdown);
         } catch (e) {
           return { ok: false, error: e instanceof Error ? e.message : "חישוב התאמה נכשל" };
         }
@@ -582,26 +627,39 @@ export function intentsFromDraftPaymentLines(
     usdPaymentMethod?: string | null;
     ilsPaymentMethod?: string | null;
     paymentMethod?: string | null;
+    vatMode?: PaymentLineVatMode | null;
   }>,
 ): PaymentIntentLine[] {
   const map = new Map<string, PaymentIntentLine>();
-  const add = (method: string | null | undefined, currency: PaymentBalanceCurrency, amount: number) => {
+  const add = (
+    method: string | null | undefined,
+    currency: PaymentBalanceCurrency,
+    amount: number,
+    vatMode?: PaymentLineVatMode | null,
+  ) => {
     const m = (method ?? "").trim();
     if (!m || !(amount > EPS)) return;
-    const key = `${paymentMethodBucketKey(m)}::${currency}`;
+    const bucket = paymentMethodBucketKey(m);
+    const effectiveVat = effectivePaymentIntentVatMode(bucket, vatMode);
+    const key = `${bucket}::${currency}::${effectiveVat}`;
     const prev = map.get(key);
     if (prev) {
       prev.amountNative = roundMoney2(prev.amountNative + amount);
       return;
     }
-    map.set(key, { method: paymentMethodBucketKey(m), currency, amountNative: roundMoney2(amount) });
+    map.set(key, {
+      method: bucket,
+      currency,
+      amountNative: roundMoney2(amount),
+      vatMode: effectiveVat,
+    });
   };
 
   for (const line of lines) {
     const usd = typeof line.usdAmount === "number" ? line.usdAmount : Number(line.usdAmount);
     const ils = typeof line.ilsAmount === "number" ? line.ilsAmount : Number(line.ilsAmount);
-    add(line.usdPaymentMethod ?? line.paymentMethod, "USD", Number.isFinite(usd) ? usd : 0);
-    add(line.ilsPaymentMethod ?? line.paymentMethod, "ILS", Number.isFinite(ils) ? ils : 0);
+    add(line.usdPaymentMethod ?? line.paymentMethod, "USD", Number.isFinite(usd) ? usd : 0, line.vatMode);
+    add(line.ilsPaymentMethod ?? line.paymentMethod, "ILS", Number.isFinite(ils) ? ils : 0, line.vatMode);
   }
   return [...map.values()];
 }

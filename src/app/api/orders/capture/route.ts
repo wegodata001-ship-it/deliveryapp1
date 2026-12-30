@@ -40,6 +40,16 @@ export async function POST(req: Request) {
 
     const { mode, ...payload } = body;
     const actionT0 = Date.now();
+    const updateOrderId =
+      mode === "update" && payload && typeof payload === "object" && "orderId" in payload
+        ? String((payload as { orderId?: unknown }).orderId ?? "").trim()
+        : "";
+    if (mode === "update" && !updateOrderId) {
+      return NextResponse.json({ ok: false, error: "חסר מזהה הזמנה לעדכון" } satisfies CaptureState, { status: 400 });
+    }
+    if (mode !== "update" && mode !== "create") {
+      return NextResponse.json({ ok: false, error: "מצב שמירה לא תקין" } satisfies CaptureState, { status: 400 });
+    }
     const result =
       mode === "update"
         ? await updateOrderWorkPanelActionForApi(

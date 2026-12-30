@@ -264,11 +264,11 @@ describe("automatic payment reconciliation", () => {
   it("TEST 18 screenshot scenario loads every captured component", () => {
     const drafts = seedAutoAdjustDraftsFromPaymentLines(screenshotLines, RATE);
     assert.deepEqual(drafts, {
-      CASH: { usd: "1000", ils: "1000" },
-      BANK_TRANSFER: { usd: "1000", ils: "1000" },
-      CREDIT: { usd: "", ils: "1000" },
-      CHECK: { usd: "", ils: "1000" },
-      OTHER: { usd: "", ils: "" },
+      CASH: { usd: "1000", ils: "1000", vatMode: "EXEMPT" },
+      BANK_TRANSFER: { usd: "1000", ils: "1000", vatMode: "INCLUDING_VAT" },
+      CREDIT: { usd: "", ils: "1000", vatMode: "EXEMPT" },
+      CHECK: { usd: "", ils: "1000", vatMode: "EXEMPT" },
+      OTHER: { usd: "", ils: "", vatMode: "EXEMPT" },
     });
     const table = buildAutoAdjustMethodTable(drafts, screenshotLines, RATE);
     const byMethod = Object.fromEntries(table.map((row) => [row.method, row.netUsd]));

@@ -9,6 +9,7 @@ import { previewOrderIlsSummary } from "@/lib/order-capture-preview";
 import { roundMoney2 } from "@/lib/payment-updated";
 import { computeOpenDebtUsd } from "@/lib/order-remaining-debt";
 import { VAT_RATE_PERCENT } from "@/lib/vat";
+import { convertUsdToIlsWithAddedVat } from "@/lib/usd-balance-ils-vat";
 
 export type PaymentInputCurrency = "USD" | "ILS";
 
@@ -122,7 +123,7 @@ export function computeOrderCaptureMoneyBreakdown(input: {
 
   const dealIls = usdBalanceToIlsDisplay(dealUsd, rate);
   const commissionIls = usdBalanceToIlsDisplay(commissionUsd, rate);
-  const afterCommissionIls = usdBalanceToIlsDisplay(totalUsd, rate);
+  const afterCommissionIls = roundMoney2(dealIls + commissionIls);
   const vatIls = preview.vatAmount;
   const vatUsd = rate > 0 ? roundMoney2(vatIls / rate) : 0;
 
@@ -141,8 +142,8 @@ export function computeOrderCaptureMoneyBreakdown(input: {
     vatIls,
     totalWithVatIls: preview.totalIlsWithVat,
     paidUsd,
-    paidIls: usdBalanceToIlsDisplay(paidUsd, rate),
+    paidIls: convertUsdToIlsWithAddedVat(paidUsd, rate).ilsGrossWithVat,
     remainingUsd,
-    remainingIls: usdBalanceToIlsDisplay(remainingUsd, rate),
+    remainingIls: convertUsdToIlsWithAddedVat(remainingUsd, rate).ilsGrossWithVat,
   };
 }

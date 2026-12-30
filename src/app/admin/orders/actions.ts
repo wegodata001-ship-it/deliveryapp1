@@ -11,7 +11,10 @@ import {
 import { requireRoutePermission } from "@/lib/route-access";
 import { isAdminUser } from "@/lib/admin-auth";
 import { ensureOrderCompletionColumnOnce } from "@/lib/order-completion";
-import { OS } from "@/lib/order-status-slugs";
+import {
+  ORDER_OPERATION_COMPLETED_STATUS_ERROR,
+  canToggleOrderOperationCompleted,
+} from "@/lib/order-completion-lock";
 import { prisma } from "@/lib/prisma";
 
 /** רענון רשימת הזמנות לפי פרמטרי URL נוכחיים — ללא שינוי פילטרים */
@@ -32,7 +35,7 @@ export async function refreshOrdersListAction(
 export async function updateOrderCompletedFlagAction(
   orderId: string,
   isCompleted: boolean,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; isCompleted: boolean } | { ok: false; error: string }> {
   noStore();
   const me = await requireRoutePermission(["edit_orders"]);
   if (!isAdminUser(me)) {
@@ -48,10 +51,10 @@ export async function updateOrderCompletedFlagAction(
     select: { id: true, orderNumber: true, status: true, isCompleted: true },
   });
   if (!row) return { ok: false, error: "הזמנה לא נמצאה" };
-  if (row.status !== OS.COMPLETED) {
-    return { ok: false, error: "אפשר לסמן הושלם רק להזמנה בסטטוס בוצע" };
+  if (!canToggleOrderOperationCompleted(row.status)) {
+    return { ok: false, error: ORDER_OPERATION_COMPLETED_STATUS_ERROR };
   }
-  if (row.isCompleted === isCompleted) return { ok: true };
+  if (row.isCompleted === isCompleted) return { ok: true, isCompleted: row.isCompleted };
 
   await prisma.$transaction(async (tx) => {
     await tx.order.update({
@@ -79,5 +82,6 @@ export async function updateOrderCompletedFlagAction(
   const { invalidateOrdersListDataCache } = await import("@/lib/orders-list-data");
   invalidateOrdersListDataCache();
   revalidatePath("/admin/orders");
-  return { ok: true };
+  revalidatePath(`/admin/orders/${id}`);
+  return { ok: true, isCompleted };
 }

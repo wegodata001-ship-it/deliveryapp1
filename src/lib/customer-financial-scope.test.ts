@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   currentCustomerFinancialScope,
   historicalCustomerFinancialScope,
+  paymentIntakeWeekFinancialScope,
   informationalNetPositionUsd,
   normalizeCustomerAccountBalanceQuery,
   resolveBalancesWeekFinancialScope,
@@ -49,6 +50,20 @@ describe("customer financial scope contract", () => {
     assert.equal(resolved.cutoffWeekCode, "AH-141");
     assert.equal(resolved.financial.kind, "HISTORICAL");
     assert.equal(resolved.financial.cutoffYmd, "2026-09-26");
+  });
+
+  it("payment intake week AH-155 stays historical through Saturday 02/01/2027", () => {
+    const scope = paymentIntakeWeekFinancialScope({
+      selectedWeekCode: "AH-155",
+      sourceCountry: "TURKEY",
+    });
+    assert.equal(scope.kind, "HISTORICAL");
+    assert.equal(scope.cutoffYmd, "2027-01-02");
+    const calc = toCustomerBalanceCalcScope(scope);
+    assert.ok(calc.to);
+    assert.equal(calc.to?.getFullYear(), 2027);
+    assert.equal(calc.to?.getMonth(), 0);
+    assert.equal(calc.to?.getDate(), 2);
   });
 
   it("selected current week AH-142 is CURRENT, not previous Saturday", () => {

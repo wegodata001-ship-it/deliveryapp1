@@ -10,6 +10,7 @@ import {
 import { orderCancellationReversalInternalUsd } from "@/lib/order-cancellation-math";
 import { revalidateAllKpiCaches } from "@/lib/kpi-cache-revalidate";
 import { invalidateOrdersListDataCache } from "@/lib/orders-list-data";
+import { ORDER_OPERATION_COMPLETED_READONLY_ERROR } from "@/lib/order-completion-lock";
 import { OS } from "@/lib/order-status-slugs";
 import { prisma } from "@/lib/prisma";
 
@@ -35,7 +36,7 @@ export type ExecuteOrderCancellationResult = {
 /** ביטול הזמנה — לשימוש לאחר אישור מנהל בלבד */
 export async function executeOrderCancellation(params: {
   orderId: string;
-  actorUserId: string;
+  actorUserId: string | null;
   actorFullName: string;
   reason?: string | null;
   orderEditRequestId?: string;
@@ -62,9 +63,11 @@ export async function executeOrderCancellation(params: {
       commissionUsd: true,
       debtWithdrawalUsd: true,
       sourceCountry: true,
+      isCompleted: true,
     },
   });
   if (!row?.customerId) throw new Error("הזמנה לא נמצאה");
+  if (row.isCompleted) throw new Error(ORDER_OPERATION_COMPLETED_READONLY_ERROR);
   const countryScope = requireExplicitCountryScope(row.sourceCountry);
   const balanceScope = { sourceCountry: countryScope.sourceCountry };
   if (row.status === OS.CANCELLED && !params.statusAlreadyCancelled) {
@@ -155,7 +158,7 @@ export async function executeOrderCancellation(params: {
   const balanceAfter = await getCustomerInternalBalanceUsd(row.customerId, balanceScope);
   const expectedAfter = balanceBefore.add(orderAmountDec).toDecimalPlaces(2, 4);
   const delta = expectedAfter.sub(balanceAfter).abs();
-  if (delta.gt(BALANCE_EPS)) {
+  if (delta.gt(BALANCE_EPS) && amountSourceStatus !== OS.OPEN) {
     console.error("[order-cancellation] balance mismatch", {
       orderId: row.id,
       customerId: row.customerId,
@@ -185,12 +188,21 @@ export async function executeOrderCancellation(params: {
     },
   });
 
-  revalidateAllKpiCaches();
+  try {
+    revalidateAllKpiCaches();
+  } catch {
+    /* מחוץ להקשר בקשת Next — הביטול עצמו כבר נשמר */
+  }
   invalidateOrdersListDataCache();
-  revalidatePath("/admin/orders");
-  revalidatePath("/admin/balances");
-  revalidatePath("/admin/source-tables/customers");
-  revalidatePath("/admin/order-edit-requests");
+  try {
+    revalidatePath("/admin/orders");
+    revalidatePath("/admin/balances");
+    revalidatePath("/admin/source-tables/customers");
+    revalidatePath("/admin/order-edit-requests");
+    revalidatePath("/admin/edit-requests");
+  } catch {
+    /* מחוץ להקשר בקשת Next — הביטול עצמו כבר נשמר */
+  }
 
   return {
     orderId: row.id,

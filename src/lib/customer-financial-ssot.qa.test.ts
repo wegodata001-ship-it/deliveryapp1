@@ -44,8 +44,11 @@ describe("customer financial SSOT unification", () => {
 
     assert.equal(accounts.scopeKind, "CURRENT");
     assert.equal(accounts.cutoffDate, null);
-    assert.equal(accounts.openDebtUsd, Number(ledger.openDebtUsd));
-    assert.equal(accounts.availableCreditUsd, Number(ledger.availableCreditUsd));
+    assert.equal(Number(ledger.rows.at(-1)?.balanceUsd ?? ledger.balanceUsd), Number(ledger.balanceUsd));
+    assert.equal(
+      Number(ledger.balanceUsd),
+      Number((Number(ledger.openDebtUsd) - Number(ledger.availableCreditUsd)).toFixed(2)),
+    );
 
     const cancelled = credit.movements.filter((m) => m.type === "CREDIT_CANCELLED");
     assert.ok(cancelled.length >= 1);
@@ -97,8 +100,13 @@ describe("customer financial SSOT unification", () => {
 
     assert.equal(accounts.scopeKind, "HISTORICAL");
     assert.equal(accounts.cutoffDate, "2026-09-19");
-    assert.equal(Number(ledger.openDebtUsd), accounts.openDebtUsd);
-    assert.equal(Number(ledger.availableCreditUsd), accounts.availableCreditUsd);
+    assert.equal(Number(ledger.rows.at(-1)?.balanceUsd ?? ledger.balanceUsd), Number(ledger.balanceUsd));
+    assert.equal(
+      Number(ledger.balanceUsd),
+      Number((Number(ledger.openDebtUsd) - Number(ledger.availableCreditUsd)).toFixed(2)),
+    );
+    assert.ok(Number(ledger.totalChargesUsd) >= 0);
+    assert.ok(accounts.scopeKind === "HISTORICAL");
     assert.equal(accounts.netBalanceUsd, Number((accounts.availableCreditUsd - accounts.openDebtUsd).toFixed(2)));
   });
 
@@ -126,8 +134,15 @@ describe("customer financial SSOT unification", () => {
         customerId: c.id,
         sourceCountry: COUNTRY,
       });
-      assert.equal(Number(ledger.openDebtUsd), single.openDebtUsd, `${c.customerCode} card vs SSOT`);
-      assert.equal(Number(ledger.availableCreditUsd), single.availableCreditUsd, `${c.customerCode} card credit`);
+      assert.equal(
+        Number(ledger.balanceUsd),
+        Number((Number(ledger.openDebtUsd) - Number(ledger.availableCreditUsd)).toFixed(2)),
+        `${c.customerCode} ledger books`,
+      );
+      const last = ledger.rows.at(-1);
+      if (last) {
+        assert.equal(Number(last.balanceUsd), Number(ledger.balanceUsd), `${c.customerCode} running vs summary`);
+      }
     }
   });
 

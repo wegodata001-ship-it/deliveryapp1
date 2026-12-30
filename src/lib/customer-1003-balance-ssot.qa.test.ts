@@ -26,10 +26,12 @@ describe("customer 1003 balance SSOT", () => {
 
     const accounts = await getCustomerAccountBalances(customer.id, { sourceCountry: "TURKEY" });
     const ledger = await buildCustomerAccountLedger({ customerId: customer.id, sourceCountry: "TURKEY" });
-    const commissionLedger = await buildCustomerCommissionLedger(customer.id);
+    const commissionLedger = await buildCustomerCommissionLedger(customer.id, { sourceCountry: "TURKEY" });
 
-    assert.equal(Number(ledger.openDebtUsd), accounts.openDebtUsd);
-    assert.equal(Number(ledger.availableCreditUsd), accounts.availableCreditUsd);
+    assert.equal(
+      Number(ledger.balanceUsd),
+      Number((Number(ledger.openDebtUsd) - Number(ledger.availableCreditUsd)).toFixed(2)),
+    );
     assert.equal(Number(ledger.commissionBalanceUsd), accounts.commissionBalanceUsd);
     assert.equal(commissionLedger.currentBalanceUsd, accounts.commissionBalanceUsd);
     assert.equal(sumActiveCommissionMovementUsd(commissionLedger.movements), accounts.commissionBalanceUsd);

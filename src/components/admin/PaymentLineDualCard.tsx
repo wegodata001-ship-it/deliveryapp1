@@ -8,8 +8,8 @@ import {
   effectiveVatModeForLine,
   linePaymentMethod,
   normalizePaymentLine,
+  paymentMethodAllowsVatMode,
   paymentMethodRequiresIlsOnly,
-  paymentMethodUsesCommissionCloaking,
   paymentSlotsToAmounts,
   roundMoney2,
   vatModeForPaymentMethodChange,
@@ -19,8 +19,9 @@ import {
   type PaymentLineCurrency,
   type PaymentLineMethod,
   type PaymentLineVatMode,
+  DEFAULT_VAT_RATE,
 } from "@/lib/payment-updated";
-import { DEFAULT_VAT_RATE } from "@/lib/payment-updated";
+import { convertUsdToIlsWithAddedVat } from "@/lib/usd-balance-ils-vat";
 import { formatVatPercentLabel } from "@/lib/vat";
 import { formatMoneyAmount, formatIlsDisplay, formatUsdDisplay, sanitizeMoneyInput } from "@/lib/money-format";
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
@@ -66,6 +67,7 @@ type CheckBlockProps = {
   onAdd: () => void;
   onRemove: (checkId: string) => void;
   onUpdate: (checkId: string, patch: Partial<PaymentLineCheck>) => void;
+  readOnly?: boolean;
 };
 
 function PaymentCheckBlock({
@@ -75,6 +77,7 @@ function PaymentCheckBlock({
   onAdd,
   onRemove,
   onUpdate,
+  readOnly = false,
 }: CheckBlockProps) {
   return (
     <div className="payment-upd-checks" dir="rtl">
@@ -85,9 +88,11 @@ function PaymentCheckBlock({
         <span className="payment-upd-checks-header-title">פרטי צ׳יקים</span>
       </div>
       {checks.length === 0 ? (
+        readOnly ? null : (
         <button type="button" className="payment-upd-check-add-row" onClick={onAdd}>
           + הוסף צ׳יק
         </button>
+        )
       ) : (
         <>
           <div className="payment-upd-check-cards">
@@ -95,7 +100,7 @@ function PaymentCheckBlock({
               <div className="payment-upd-check-card" key={ch.id}>
                 <div className="payment-upd-check-card-head">
                   <span className="payment-upd-check-card-title">צ׳יק #{chi + 1}</span>
-                  {checks.length > 1 ? (
+                  {checks.length > 1 && !readOnly ? (
                     <button
                       type="button"
                       className="payment-upd-check-card-remove"
@@ -124,6 +129,7 @@ function PaymentCheckBlock({
                         onUpdate(ch.id, { checkNumber: sanitizeCheckNumberInput(e.target.value) })
                       }
                       autoComplete="off"
+                      readOnly={readOnly}
                     />
                   </label>
                   <label className="payment-upd-check-field">
@@ -139,6 +145,7 @@ function PaymentCheckBlock({
                         .join(" ")}
                       value={ch.dueDateYmd}
                       onChange={(e) => onUpdate(ch.id, { dueDateYmd: e.target.value })}
+                      readOnly={readOnly}
                     />
                   </label>
                   <label className="payment-upd-check-field">
@@ -159,15 +166,18 @@ function PaymentCheckBlock({
                         if (!raw) onUpdate(ch.id, { amount: "" });
                         else onUpdate(ch.id, { amount: Number(raw) });
                       }}
+                      readOnly={readOnly}
                     />
                   </label>
                 </div>
               </div>
             ))}
           </div>
+          {readOnly ? null : (
           <button type="button" className="payment-upd-check-add-row" onClick={onAdd}>
             + הוסף צ׳יק נוסף
           </button>
+          )}
           <div className="payment-upd-checks-summary" dir="rtl">
             <span className="payment-upd-checks-summary-lbl">סה״כ צ׳יקים</span>
             <span className="payment-upd-checks-summary-val" dir="ltr">
@@ -205,6 +215,7 @@ export type PaymentLineDualCardProps = {
   collapsed?: boolean;
   collapsible?: boolean;
   onToggleCollapsed?: () => void;
+  readOnly?: boolean;
 };
 
 function slotAmountLabel(slot: PaymentAmountSlot): string | null {
@@ -229,12 +240,13 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
   collapsed = false,
   collapsible = false,
   onToggleCollapsed,
+  readOnly = false,
 }: PaymentLineDualCardProps) {
   const { optionsForValue: paymentMethodOptionsForValue } = usePaymentMethodCatalog();
   const p = normalizePaymentLine(line);
   const payMethod = linePaymentMethod(p);
   const ilsOnly = paymentMethodRequiresIlsOnly(payMethod);
-  const usesCloaking = paymentMethodUsesCommissionCloaking(payMethod);
+  const allowsVatMode = paymentMethodAllowsVatMode(payMethod);
   const effectiveVatMode = effectiveVatModeForLine(p);
   const calc = calculatePaymentLine(p, rateN, DEFAULT_VAT_RATE);
   const sharedNote = lineNote(p);
@@ -286,6 +298,7 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
       patch.usdChecks = undefined;
       patch.ilsChecks = undefined;
     }
+    patch.vatMode = vatModeForPaymentMethodChange(m);
     const next = { ...p, ...patch };
     if (!paymentMethodRequiresIlsOnly(m)) {
       onUpdate(patch);
@@ -338,9 +351,11 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
           </span>
           <ChevronDown size={14} strokeWidth={2} aria-hidden />
         </button>
+        {readOnly ? null : (
         <button type="button" className="payment-upd-del" aria-label="מחיקת תשלום" onClick={onRemove}>
           <X size={16} strokeWidth={1.75} aria-hidden />
         </button>
+        )}
       </div>
     );
   }
@@ -367,19 +382,22 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
               <ChevronUp size={14} strokeWidth={2} aria-hidden />
             </button>
           ) : null}
+          {readOnly ? null : (
           <button type="button" className="payment-upd-del" aria-label="מחיקת תשלום" onClick={onRemove}>
             <X size={16} strokeWidth={1.75} aria-hidden />
           </button>
+          )}
         </div>
       </div>
 
       <div className="payment-upd-amt-row">
         <label className="payment-modal-lbl payment-upd-lbl">
           {ilsOnly ? "סכום" : "סכום 1"}
-          <MoneyInput
+            <MoneyInput
             ref={firstAmountInputRef}
             className="payment-modal-inp payment-modal-inp--num payment-modal-inp--amount"
             value={slot1.amount === "" ? null : slot1.amount}
+            readOnly={readOnly}
             onChange={(n) => updateSlot(1, { amount: n == null ? "" : n })}
             onKeyDown={(e) => {
               if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
@@ -393,7 +411,7 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
           <select
             className="payment-modal-inp"
             value={ilsOnly ? "ILS" : slot1.currency}
-            disabled={ilsOnly}
+            disabled={ilsOnly || readOnly}
             onChange={(e) => updateSlot(1, { currency: e.target.value as PaymentLineCurrency })}
           >
             {currencyOptions}
@@ -408,14 +426,16 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
             <MoneyInput
               className="payment-modal-inp payment-modal-inp--num payment-modal-inp--amount"
               value={slot2.amount === "" ? null : slot2.amount}
+              readOnly={readOnly}
               onChange={(n) => updateSlot(2, { amount: n == null ? "" : n })}
             />
           </label>
           <label className="payment-modal-lbl payment-upd-lbl payment-upd-lbl--ccy">
             מטבע
-            <select
+              <select
               className="payment-modal-inp"
               value={slot2.currency}
+              disabled={readOnly}
               onChange={(e) => updateSlot(2, { currency: e.target.value as PaymentLineCurrency })}
             >
               <option value="USD">$ דולרים</option>
@@ -431,6 +451,7 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
           <select
             className="payment-modal-inp"
             value={payMethod}
+            disabled={readOnly}
             onChange={(e) => setPaymentMethod(e.target.value)}
           >
             {paymentMethodOptionsForValue(payMethod)
@@ -453,16 +474,16 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
           <select
             className="payment-modal-inp"
             value={effectiveVatMode}
-            disabled={!usesCloaking}
+            disabled={!allowsVatMode || readOnly}
             title={
-              usesCloaking
-                ? "גילום עמלה — פירוק כולל מע״מ (העברה בנקאית)"
-                : "מזומן/אשראי/אחר — הסכום שהוקלד הוא הסכום הסופי"
+              allowsVatMode
+                ? "כולל מע״מ: הסכום שהוקלד כולל מע״מ. לפני מע״מ: מע״מ מתווסף מעל הסכום. פטור: מע״מ 0."
+                : "מזומן — הסכום שהוקלד הוא הסכום הסופי"
             }
             onChange={(e) => onUpdate({ vatMode: e.target.value as PaymentLineVatMode })}
           >
             <option value="INCLUDING_VAT">{vatModeLabel("INCLUDING_VAT")}</option>
-            {usesCloaking ? (
+            {allowsVatMode ? (
               <>
                 <option value="BEFORE_VAT">{vatModeLabel("BEFORE_VAT")}</option>
                 <option value="EXEMPT">{vatModeLabel("EXEMPT")}</option>
@@ -486,6 +507,7 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
           onUpdate={(id, patch) =>
             patchChecks("ils", (cur) => cur.map((c) => (c.id === id ? { ...c, ...patch } : c)))
           }
+          readOnly={readOnly}
         />
       ) : null}
 
@@ -497,6 +519,7 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
           value={sharedNote}
           onChange={(e) => onUpdate({ note: e.target.value, usdNote: "", ilsNote: "" })}
           placeholder="הערה קצרה…"
+          readOnly={readOnly}
         />
       </label>
 
@@ -525,14 +548,14 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
                     value={`$${fmtFooterAmount(typeof p.usdAmount === "number" ? p.usdAmount : 0)}`}
                   />
                 </div>
-                {usesCloaking ? (
+                {allowsVatMode && effectiveVatMode !== "EXEMPT" && rateN > 0 ? (
                   <>
                     <div className="payment-upd-calc-row payment-upd-calc-row--tier">
-                      <span>בסיס לפני מע״מ</span>
+                      <span>שווי לפני מע״מ</span>
                       <AnimatedMoneyValue
                         className="payment-upd-calc-val payment-upd-calc-val--tier"
                         dir="ltr"
-                        value={`$${fmtFooterAmount(calc.usd.baseAmount)}`}
+                        value={`₪${fmtFooterAmount(convertUsdToIlsWithAddedVat(typeof p.usdAmount === "number" ? p.usdAmount : 0, rateN, true).ilsNet)}`}
                       />
                     </div>
                     <div className="payment-upd-calc-row payment-upd-calc-row--tier">
@@ -540,7 +563,7 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
                       <AnimatedMoneyValue
                         className="payment-upd-calc-val payment-upd-calc-val--tier"
                         dir="ltr"
-                        value={`$${fmtFooterAmount(calc.usd.vatAmount)}`}
+                        value={`₪${fmtFooterAmount(convertUsdToIlsWithAddedVat(typeof p.usdAmount === "number" ? p.usdAmount : 0, rateN, true).vatIls)}`}
                       />
                     </div>
                   </>
@@ -557,7 +580,7 @@ export const PaymentLineDualCard = memo(function PaymentLineDualCard({
                     value={`₪${fmtFooterAmount(typeof p.ilsAmount === "number" ? p.ilsAmount : 0)}`}
                   />
                 </div>
-                {usesCloaking ? (
+                {allowsVatMode && effectiveVatMode !== "EXEMPT" ? (
                   <>
                     <div className="payment-upd-calc-row payment-upd-calc-row--tier">
                       <span>בסיס לפני מע״מ (שקל)</span>

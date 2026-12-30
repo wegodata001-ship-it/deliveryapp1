@@ -4,16 +4,19 @@
  * תנועות fee_adjustment_negative (legacy) — כבר משוקפות ב-commissionUsd; לא מכפילים.
  * תנועות commission_pool_debit (חדש) — מקוזזות מיתרת העמלה בלבד; כלולות בסכום.
  */
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { CustomerBalanceScope } from "@/lib/customer-balance-calculator";
 import { activePaidPaymentWhere } from "@/lib/payment-record-status-shared";
 import { computeOrderOpenDebtUsd, roundOrderMoney2 } from "@/lib/order-remaining-debt";
 import { computeCommissionResetPreviewNumbers } from "@/lib/customer-commission-reset-preview";
 import { isLegacyCommissionOrderMutationFee } from "@/lib/customer-commission-balance-shared";
-import { getCustomerCommissionMovements } from "@/lib/customer-commission-ledger";
-import { sumActiveCommissionMovementUsd } from "@/lib/customer-commission-movements";
 import { OrderStatus as OS } from "@prisma/client";
+import {
+  commissionCountryScope,
+  commissionFeeBusinessDateWhere,
+  commissionFeeCountryWhere,
+  feeBelongsToCancelledOrder,
+} from "@/lib/customer-commission-scope";
 
 function commissionDateFilter(scope: CustomerBalanceScope = {}): { gte?: Date; lte?: Date } | undefined {
   if (!scope.from && !scope.to) return undefined;
@@ -50,12 +53,9 @@ export async function getCustomerCommissionBalanceUsd(
 ): Promise<number> {
   const cid = customerId.trim();
   if (!cid) return 0;
-  if (scope.sourceCountry) {
-    const many = await getCustomerCommissionBalancesUsdMany([cid], scope);
-    return many.get(cid) ?? 0;
-  }
-  const movements = await getCustomerCommissionMovements(cid, scope);
-  return sumActiveCommissionMovementUsd(movements);
+  if (!scope.sourceCountry) throw new Error("חישוב יתרת עמלות דורש מדינה");
+  const many = await getCustomerCommissionBalancesUsdMany([cid], scope);
+  return many.get(cid) ?? 0;
 }
 
 export async function getCustomerCommissionBalancesUsdMany(
@@ -68,8 +68,7 @@ export async function getCustomerCommissionBalancesUsdMany(
   if (ids.length === 0) return out;
 
   if (!scope.sourceCountry) throw new Error("חישוב יתרת עמלות דורש מדינה");
-  const { workCountryFromOrderSourceCountry } = await import("@/lib/work-country");
-  const commissionCountry = workCountryFromOrderSourceCountry(scope.sourceCountry);
+  const commissionCountry = commissionCountryScope(scope.sourceCountry).workCountry;
   const dateFilter = commissionDateFilter(scope);
   const [orderAggs, feeRows] = await Promise.all([
     prisma.order.groupBy({
@@ -77,6 +76,7 @@ export async function getCustomerCommissionBalancesUsdMany(
       where: {
         customerId: { in: ids },
         deletedAt: null,
+        status: { not: "CANCELLED" },
         countryCode: commissionCountry,
         ...(dateFilter ? { orderDate: dateFilter } : {}),
       },
@@ -86,9 +86,18 @@ export async function getCustomerCommissionBalancesUsdMany(
       where: {
         customerId: { in: ids },
         status: { not: "CANCELLED" },
-        ...(dateFilter ? { createdAt: dateFilter } : {}),
+        AND: [
+          commissionFeeCountryWhere(scope.sourceCountry),
+          commissionFeeBusinessDateWhere(scope),
+        ],
       },
-      select: { customerId: true, amountUsd: true, userChoice: true },
+      select: {
+        customerId: true,
+        amountUsd: true,
+        userChoice: true,
+        orderId: true,
+        order: { select: { status: true } },
+      },
     }),
   ]);
 
@@ -99,6 +108,7 @@ export async function getCustomerCommissionBalancesUsdMany(
   }
   for (const row of feeRows) {
     if (isLegacyCommissionOrderMutationFee(row.userChoice)) continue;
+    if (feeBelongsToCancelledOrder(row.order?.status)) continue;
     const cid = row.customerId?.trim();
     if (!cid) continue;
     out.set(cid, (out.get(cid) ?? 0) + Number(row.amountUsd ?? 0));
@@ -122,7 +132,7 @@ export async function loadCustomerOpenDebtOrdersFifo(
     where: {
       customerId: cid,
       deletedAt: null,
-      status: { not: OS.DEBT_WITHDRAWAL },
+      status: { notIn: [OS.DEBT_WITHDRAWAL, OS.CANCELLED] },
       countryCode: scope.workCountry,
     },
     orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],

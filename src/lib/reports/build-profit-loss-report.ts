@@ -244,7 +244,7 @@ export async function buildProfitLossReport(
     isActive: true,
     orderDate: { gte: from, lte: to },
     ...(filters.customerId ? { customerId: filters.customerId } : {}),
-    ...(filters.status ? { status: filters.status } : {}),
+    ...(filters.status ? { status: filters.status } : { status: { not: "CANCELLED" } }),
     ...(weekCodes.length ? { weekCode: { in: weekCodes } } : {}),
     ...(reportWorkCountry ? { countryCode: reportWorkCountry } : {}),
     ...(filters.sourceCountry && !filters.countryBucket

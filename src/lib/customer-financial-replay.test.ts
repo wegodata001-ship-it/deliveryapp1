@@ -202,6 +202,79 @@ describe("fee movements = fee SSOT", () => {
     assert.equal(movements.at(-1)?.balanceAfterUsd, 15);
     assert.equal(movements.at(-1)?.isCancelled, true);
   });
+
+  it("הזמנה מבוטלת נשמרת בהיסטוריה ואינה נספרת ביתרה", () => {
+    const movements = projectCustomerCommissionMovements({
+      customerId: "c-100",
+      orders: [
+        {
+          id: "a",
+          orderNumber: "TR-154-0005",
+          orderDate: new Date("2026-12-20"),
+          createdAt: new Date("2026-12-20"),
+          commissionUsd: 15,
+          status: "CANCELLED",
+        },
+        {
+          id: "b",
+          orderNumber: "TR-154-0006",
+          orderDate: new Date("2026-12-20"),
+          createdAt: new Date("2026-12-20"),
+          commissionUsd: 12,
+          status: "CANCELLED",
+        },
+        {
+          id: "c",
+          orderNumber: "TR-155-0001",
+          orderDate: new Date("2026-12-27"),
+          createdAt: new Date("2026-12-27"),
+          commissionUsd: 10,
+          status: "CANCELLED",
+        },
+        {
+          id: "live",
+          orderNumber: "TR-155-0015",
+          orderDate: new Date("2026-12-27"),
+          createdAt: new Date("2026-12-27"),
+          commissionUsd: 8,
+          status: "OPEN",
+        },
+      ],
+      fees: [
+        {
+          id: "keep",
+          orderId: "live",
+          paymentId: "p-live",
+          paymentCaptureCode: "TR-P-KEEP",
+          sourceDocumentCode: null,
+          amountUsd: 1.14,
+          reason: "PAYMENT_SURPLUS",
+          userChoice: "commission",
+          notes: null,
+          status: "OPEN",
+          createdAt: new Date("2026-12-28"),
+          createdById: null,
+        },
+        {
+          id: "drop",
+          orderId: "a",
+          paymentId: "p-cancel",
+          paymentCaptureCode: "TR-P-DROP",
+          sourceDocumentCode: null,
+          amountUsd: 4,
+          reason: "PAYMENT_SURPLUS",
+          userChoice: "commission",
+          notes: null,
+          status: "OPEN",
+          createdAt: new Date("2026-12-28"),
+          createdById: null,
+        },
+      ],
+    });
+    assert.equal(movements.filter((m) => m.isCancelled).length, 4);
+    assert.equal(sumActiveCommissionMovementUsd(movements), 9.14);
+    assert.ok(movements.some((m) => m.orderNumber === "TR-154-0005" && m.isCancelled));
+  });
 });
 
 describe("reset grouping — one financial effect", () => {

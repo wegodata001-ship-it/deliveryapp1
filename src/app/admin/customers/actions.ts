@@ -16,7 +16,10 @@ import {
   type CustomerWorkspacePaymentRow,
   type CustomerWorkspaceShipmentRow,
 } from "@/lib/customers-module";
-import { activePaidPaymentWhere, findActiveCustomerPayments } from "@/lib/payment-record-status";
+import {
+  activePaidPaymentWhere,
+  PAYMENT_RECORD_STATUS_CANCELLED,
+} from "@/lib/payment-record-status";
 import { computeOrderOpenDebtUsd } from "@/lib/order-remaining-debt";
 import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
 import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
@@ -135,8 +138,19 @@ export async function getCustomerProfileAction(
         debtWithdrawalUsd: true,
       },
     }),
-    findActiveCustomerPayments({
-      where: { customerId: id, countryCode: customer.countryCode },
+    prisma.payment.findMany({
+      where: {
+        customerId: id,
+        countryCode: customer.countryCode,
+        OR: [
+          activePaidPaymentWhere,
+          {
+            isPaid: true,
+            status: PAYMENT_RECORD_STATUS_CANCELLED,
+            paymentCode: { not: null },
+          },
+        ],
+      },
       orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
       take: 2000,
       select: {
@@ -150,6 +164,7 @@ export async function getCustomerProfileAction(
         notes: true,
         usdNote: true,
         ilsNote: true,
+        status: true,
       },
     }),
     loadCollectibleRemainingUsdByOrderId([id], customer.countryCode),
@@ -205,7 +220,7 @@ export async function getCustomerProfileAction(
           : (collectibleByOrder.get(o.id) ?? afterPayments)
       ).toFixed(2),
     );
-    if (!isDebtWithdrawalOrderStatus(o.status)) {
+    if (!isDebtWithdrawalOrderStatus(o.status) && o.status !== "CANCELLED") {
       ordersTotal = ordersTotal.add(total);
       dealsTotal = dealsTotal.add(deal);
       commissionTotal = commissionTotal.add(com);
@@ -235,47 +250,62 @@ export async function getCustomerProfileAction(
       ? await prisma.paymentAdjustmentFee.findMany({
           where: {
             customerId: id,
-            status: { not: "CANCELLED" },
             OR: [
               { paymentId: { in: paymentIds } },
               ...(paymentCodes.length > 0 ? [{ paymentCaptureCode: { in: paymentCodes } }] : []),
             ],
           },
-          select: { paymentId: true, paymentCaptureCode: true, amountUsd: true, orderId: true },
+          select: { paymentId: true, paymentCaptureCode: true, amountUsd: true, orderId: true, status: true },
         })
       : [];
-  const commissionToFeeByPayment = new Map<string, { amountUsd: number; orderId: string | null }>();
+  const commissionToFeeByPayment = new Map<
+    string,
+    { amountUsd: number; orderId: string | null; cancelledAmountUsd: number; cancelledOrderId: string | null }
+  >();
   for (const fee of paymentCommissionFees) {
     const amt = Number(fee.amountUsd ?? 0);
-    const row = { amountUsd: amt, orderId: fee.orderId };
-    if (fee.paymentId) {
-      const prev = commissionToFeeByPayment.get(fee.paymentId);
-      commissionToFeeByPayment.set(fee.paymentId, {
-        amountUsd: (prev?.amountUsd ?? 0) + amt,
-        orderId: fee.orderId ?? prev?.orderId ?? null,
+    const cancelled = fee.status === "CANCELLED";
+    const apply = (key: string) => {
+      const prev = commissionToFeeByPayment.get(key) ?? {
+        amountUsd: 0,
+        orderId: null,
+        cancelledAmountUsd: 0,
+        cancelledOrderId: null,
+      };
+      commissionToFeeByPayment.set(key, {
+        amountUsd: cancelled ? prev.amountUsd : prev.amountUsd + amt,
+        orderId: cancelled ? prev.orderId : (fee.orderId ?? prev.orderId),
+        cancelledAmountUsd: cancelled ? prev.cancelledAmountUsd + amt : prev.cancelledAmountUsd,
+        cancelledOrderId: cancelled ? (fee.orderId ?? prev.cancelledOrderId) : prev.cancelledOrderId,
       });
-    }
+    };
+    if (fee.paymentId) apply(fee.paymentId);
     const code = fee.paymentCaptureCode?.trim();
-    if (code) {
-      const prev = commissionToFeeByPayment.get(`code:${code}`);
-      commissionToFeeByPayment.set(`code:${code}`, {
-        amountUsd: (prev?.amountUsd ?? 0) + amt,
-        orderId: fee.orderId ?? prev?.orderId ?? null,
-      });
-    }
+    if (code) apply(`code:${code}`);
   }
   const paymentRows = payments.map((p) => {
     const usd = paymentRecordUsdEquivalent(p);
-    paymentsTotal = paymentsTotal.add(usd);
+    const isCancelled = p.status === PAYMENT_RECORD_STATUS_CANCELLED;
+    if (!isCancelled) paymentsTotal = paymentsTotal.add(usd);
     const hasUsd = p.amountUsd != null && p.amountUsd.gt(0);
     const hasIls = p.amountIls != null && p.amountIls.gt(0);
     const currencyLabel = hasUsd && hasIls ? "USD+ILS" : hasIls ? "ILS" : "USD";
     const method = p.paymentMethod;
     const note = (p.notes ?? p.usdNote ?? p.ilsNote ?? "").trim() || "—";
     const code = p.paymentCode?.trim() || "";
-    const fee =
+    const feeRow =
       commissionToFeeByPayment.get(p.id) ??
       (code ? commissionToFeeByPayment.get(`code:${code}`) : undefined);
+    const fee = feeRow
+      ? {
+          amountUsd: isCancelled
+            ? feeRow.cancelledAmountUsd || feeRow.amountUsd
+            : feeRow.amountUsd,
+          orderId: isCancelled
+            ? feeRow.cancelledOrderId ?? feeRow.orderId
+            : feeRow.orderId,
+        }
+      : undefined;
     const feeUsd = fee?.amountUsd ?? 0;
     const feeOrder = fee?.orderId ? orders.find((o) => o.id === fee.orderId) : null;
     return {
@@ -291,6 +321,7 @@ export async function getCustomerProfileAction(
       commissionToFeeUsd: Math.abs(feeUsd) > 0.01 ? feeUsd.toFixed(2) : null,
       commissionFeeOrderId: fee?.orderId ?? null,
       commissionFeeOrderNumber: feeOrder?.orderNumber?.trim() || null,
+      isCancelled,
     };
   });
 

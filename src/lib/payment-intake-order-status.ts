@@ -43,6 +43,7 @@ export async function completeAllocatedOpenOrdersInTx(
       countryCode: input.workCountry,
       deletedAt: null,
       status: OS.OPEN,
+      isCompleted: false,
     },
     data: { status: OS.COMPLETED },
   });

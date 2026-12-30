@@ -141,6 +141,8 @@ describe("Payment intake dollar rate SSOT", () => {
     assert.equal(modal.includes("sanitizeMoneyInput(e.target.value)"), false);
     assert.equal(actions.includes("parsePaymentIntakeDollarRate"), true);
     assert.equal(actions.includes("validatePaymentIntakeCapture"), true);
+    assert.equal(actions.includes("paymentIntakeOrderRateGate"), true);
+    assert.equal(modal.includes("paymentIntakeOrderRateGate"), true);
     assert.equal(actions.includes("fin.finalDollarRate") && actions.includes("rateN = Number(fin.finalDollarRate)"), false);
   });
 });

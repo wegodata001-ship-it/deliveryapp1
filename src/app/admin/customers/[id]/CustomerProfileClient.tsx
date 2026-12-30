@@ -206,7 +206,7 @@ export function CustomerProfileClient({ profile }: Props) {
                     payments.map((p) => (
                       <tr
                         key={p.id}
-                        className="adm-cust-module-row-click"
+                        className={`adm-cust-module-row-click${p.isCancelled ? " adm-ws-row--payment-cancelled" : ""}`}
                         tabIndex={0}
                         role="button"
                         onClick={() => openWindow({ type: "paymentsUpdated", props: { paymentId: p.id } })}
@@ -217,7 +217,10 @@ export function CustomerProfileClient({ profile }: Props) {
                           }
                         }}
                       >
-                        <td dir="ltr">{p.paymentCode}</td>
+                        <td dir="ltr">
+                          {p.paymentCode}
+                          {p.isCancelled ? <span className="adm-ws-cancelled-badge">מבוטל</span> : null}
+                        </td>
                         <td dir="ltr">{p.dateYmd}</td>
                         <td dir="ltr">{fmtUsd(p.amountUsd)}</td>
                         <td>{p.methodLabel}</td>
@@ -293,6 +296,7 @@ export function CustomerProfileClient({ profile }: Props) {
         previewBalanceUsd={
           kpis.commissionBalanceUsd != null ? parseMoneyStringOrZero(kpis.commissionBalanceUsd) : null
         }
+        country={globalCountry}
         onClose={() => setCommissionPopoverOpen(false)}
         onOpenOrderDetail={(orderId, orderNumber) => {
           setCommissionPopoverOpen(false);

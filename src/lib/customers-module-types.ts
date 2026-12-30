@@ -73,6 +73,7 @@ export type CustomerProfilePaymentRow = {
   commissionToFeeUsd?: string | null;
   commissionFeeOrderId?: string | null;
   commissionFeeOrderNumber?: string | null;
+  isCancelled?: boolean;
 };
 
 export type CustomerProfilePayload = {

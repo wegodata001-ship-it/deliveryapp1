@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CommissionMovementRow } from "@/lib/customer-commission-ledger";
 import type { OrderCommissionBreakdown } from "@/lib/order-commission-ssot";
 import { fetchCustomerCommissionLedgerClient } from "@/lib/payment-intake-client";
@@ -10,6 +11,10 @@ import {
   toCommissionLineageRow,
 } from "@/lib/commission-lineage-view";
 import { CommissionLineageTable } from "@/components/admin/CommissionLineageTable";
+import { AdminFreeWindowFrame } from "@/components/admin/AdminFreeWindowFrame";
+import { commissionDetailsDefaultGeometry } from "@/lib/admin-free-window-geometry";
+
+const COMMISSION_DETAILS_WINDOW_STORAGE_KEY = "wego.commission-details.window";
 
 type Props = {
   open: boolean;
@@ -17,6 +22,7 @@ type Props = {
   customerLabel?: string | null;
   previewBalanceUsd?: number | null;
   toYmd?: string | null;
+  country?: string | null;
   onClose: () => void;
   onOpenOrderDetail?: (orderId: string, orderNumber: string) => void;
   onOpenPayment?: (paymentId: string, paymentCode: string) => void;
@@ -28,6 +34,7 @@ export function CommissionBalancePopover({
   customerLabel,
   previewBalanceUsd,
   toYmd,
+  country,
   onClose,
   onOpenOrderDetail,
   onOpenPayment,
@@ -50,7 +57,7 @@ export function CommissionBalancePopover({
     if (!cid) return;
     setBusy(true);
     setErr(null);
-    const res = await fetchCustomerCommissionLedgerClient(cid, toYmd);
+    const res = await fetchCustomerCommissionLedgerClient(cid, toYmd, country);
     setBusy(false);
     if (!res.ok) {
       setErr(res.error);
@@ -60,7 +67,7 @@ export function CommissionBalancePopover({
     setOrderRows(res.orderRows);
     setOrderSummary(res.orderSummary);
     setSavedBalanceUsd(res.currentBalanceUsd);
-  }, [customerId, toYmd]);
+  }, [customerId, toYmd, country]);
 
   useEffect(() => {
     if (!open || !customerId?.trim()) return;
@@ -94,110 +101,116 @@ export function CommissionBalancePopover({
     countsTowardBalance: row.countsTowardBalance,
   }));
 
-  return (
-    <div className="adm-oc-edit-request-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="payment-nav-confirm-modal commission-balance-popover commission-balance-popover--wide"
-        role="dialog"
-        aria-modal="true"
-        aria-label="פירוט עמלות"
-        onClick={(e) => e.stopPropagation()}
-        dir="rtl"
-      >
-        <div className="commission-balance-popover__head">
-          <h4>פירוט עמלות{customerLabel ? ` — ${customerLabel}` : ""}</h4>
-          <button type="button" className="adm-btn adm-btn--ghost adm-btn--dense" onClick={onClose}>
-            סגור
-          </button>
-        </div>
+  const title = `פירוט עמלות${customerLabel ? ` — ${customerLabel}` : ""}`;
+  const windowNode = (
+    <div className="commission-details-backdrop" role="presentation" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()}>
+        <AdminFreeWindowFrame
+          title={<h2 className="adm-win-title">{title}</h2>}
+          isTop
+          onClose={onClose}
+          storageKey={COMMISSION_DETAILS_WINDOW_STORAGE_KEY}
+          panelClassName="commission-details-window"
+          bodyClassName="commission-details-window__body"
+          allowMinimize
+          defaultGeometry={commissionDetailsDefaultGeometry}
+        >
+          <div className="commission-balance-popover commission-balance-popover--window" dir="rtl">
+            {busy ? <p className="payment-modal-hint">טוען…</p> : null}
+            {err ? <p className="payment-modal-err">{err}</p> : null}
 
-        {busy ? <p className="payment-modal-hint">טוען…</p> : null}
-        {err ? <p className="payment-modal-err">{err}</p> : null}
+            {!busy && !err ? (
+              <>
+                <div className="commission-order-summary">
+                  <div>
+                    <span>עמלות מקוריות</span>
+                    <strong dir="ltr">{formatUsdDisplay(orderSummary.baseUsd)}</strong>
+                  </div>
+                  <div>
+                    <span>שינויים</span>
+                    <strong dir="ltr">{formatCommissionSignedCompact(orderSummary.adjustmentsUsd)}</strong>
+                  </div>
+                  <div>
+                    <span>עמלות נוכחיות</span>
+                    <strong dir="ltr">{formatUsdDisplay(orderSummary.currentUsd)}</strong>
+                  </div>
+                </div>
 
-        {!busy && !err ? (
-          <>
-            <p className="commission-lineage-total">
-              סה״כ עמלות נוכחי:{" "}
-              <strong dir="ltr">{formatUsdDisplay(footerBalance)}</strong>
-            </p>
+                <p className="commission-lineage-total">
+                  סה״כ עמלות נוכחי:{" "}
+                  <strong dir="ltr">{formatUsdDisplay(footerBalance)}</strong>
+                </p>
 
-            {orderRows.length > 0 ? (
-              <div className="commission-balance-popover__table-wrap">
-                <table className="commission-balance-popover__table" dir="rtl">
-                  <thead>
-                    <tr>
-                      <th>הזמנה</th>
-                      <th className="pm-num">מקורית</th>
-                      <th className="pm-num">שינויים</th>
-                      <th className="pm-num">נוכחית</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {orderRows.map((row) => (
-                      <tr key={row.orderId}>
-                        <td dir="ltr" className="pm-mono">
-                          {onOpenOrderDetail ? (
-                            <button
-                              type="button"
-                              className="payment-modal-order-num-btn"
-                              onClick={() => onOpenOrderDetail(row.orderId, row.orderNumber)}
+                <h5 className="commission-balance-popover__subhead">פירוט הזמנות</h5>
+                {orderRows.length > 0 ? (
+                  <div className="commission-balance-popover__table-wrap commission-balance-popover__table-wrap--orders">
+                    <table className="commission-balance-popover__table commission-orders-table" dir="rtl">
+                      <thead>
+                        <tr>
+                          <th>הזמנה</th>
+                          <th className="pm-num">מקורית</th>
+                          <th className="pm-num">שינויים</th>
+                          <th className="pm-num">נוכחית</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {orderRows.map((row) => (
+                          <tr key={row.orderId}>
+                            <td dir="ltr" className="pm-mono commission-nowrap">
+                              {onOpenOrderDetail ? (
+                                <button
+                                  type="button"
+                                  className="payment-modal-order-num-btn"
+                                  onClick={() => onOpenOrderDetail(row.orderId, row.orderNumber)}
+                                >
+                                  {row.orderNumber}
+                                </button>
+                              ) : (
+                                row.orderNumber
+                              )}
+                            </td>
+                            <td dir="ltr" className="pm-num">
+                              {formatUsdDisplay(row.baseCommissionUsd)}
+                            </td>
+                            <td
+                              dir="ltr"
+                              className={[
+                                "pm-num",
+                                row.adjustmentsUsd > 0.01
+                                  ? "commission-movement--credit"
+                                  : row.adjustmentsUsd < -0.01
+                                    ? "commission-movement--debit"
+                                    : "",
+                              ].join(" ")}
                             >
-                              {row.orderNumber}
-                            </button>
-                          ) : (
-                            row.orderNumber
-                          )}
-                        </td>
-                        <td dir="ltr" className="pm-num">
-                          {formatUsdDisplay(row.baseCommissionUsd)}
-                        </td>
-                        <td
-                          dir="ltr"
-                          className={[
-                            "pm-num",
-                            row.adjustmentsUsd > 0.01
-                              ? "commission-movement--credit"
-                              : row.adjustmentsUsd < -0.01
-                                ? "commission-movement--debit"
-                                : "",
-                          ].join(" ")}
-                        >
-                          {row.hasAdjustments ? formatCommissionSignedCompact(row.adjustmentsUsd) : "$0"}
-                        </td>
-                        <td dir="ltr" className="pm-num pm-num--strong">
-                          {formatUsdDisplay(row.currentCommissionUsd)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                              {row.hasAdjustments ? formatCommissionSignedCompact(row.adjustmentsUsd) : "$0"}
+                            </td>
+                            <td dir="ltr" className="pm-num pm-num--strong">
+                              {formatUsdDisplay(row.currentCommissionUsd)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="payment-modal-hint">אין הזמנות עם עמלות</p>
+                )}
+
+                <h5 className="commission-balance-popover__subhead">היסטוריית תנועות עמלות</h5>
+                <CommissionLineageTable
+                  rows={lineageRows}
+                  onOpenOrder={onOpenOrderDetail}
+                  onOpenPayment={onOpenPayment}
+                />
+              </>
             ) : null}
-
-            <div className="commission-order-summary">
-              <div>
-                <span>עמלות מקוריות</span>
-                <strong dir="ltr">{formatUsdDisplay(orderSummary.baseUsd)}</strong>
-              </div>
-              <div>
-                <span>שינויים</span>
-                <strong dir="ltr">{formatCommissionSignedCompact(orderSummary.adjustmentsUsd)}</strong>
-              </div>
-              <div>
-                <span>עמלות נוכחיות</span>
-                <strong dir="ltr">{formatUsdDisplay(orderSummary.currentUsd)}</strong>
-              </div>
-            </div>
-
-            <h5 className="commission-balance-popover__subhead">תנועות</h5>
-            <CommissionLineageTable
-              rows={lineageRows}
-              onOpenOrder={onOpenOrderDetail}
-              onOpenPayment={onOpenPayment}
-            />
-          </>
-        ) : null}
+          </div>
+        </AdminFreeWindowFrame>
       </div>
     </div>
   );
+
+  if (typeof document === "undefined") return windowNode;
+  return createPortal(windowNode, document.body);
 }

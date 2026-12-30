@@ -1,4 +1,5 @@
 import { ensureOnce } from "@/lib/ensure-tables-once";
+import { ORDER_OPERATION_COMPLETED_READONLY_ERROR } from "@/lib/order-completion-lock";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -22,4 +23,21 @@ export async function ensureOrderCompletionColumnOnce(): Promise<void> {
       throw new Error("ORDER_COMPLETION_COLUMN_MISSING");
     }
   });
+}
+
+/** חוסם עדכון אוטומטי או ידני של הזמנות שכבר סומנו הושלם. */
+export async function assertOrdersNotOperationCompleted(orderIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(orderIds.map((id) => id.trim()).filter(Boolean))];
+  if (ids.length === 0) return;
+  const locked = await prisma.order.findFirst({
+    where: { id: { in: ids }, deletedAt: null, isCompleted: true },
+    select: { orderNumber: true },
+  });
+  if (locked) {
+    throw new Error(
+      locked.orderNumber
+        ? `${ORDER_OPERATION_COMPLETED_READONLY_ERROR} (${locked.orderNumber})`
+        : ORDER_OPERATION_COMPLETED_READONLY_ERROR,
+    );
+  }
 }

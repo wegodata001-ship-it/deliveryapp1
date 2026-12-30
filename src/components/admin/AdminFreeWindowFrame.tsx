@@ -10,16 +10,19 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { Maximize2, Minimize2 } from "lucide-react";
+import { Maximize2, Minus, Minimize2 } from "lucide-react";
 import {
   clampAdminFreeWindowGeometry,
+  clampMinimizedAdminFreeWindowGeometry,
   displayAdminFreeWindowGeometry,
   maximizedAdminFreeWindowGeometry,
+  minimizedAdminFreeWindowGeometry,
   readPreferredAdminFreeWindowGeometry,
   resizeAdminFreeWindowGeometry,
   writeAdminFreeWindowGeometry,
   type AdminFreeWindowGeometry,
   type ResizeEdge,
+  type ViewportSize,
 } from "@/lib/admin-free-window-geometry";
 
 const EDGES: ResizeEdge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
@@ -31,6 +34,8 @@ type Props = {
   storageKey: string;
   panelClassName?: string;
   bodyClassName?: string;
+  allowMinimize?: boolean;
+  defaultGeometry?: (viewport: ViewportSize) => AdminFreeWindowGeometry;
   children: ReactNode;
 };
 
@@ -45,10 +50,14 @@ export function AdminFreeWindowFrame({
   storageKey,
   panelClassName,
   bodyClassName,
+  allowMinimize = false,
+  defaultGeometry,
   children,
 }: Props) {
   const [geometry, setGeometry] = useState<AdminFreeWindowGeometry | null>(null);
+  const [minimized, setMinimized] = useState(false);
   const restoreRef = useRef<AdminFreeWindowGeometry | null>(null);
+  const minimizeRestoreRef = useRef<AdminFreeWindowGeometry | null>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; origin: AdminFreeWindowGeometry } | null>(
     null,
   );
@@ -71,38 +80,49 @@ export function AdminFreeWindowFrame({
   );
 
   useLayoutEffect(() => {
-    const preferred = readPreferredAdminFreeWindowGeometry(storageKey, viewportSize());
+    const viewport = viewportSize();
+    const preferred = readPreferredAdminFreeWindowGeometry(
+      storageKey,
+      viewport,
+      defaultGeometry?.(viewport),
+    );
     preferredRef.current = preferred;
     if (preferred.maximized) {
       restoreRef.current = clampAdminFreeWindowGeometry({ ...preferred, maximized: false }, viewportSize());
     }
     setGeometry(displayAdminFreeWindowGeometry(preferred, viewportSize()));
-  }, [storageKey]);
+  }, [storageKey, defaultGeometry]);
 
   useEffect(() => {
     const onResize = () => {
       const preferred = preferredRef.current;
       if (!preferred) return;
+      if (minimized) {
+        setGeometry((current) =>
+          clampMinimizedAdminFreeWindowGeometry(current ?? preferred, viewportSize()),
+        );
+        return;
+      }
       setGeometry(displayAdminFreeWindowGeometry(preferred, viewportSize()));
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, []);
+  }, [minimized]);
 
   useEffect(() => {
     const onPointerMove = (event: PointerEvent) => {
       const drag = dragRef.current;
       if (drag && drag.pointerId === event.pointerId) {
+        const next = {
+          ...drag.origin,
+          x: drag.origin.x + (event.clientX - drag.startX),
+          y: drag.origin.y + (event.clientY - drag.startY),
+          maximized: false,
+        };
         setGeometry(
-          clampAdminFreeWindowGeometry(
-            {
-              ...drag.origin,
-              x: drag.origin.x + (event.clientX - drag.startX),
-              y: drag.origin.y + (event.clientY - drag.startY),
-              maximized: false,
-            },
-            viewportSize(),
-          ),
+          drag.origin.h <= 60
+            ? clampMinimizedAdminFreeWindowGeometry(next, viewportSize())
+            : clampAdminFreeWindowGeometry(next, viewportSize()),
         );
         return;
       }
@@ -125,9 +145,15 @@ export function AdminFreeWindowFrame({
       if (resize && resize.pointerId === event.pointerId) resizeRef.current = null;
       if ((drag && drag.pointerId === event.pointerId) || (resize && resize.pointerId === event.pointerId)) {
         setGeometry((current) => {
-          if (current) {
+          if (current && current.h > 60) {
             preferredRef.current = current;
             writeAdminFreeWindowGeometry(storageKey, current);
+          } else if (current && minimizeRestoreRef.current) {
+            minimizeRestoreRef.current = {
+              ...minimizeRestoreRef.current,
+              x: current.x,
+              y: current.y,
+            };
           }
           return current;
         });
@@ -163,16 +189,16 @@ export function AdminFreeWindowFrame({
   const onHeaderPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    const next = {
+      ...drag.origin,
+      x: drag.origin.x + (event.clientX - drag.startX),
+      y: drag.origin.y + (event.clientY - drag.startY),
+      maximized: false,
+    };
     setGeometry(
-      clampAdminFreeWindowGeometry(
-        {
-          ...drag.origin,
-          x: drag.origin.x + (event.clientX - drag.startX),
-          y: drag.origin.y + (event.clientY - drag.startY),
-          maximized: false,
-        },
-        viewportSize(),
-      ),
+      minimized
+        ? clampMinimizedAdminFreeWindowGeometry(next, viewportSize())
+        : clampAdminFreeWindowGeometry(next, viewportSize()),
     );
   };
 
@@ -181,16 +207,22 @@ export function AdminFreeWindowFrame({
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     setGeometry((current) => {
-      if (current) {
+      if (current && !minimized) {
         preferredRef.current = current;
         writeAdminFreeWindowGeometry(storageKey, current);
+      } else if (current && minimized && minimizeRestoreRef.current) {
+        minimizeRestoreRef.current = {
+          ...minimizeRestoreRef.current,
+          x: current.x,
+          y: current.y,
+        };
       }
       return current;
     });
   };
 
   const onResizePointerDown = (edge: ResizeEdge, event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!geometry || geometry.maximized || !isTop) return;
+    if (!geometry || geometry.maximized || minimized || !isTop) return;
     event.preventDefault();
     event.stopPropagation();
     try {
@@ -234,8 +266,34 @@ export function AdminFreeWindowFrame({
     });
   };
 
+  const toggleMinimize = () => {
+    if (!geometry || !allowMinimize) return;
+    if (minimized) {
+      const restored = minimizeRestoreRef.current ?? preferredRef.current ?? { ...geometry, maximized: false };
+      setMinimized(false);
+      if (restored.maximized) {
+        persist(maximizedAdminFreeWindowGeometry(viewportSize()));
+        return;
+      }
+      persist({ ...clampAdminFreeWindowGeometry(restored, viewportSize()), maximized: false });
+      return;
+    }
+    minimizeRestoreRef.current = preferredRef.current ?? { ...geometry, maximized: Boolean(geometry.maximized) };
+    setMinimized(true);
+    setGeometry(minimizedAdminFreeWindowGeometry(geometry, viewportSize()));
+  };
+
   const toggleMaximize = () => {
     if (!geometry) return;
+    const base = minimized
+      ? (minimizeRestoreRef.current ?? preferredRef.current ?? geometry)
+      : geometry;
+    if (minimized) {
+      setMinimized(false);
+      restoreRef.current = { ...base, maximized: false };
+      persist(maximizedAdminFreeWindowGeometry(viewportSize()));
+      return;
+    }
     if (geometry.maximized) {
       const restored = clampAdminFreeWindowGeometry(
         restoreRef.current ?? { ...geometry, maximized: false },
@@ -248,14 +306,16 @@ export function AdminFreeWindowFrame({
     persist(maximizedAdminFreeWindowGeometry(viewportSize()));
   };
 
-  const style: CSSProperties | undefined = geometry
+  const displayGeometry =
+    geometry && minimized ? clampMinimizedAdminFreeWindowGeometry(geometry, viewportSize()) : geometry;
+  const style: CSSProperties | undefined = displayGeometry
     ? {
-        left: geometry.x,
-        top: geometry.y,
-        width: geometry.w,
-        height: geometry.h,
-        ["--adm-free-window-w" as string]: `${geometry.w}px`,
-        ["--adm-free-window-h" as string]: `${geometry.h}px`,
+        left: displayGeometry.x,
+        top: displayGeometry.y,
+        width: displayGeometry.w,
+        height: displayGeometry.h,
+        ["--adm-free-window-w" as string]: `${displayGeometry.w}px`,
+        ["--adm-free-window-h" as string]: `${displayGeometry.h}px`,
       }
     : undefined;
 
@@ -266,6 +326,7 @@ export function AdminFreeWindowFrame({
         "adm-win-panel--free",
         panelClassName,
         geometry?.maximized ? "adm-win-panel--free-max" : "",
+        minimized ? "adm-win-panel--free-min" : "",
         geometry ? "adm-win-panel--free-ready" : "",
       ]
         .filter(Boolean)
@@ -284,6 +345,17 @@ export function AdminFreeWindowFrame({
       >
         {title}
         <div className="adm-win-header__tools">
+          {allowMinimize ? (
+            <button
+              type="button"
+              className="adm-win-tool"
+              onClick={toggleMinimize}
+              aria-label={minimized ? "שחזור החלון" : "מזעור החלון"}
+              title={minimized ? "שחזור" : "מזעור"}
+            >
+              {minimized ? <Maximize2 size={15} strokeWidth={2.2} /> : <Minus size={15} strokeWidth={2.2} />}
+            </button>
+          ) : null}
           <button
             type="button"
             className="adm-win-tool"
@@ -298,8 +370,10 @@ export function AdminFreeWindowFrame({
           </button>
         </div>
       </div>
-      <div className={["adm-win-body", bodyClassName].filter(Boolean).join(" ")}>{children}</div>
-      {!geometry?.maximized
+      {minimized ? null : (
+        <div className={["adm-win-body", bodyClassName].filter(Boolean).join(" ")}>{children}</div>
+      )}
+      {!geometry?.maximized && !minimized
         ? EDGES.map((edge) => (
             <div
               key={edge}

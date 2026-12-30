@@ -8,6 +8,7 @@ import { recordActivityAudit } from "@/lib/activity-audit";
 import { isAdminUser, requireAuth, userHasAnyPermission } from "@/lib/admin-auth";
 import { clearExpiredOrderEditUnlockForOrder } from "@/app/admin/order-edit-requests/actions";
 import { canUserEditCompletedOrder } from "@/lib/order-edit-lock";
+import { orderOperationCompletedLockError } from "@/lib/order-completion-lock";
 import { prisma } from "@/lib/prisma";
 import { persistFinanceSettingsRow } from "@/lib/financial-settings";
 import { invalidateCaptureHotPathCache } from "@/lib/capture-hot-path";
@@ -558,9 +559,11 @@ export async function upsertSourceTableRowAction(input: SourceTableMutation): Pr
       await clearExpiredOrderEditUnlockForOrder(oid);
       const orderRow = await prisma.order.findFirst({
         where: { id: oid, deletedAt: null },
-        select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true },
+        select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true, isCompleted: true },
       });
       if (!orderRow) return { ok: false, error: "הזמנה לא נמצאה" };
+      const completedLock = orderOperationCompletedLockError(orderRow);
+      if (completedLock) return { ok: false, error: completedLock };
       if (!isAdminUser(me)) {
         return { ok: false, error: "עדכון הזמנה דורש אישור מנהל. פתחו את ההזמנה ושלחו בקשת עדכון." };
       }

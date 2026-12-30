@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   defaultOrderSourceDateYmdForIntakeWeek,
   orderSourceWeekCodeFromDateYmd,
+  resolveManualPaymentIntakeWeek,
   resolveOrderSourceWeekCode,
   resolvePaymentIntakeWeekContext,
   weekCodeForPaymentIntakeOrders,
@@ -45,5 +46,18 @@ describe("payment-intake-week-context", () => {
     const d = defaultOrderSourceDateYmdForIntakeWeek("AH-135");
     assert.equal(d, getAhWeekRange("AH-135")?.to);
     assert.match(d, /^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("בחירה ידנית AH-155 נשארת AH-155 עם שבת 02/01/2027", () => {
+    assert.equal(resolveManualPaymentIntakeWeek("AH-155"), "AH-155");
+    assert.equal(resolveOrderSourceWeekCode("AH-155"), "AH-155");
+    assert.equal(weekCodeForPaymentIntakeOrders("AH-155"), "AH-155");
+    assert.equal(defaultOrderSourceDateYmdForIntakeWeek("AH-155"), "2027-01-02");
+    const ctx = resolvePaymentIntakeWeekContext("AH-155");
+    assert.ok(ctx);
+    assert.equal(ctx.intakeWeekCode, "AH-155");
+    assert.equal(ctx.orderSourceWeekCode, "AH-155");
+    assert.equal(ctx.orderSourceDateYmd, "2027-01-02");
+    assert.notEqual(ctx.orderSourceWeekCode, "AH-154");
   });
 });

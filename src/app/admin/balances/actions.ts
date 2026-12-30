@@ -1155,12 +1155,10 @@ async function listCustomerBalancesActionImpl(
       else paymentsTransformMs += ms;
     },
   };
-  const rangeFromYmd = scopeFrom ? formatLocalYmd(scopeFrom) : "";
   const rangeToYmd = scopeTo ? formatLocalYmd(scopeTo) : "";
   const accountsScope = dateRangeFilterActive && rangeToYmd
     ? historicalCustomerFinancialScope({
         cutoffYmd: rangeToYmd,
-        fromYmd: rangeFromYmd || null,
         sourceCountry: orderCountryPrisma,
         orderStatuses: orderStatusList,
         metrics: ssotMetrics,

@@ -10,6 +10,7 @@ export function requestTypeLabelFromDiff(diff: OrderEditDiffRow[]): string {
     return "שינוי סכום";
   }
   if (keys.has("amountUsd") || keys.has("feeUsd")) return "עריכת הזמנה";
+  if (keys.size === 1 && keys.has("status")) return "ביטול הזמנה";
   return "עריכת הזמנה";
 }
 

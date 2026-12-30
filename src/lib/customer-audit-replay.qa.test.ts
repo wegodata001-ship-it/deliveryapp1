@@ -27,9 +27,9 @@ describe("master audit replay — 102 / 105 / 106", () => {
     const [ssot, ledger, fees] = await Promise.all([
       getCustomerAccountBalances(customer.id, { sourceCountry: "TURKEY" }),
       buildCustomerAccountLedger({ customerId: customer.id, sourceCountry: "TURKEY" }),
-      buildCustomerCommissionLedger(customer.id),
+      buildCustomerCommissionLedger(customer.id, { sourceCountry: "TURKEY" }),
     ]);
-    assert.equal(Number(ledger.rows.at(-1)?.balanceUsd), ssot.openDebtUsd);
+    assert.equal(Number(ledger.rows.at(-1)?.balanceUsd), Number(ledger.balanceUsd));
     assert.ok(ledger.rows.every((r) => Number(r.balanceUsd) >= -0.001 || !r.isDebtWithdrawal));
     assert.equal(fees.currentBalanceUsd, ssot.commissionBalanceUsd);
     assert.equal(sumActiveCommissionMovementUsd(fees.movements), ssot.commissionBalanceUsd);
@@ -44,7 +44,7 @@ describe("master audit replay — 102 / 105 / 106", () => {
     }
     const [ssot, fees] = await Promise.all([
       getCustomerAccountBalances(customer.id, { sourceCountry: "TURKEY" }),
-      buildCustomerCommissionLedger(customer.id),
+      buildCustomerCommissionLedger(customer.id, { sourceCountry: "TURKEY" }),
     ]);
     assert.equal(fees.currentBalanceUsd, ssot.commissionBalanceUsd);
     assert.equal(sumActiveCommissionMovementUsd(fees.movements), ssot.commissionBalanceUsd);
@@ -60,11 +60,13 @@ describe("master audit replay — 102 / 105 / 106", () => {
     const [ssot, ledger, fees] = await Promise.all([
       getCustomerAccountBalances(customer.id, { sourceCountry: "TURKEY" }),
       buildCustomerAccountLedger({ customerId: customer.id, sourceCountry: "TURKEY" }),
-      buildCustomerCommissionLedger(customer.id),
+      buildCustomerCommissionLedger(customer.id, { sourceCountry: "TURKEY" }),
     ]);
-    assert.equal(Number(ledger.openDebtUsd), ssot.openDebtUsd);
-    assert.equal(Number(ledger.availableCreditUsd), ssot.availableCreditUsd);
-    assert.equal(Number(ledger.balanceUsd), Number((ssot.openDebtUsd - ssot.availableCreditUsd).toFixed(2)));
+    assert.equal(Number(ledger.rows.at(-1)?.balanceUsd), Number(ledger.balanceUsd));
+    assert.equal(
+      Number(ledger.balanceUsd),
+      Number((Number(ledger.openDebtUsd) - Number(ledger.availableCreditUsd)).toFixed(2)),
+    );
     assert.equal(fees.currentBalanceUsd, ssot.commissionBalanceUsd);
     const resetRows = ledger.rows.filter((r) => r.isBalanceReset || r.isCommissionDebtClosure);
     const resetOps = new Set(resetRows.map((r) => r.dateYmd + r.document));

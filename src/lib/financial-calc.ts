@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { VAT_RATE_PERCENT } from "@/lib/vat";
 import { prismaVatGrossFactor } from "@/lib/vat-prisma";
 
 const VAT_FACTOR_DEFAULT = prismaVatGrossFactor();
@@ -44,18 +45,19 @@ export function breakdownIlsIncludingVat(
   };
 }
 
-/** usdAmount * (base + fee), אחר מע״מ 18% כברירת מחדל */
+/** usdAmount × שער = לפני מע״מ; מע״מ מתווסף מעל. פטור: מע״מ 0. */
 export function computeFromUsdAmount(
   usdAmount: Prisma.Decimal,
   snap: FinancialSnapshotInput,
+  options?: { includeVat?: boolean },
 ): IlsVatBreakdown {
-  const vatFactor = snap.vatRate
-    ? new Prisma.Decimal(1).add(snap.vatRate.div(new Prisma.Decimal(100)))
-    : VAT_FACTOR_DEFAULT;
-
-  const finalRate = snap.finalDollarRate;
-  const totalIlsWithVatRaw = usdAmount.mul(finalRate);
-  const { totalIlsWithVat, totalIlsWithoutVat, vatAmount } = breakdownIlsIncludingVat(totalIlsWithVatRaw, vatFactor);
+  const vatPercent = snap.vatRate ?? new Prisma.Decimal(String(VAT_RATE_PERCENT));
+  const includeVat = options?.includeVat !== false;
+  const totalIlsWithoutVat = roundMoney2(usdAmount.mul(snap.finalDollarRate));
+  const vatAmount = includeVat
+    ? roundMoney2(totalIlsWithoutVat.mul(vatPercent).div(new Prisma.Decimal(100)))
+    : new Prisma.Decimal(0);
+  const totalIlsWithVat = roundMoney2(totalIlsWithoutVat.add(vatAmount));
 
   return {
     snapshotBaseDollarRate: snap.baseDollarRate.toDecimalPlaces(4, RM),

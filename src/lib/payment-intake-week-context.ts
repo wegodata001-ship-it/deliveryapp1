@@ -2,12 +2,12 @@
  * הקשר שבועות בקליטת תשלום — ממוקד למסך הקליטה בלבד.
  *
  * מודל:
- * - selectedWorkWeek (בית / ?week= / בורר הקליטה) = שבוע הקליטה
- * - orderSourceWeek = אותו שבוע (לא previousWeek)
+ * - שבוע הקליטה במסך = בורר הקליטה (ברירת מחדל לקליטה חדשה: השבוע הקודם לשבוע הבית)
+ * - orderSourceWeek = אותו שבוע קליטה שנבחר במסך
  *
- * ניווט ידני בתוך הקליטה על שבוע P → הזמנות = P.
- * תאריך ביצוע ברירת מחדל (intakeDate / paymentDate) נשאר שבת השבוע הפיננסי (P − 1)
- * לצורך בקרת קופה — בלי לשנות את שבוע הקליטה השמור.
+ * ניווט ידני בתוך הקליטה על שבוע P → קליטה = P, הזמנות = P, שבת = שבת של P.
+ * אסור להפחית שבוע נוסף בבחירה ידנית. prevWeek חל רק על אתחול קליטה חדשה.
+ * בחירה ידנית לא משנה את תאריך ביצוע התשלום ולא את השבוע הגלובלי.
  *
  * לא משנים את השבוע הגלובלי במסך הבית.
  */
@@ -33,6 +33,13 @@ export function resolveOrderSourceWeekCode(
   const intake = normalizeAhWeekCode(intakeWeekCodeRaw ?? "");
   if (!intake || !getAhWeekRange(intake)) return null;
   return intake;
+}
+
+/** בחירה ידנית / ניווט בבורר: השבוע שנבחר נשאר שבוע הקליטה, בלי הפחתה נוספת */
+export function resolveManualPaymentIntakeWeek(
+  selectedWeekRaw: string | null | undefined,
+): string | null {
+  return resolveOrderSourceWeekCode(selectedWeekRaw);
 }
 
 /** שבת (סוף שבוע) של שבוע הקליטה / מקור ההזמנות */

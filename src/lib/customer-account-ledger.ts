@@ -1,6 +1,12 @@
 import { Prisma, type OrderSourceCountry } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCustomerAccountBalances } from "@/lib/customer-account-balances";
+import { getCustomerCommissionBalanceUsd } from "@/lib/customer-commission-balance";
+import {
+  ledgerBooksFromSignedBalance,
+  ledgerOrderActiveAtCutoff,
+  ledgerPaymentCountsTowardPosition,
+} from "@/lib/customer-ledger-position";
 import {
   BALANCE_RESET_LEDGER_LABEL,
   BALANCE_RESET_FROM_CREDIT_LEDGER_LABEL,
@@ -23,11 +29,6 @@ import {
   orderCustomerCreditUsd,
 } from "@/lib/debt-withdrawal-order";
 import { OS } from "@/lib/order-status-slugs";
-import {
-  orderStatusCountsTowardCustomerDebt,
-  paymentCountsTowardCustomerDebt,
-  resolveCustomerDebtOrderStatuses,
-} from "@/lib/customer-debt-order-status";
 import { normalizeOrderSourceCountry } from "@/lib/order-countries";
 import { workCountryFromOrderSourceCountry, type WorkCountryCode } from "@/lib/work-country";
 import {
@@ -352,17 +353,11 @@ export async function buildCustomerAccountLedger(params: {
         customerId: id,
         isPaid: true,
       } satisfies Prisma.PaymentWhereInput);
-  const accountBalancesPromise = getCustomerAccountBalances(
-    id,
-    params.toYmd?.trim()
-      ? {
-          kind: "HISTORICAL",
-          cutoffYmd: params.toYmd.trim(),
-          fromYmd: fromFilterSet ? params.fromYmd?.trim() || null : null,
-          sourceCountry,
-        }
-      : { kind: "CURRENT", sourceCountry },
-  );
+  const commissionBalancePromise = getCustomerCommissionBalanceUsd(id, {
+    sourceCountry,
+    to: params.toYmd?.trim() ? to : null,
+  });
+  const remainingBooksPromise = getCustomerAccountBalances(id, { kind: "CURRENT", sourceCountry });
 
   const [
     preOrders,
@@ -372,7 +367,8 @@ export async function buildCustomerAccountLedger(params: {
     customerBulkResets,
     customerCreditResets,
     customerOrderIdRows,
-    accountBalances,
+    commissionBalanceUsd,
+    remainingBooks,
   ] = await Promise.all([
     fromFilterSet
       ? timed((ms) => (fetchOrdersMs += ms), () =>
@@ -400,10 +396,19 @@ export async function buildCustomerAccountLedger(params: {
               NOT: { businessType: "ADJUSTMENT_FEE" },
             },
             select: {
+              id: true,
+              paymentCode: true,
+              paymentNumber: true,
+              paymentDate: true,
               amountUsd: true,
               amountIls: true,
               exchangeRate: true,
+              paymentMethod: true,
+              usdPaymentMethod: true,
+              ilsPaymentMethod: true,
+              notes: true,
               businessType: true,
+              status: true,
               orderId: true,
               order: { select: { status: true, deletedAt: true } },
             },
@@ -447,6 +452,8 @@ export async function buildCustomerAccountLedger(params: {
           ilsPaymentMethod: true,
           notes: true,
           status: true,
+          cancelledAt: true,
+          cancelReason: true,
           businessType: true,
           methodAllocations: {
             select: {
@@ -503,7 +510,8 @@ export async function buildCustomerAccountLedger(params: {
         select: { id: true },
       }),
     ),
-    accountBalancesPromise,
+    commissionBalancePromise,
+    remainingBooksPromise,
   ]);
   const customerOrderIds = customerOrderIdRows.map((row) => row.id);
   const scopedOrderAuditWhere =
@@ -512,6 +520,13 @@ export async function buildCustomerAccountLedger(params: {
           entityType: "Order" as const,
           entityId: { in: customerOrderIds },
           createdAt: { gte: from, lte: to },
+        }
+      : null;
+  const orderHistoryAuditWhere =
+    customerOrderIds.length > 0
+      ? {
+          entityType: "Order" as const,
+          entityId: { in: customerOrderIds },
         }
       : null;
   const [closureAuditLogs, orderCancelAuditLogs, orderUpdateAuditLogs] = await Promise.all([
@@ -535,11 +550,11 @@ export async function buildCustomerAccountLedger(params: {
           }),
         )
       : Promise.resolve([]),
-    scopedOrderAuditWhere
+    orderHistoryAuditWhere
       ? timed((ms) => (fetchOrdersMs += ms), () =>
           prisma.auditLog.findMany({
             where: {
-              ...scopedOrderAuditWhere,
+              ...orderHistoryAuditWhere,
               actionType: ORDER_CANCELLED_AUDIT_ACTION,
             },
             orderBy: { createdAt: "asc" },
@@ -552,11 +567,11 @@ export async function buildCustomerAccountLedger(params: {
           }),
         )
       : Promise.resolve([]),
-    scopedOrderAuditWhere
+    orderHistoryAuditWhere
       ? timed((ms) => (fetchOrdersMs += ms), () =>
           prisma.auditLog.findMany({
             where: {
-              ...scopedOrderAuditWhere,
+              ...orderHistoryAuditWhere,
               actionType: "ORDER_UPDATED",
             },
             orderBy: { createdAt: "asc" },
@@ -593,7 +608,7 @@ export async function buildCustomerAccountLedger(params: {
       if (row.orderId) remainingPaidByOrder.set(row.orderId, Number(row._sum.amountUsd ?? 0));
     }
   }
-  const availableCreditUsd = accountBalances.availableCreditUsd;
+  const availableCreditUsd = remainingBooks.availableCreditUsd;
   const collectibleRemainingByOrderId = collectibleRemainingUsdByOrderId(
     remainingSourceOrders.map((o) => ({
       orderId: o.id,
@@ -602,7 +617,7 @@ export async function buildCustomerAccountLedger(params: {
         remainingPaidByOrder.get(o.id) ?? 0,
       ),
     })),
-    Number(accountBalances.totalWithdrawalsUsd),
+    Number(remainingBooks.totalWithdrawalsUsd),
     availableCreditUsd,
   );
 
@@ -649,6 +664,7 @@ export async function buildCustomerAccountLedger(params: {
     }
   }
 
+  const orderCancelDateByOrderId = new Map<string, Date>();
   const orderCancelByOrderId = new Map<
     string,
     {
@@ -673,6 +689,8 @@ export async function buildCustomerAccountLedger(params: {
     if (!amountRaw) continue;
     const amount = new Prisma.Decimal(amountRaw);
     if (amount.lte(0)) continue;
+    orderCancelDateByOrderId.set(oid, log.createdAt);
+    if (log.createdAt < from || log.createdAt > to) continue;
     const balanceBeforeRaw = decStr(meta?.balanceBeforeInternalUsd);
     const balanceBefore = balanceBeforeRaw ? new Prisma.Decimal(balanceBeforeRaw) : null;
     orderCancelByOrderId.set(oid, {
@@ -714,6 +732,7 @@ export async function buildCustomerAccountLedger(params: {
     const list = versionDeltasByOrderId.get(oid) ?? [];
     list.push({ eventId, atMs: log.createdAt.getTime(), deltaUsd });
     versionDeltasByOrderId.set(oid, list);
+    if (log.createdAt < from || log.createdAt > to) continue;
     orderUpdateEvents.push({
       id: eventId,
       date: log.createdAt,
@@ -800,7 +819,6 @@ export async function buildCustomerAccountLedger(params: {
       ? await prisma.paymentAdjustmentFee.findMany({
           where: {
             customerId: id,
-            status: { not: "CANCELLED" },
             OR: [
               { paymentId: { in: paymentIds } },
               ...(paymentCodes.length > 0 ? [{ paymentCaptureCode: { in: paymentCodes } }] : []),
@@ -812,12 +830,18 @@ export async function buildCustomerAccountLedger(params: {
             amountUsd: true,
             orderId: true,
             userChoice: true,
+            status: true,
           },
         })
       : [];
   const commissionFeesByPaymentKey = new Map<
     string,
-    Array<{ amountUsd: number; orderId: string | null; orderNumber?: string | null }>
+    Array<{
+      amountUsd: number;
+      orderId: string | null;
+      orderNumber?: string | null;
+      status?: string | null;
+    }>
   >();
   for (const fee of commissionFeeRows) {
     const keys = new Set<string>();
@@ -828,6 +852,7 @@ export async function buildCustomerAccountLedger(params: {
       amountUsd: Number(fee.amountUsd ?? 0),
       orderId: fee.orderId,
       orderNumber: fee.orderId ? orderNumberById.get(fee.orderId) ?? undefined : undefined,
+      status: fee.status,
     };
     for (const key of keys) {
       const list = commissionFeesByPaymentKey.get(key) ?? [];
@@ -1068,33 +1093,59 @@ export async function buildCustomerAccountLedger(params: {
 
   const calcT0 = Date.now();
   let openingBalance = new Prisma.Decimal(0);
+  let preCharges = new Prisma.Decimal(0);
+  let prePaid = new Prisma.Decimal(0);
+  let prePaymentOnly = new Prisma.Decimal(0);
+  let preWithdrawals = new Prisma.Decimal(0);
   if (fromFilterSet) {
-    let preCharges = new Prisma.Decimal(0);
-    let prePaid = new Prisma.Decimal(0);
     for (const o of preOrders) {
-      if (!orderStatusCountsTowardCustomerDebt(o.status)) continue;
+      if (isDebtWithdrawalOrderStatus(o.status)) {
+        const credit = orderCustomerCreditUsd(o);
+        if (credit > 0) {
+          preWithdrawals = preWithdrawals.add(new Prisma.Decimal(credit.toFixed(4)));
+          prePaid = prePaid.add(new Prisma.Decimal(credit.toFixed(4)));
+        }
+        continue;
+      }
+      if (
+        !ledgerOrderActiveAtCutoff({
+          status: o.status,
+          cancelledAt: orderCancelDateByOrderId.get(o.id) ?? null,
+          cutoffEnd: new Date(from.getTime() - 1),
+        })
+      ) {
+        continue;
+      }
       const currentCharge = orderCustomerChargeUsd(o);
       const inRangeDeltas = closureByOrderId.has(o.id)
         ? 0
         : sumDeltasOnOrAfter(versionDeltasByOrderId.get(o.id) ?? [], from.getTime());
       const historicCharge = reconstructOriginalOrderChargeUsd(currentCharge, [inRangeDeltas]);
       preCharges = preCharges.add(new Prisma.Decimal(historicCharge.toFixed(4)));
-      const credit = orderCustomerCreditUsd(o);
-      if (credit > 0) prePaid = prePaid.add(new Prisma.Decimal(credit.toFixed(4)));
     }
-    const debtStatuses = resolveCustomerDebtOrderStatuses(null);
+    const preBatches = new Map<string, typeof prePayments>();
     for (const p of prePayments) {
       if (
-        !paymentCountsTowardCustomerDebt({
+        !ledgerPaymentCountsTowardPosition({
           orderId: p.orderId,
           orderStatus: p.order?.status ?? null,
           orderDeletedAt: p.order?.deletedAt ?? null,
-          allowedStatuses: debtStatuses,
+          businessType: p.businessType,
+          cancelledAt: p.orderId ? (orderCancelDateByOrderId.get(p.orderId) ?? null) : null,
+          cutoffEnd: new Date(from.getTime() - 1),
         })
       ) {
         continue;
       }
-      prePaid = prePaid.add(paymentUsdEquivalent(p));
+      const key = paymentBatchGroupKey(p);
+      const list = preBatches.get(key) ?? [];
+      list.push(p);
+      preBatches.set(key, list);
+    }
+    for (const batchRows of preBatches.values()) {
+      const batchUsd = new Prisma.Decimal(ledgerCaptureRunningPaymentUsd(batchRows).toFixed(2));
+      prePaymentOnly = prePaymentOnly.add(batchUsd);
+      prePaid = prePaid.add(batchUsd);
     }
     openingBalance = preCharges.sub(prePaid);
   }
@@ -1119,21 +1170,27 @@ export async function buildCustomerAccountLedger(params: {
         };
       }
       const closure = closureByOrderId.get(o.id);
-      const cancelMeta = orderCancelByOrderId.get(o.id);
       const currentCharge = orderCustomerChargeUsd(o);
       const versionList = versionDeltasByOrderId.get(o.id) ?? [];
-      const versionDeltas = versionList.map((u) => u.deltaUsd);
-      const hasVersionHistory = versionList.length > 0;
+      const deltasAfterCutoff = versionList
+        .filter((u) => u.atMs > to.getTime())
+        .map((u) => u.deltaUsd);
+      const chargeAsOfCutoff = reconstructOriginalOrderChargeUsd(currentCharge, deltasAfterCutoff);
+      const versionDeltas = versionList
+        .filter((u) => u.atMs >= from.getTime() && u.atMs <= to.getTime())
+        .map((u) => u.deltaUsd);
+      const hasVersionHistory = versionDeltas.length > 0;
       const chargeUsd = closure
-        ? Math.max(0, Number(closure.beforeTotalUsd) || currentCharge)
+        ? Math.max(0, Number(closure.beforeTotalUsd) || chargeAsOfCutoff)
         : hasVersionHistory && !isDebtWithdrawalOrderStatus(o.status)
-          ? reconstructOriginalOrderChargeUsd(currentCharge, versionDeltas)
-          : currentCharge;
-      const chargeForBalance = orderStatusCountsTowardCustomerDebt(o.status)
-        ? o.status === OS.CANCELLED && !cancelMeta
-          ? 0
-          : chargeUsd
-        : 0;
+          ? reconstructOriginalOrderChargeUsd(chargeAsOfCutoff, versionDeltas)
+          : chargeAsOfCutoff;
+      const cancelledAt = orderCancelDateByOrderId.get(o.id) ?? null;
+      const cancelInRange = Boolean(cancelledAt && cancelledAt >= from && cancelledAt <= to);
+      const chargeForBalance =
+        ledgerOrderActiveAtCutoff({ status: o.status, cancelledAt, cutoffEnd: to }) || cancelInRange
+          ? chargeUsd
+          : 0;
       return {
         id: `o-${o.id}`,
         date: o.orderDate ?? new Date(0),
@@ -1173,17 +1230,18 @@ export async function buildCustomerAccountLedger(params: {
     })),
     ...[...paymentBatches.entries()].map(([batchKey, batchRows]) => {
       const primary = batchRows.find((r) => r.paymentCode?.trim()) ?? batchRows[0];
-      const debtStatuses = resolveCustomerDebtOrderStatuses(null);
-      const debtBatchRows = batchRows.filter((row) =>
-        paymentCountsTowardCustomerDebt({
+      const positionBatchRows = batchRows.filter((row) =>
+        ledgerPaymentCountsTowardPosition({
           orderId: row.orderId,
           orderStatus: row.order?.status ?? null,
           orderDeletedAt: row.order?.deletedAt ?? null,
-          allowedStatuses: debtStatuses,
+          businessType: row.businessType,
+          cancelledAt: row.orderId ? (orderCancelDateByOrderId.get(row.orderId) ?? null) : null,
+          cutoffEnd: to,
         }),
       );
       const payUsd = new Prisma.Decimal(
-        (debtBatchRows.length > 0 ? ledgerCaptureRunningPaymentUsd(debtBatchRows) : 0).toFixed(2),
+        (positionBatchRows.length > 0 ? ledgerCaptureRunningPaymentUsd(positionBatchRows) : 0).toFixed(2),
       );
       const isCancelled = batchRows.every((r) => r.status === PAYMENT_RECORD_STATUS_CANCELLED);
       const isFeeCapture = batchRows.every(
@@ -1203,6 +1261,7 @@ export async function buildCustomerAccountLedger(params: {
             if (code) keys.push(`code:${code}`);
             for (const key of keys) {
               for (const fee of commissionFeesByPaymentKey.get(key) ?? []) {
+                if (!isCancelled && fee.status === "CANCELLED") continue;
                 const dedupe = `${fee.orderId ?? ""}:${fee.amountUsd}`;
                 if (seen.has(dedupe)) continue;
                 seen.add(dedupe);
@@ -1229,11 +1288,15 @@ export async function buildCustomerAccountLedger(params: {
         payment: isCancelled || isFeeCapture ? new Prisma.Decimal(0) : payUsd,
         // כסף שהתקבל (allocations) — לא סכום FIFO לחוב. יתרה רצה נשארת על payUsd.
         displayPaymentUsd:
-          isCancelled || isFeeCapture
+          isFeeCapture
             ? payUsd
-            : detail
-              ? new Prisma.Decimal(detail.totalUsd)
-              : payUsd,
+            : isCancelled
+              ? detail
+                ? new Prisma.Decimal(detail.totalUsd)
+                : payUsd
+              : detail
+                ? new Prisma.Decimal(detail.totalUsd)
+                : payUsd,
         document: (detail?.paymentCode ?? primary.paymentCode?.trim()) || "תשלום",
         orderId: null,
         paymentId: primary.id,
@@ -1292,9 +1355,9 @@ export async function buildCustomerAccountLedger(params: {
   );
 
   const rows: CustomerLedgerRow[] = [];
-  let totalCharges = new Prisma.Decimal(0);
-  let totalPayments = new Prisma.Decimal(0);
-  let totalWithdrawals = new Prisma.Decimal(0);
+  let totalCharges = preCharges;
+  let totalPayments = prePaymentOnly;
+  let totalWithdrawals = preWithdrawals;
 
   if (fromFilterSet) {
     rows.push({
@@ -1319,7 +1382,7 @@ export async function buildCustomerAccountLedger(params: {
       totalWithdrawals = totalWithdrawals.add(new Prisma.Decimal(Math.abs(Number(ev.charge.toFixed(4))).toFixed(4)));
     } else if (ev.kind === "ORDER" && !ev.isCommissionDebtClosure) {
       totalCharges = totalCharges.add(ev.charge);
-    } else if (ev.kind === "PAYMENT" && !ev.isCommissionDebtClosure) {
+    } else if (ev.kind === "PAYMENT" && !ev.isCommissionDebtClosure && !ev.isOrderCancelled) {
       totalPayments = totalPayments.add(ev.payment);
     }
     rows.push({
@@ -1370,11 +1433,10 @@ export async function buildCustomerAccountLedger(params: {
     sourceCountry: sourceCountry ?? null,
     fromYmd: params.fromYmd?.trim() || null,
     toYmd: params.toYmd?.trim() || null,
-    ordersCount: accountBalances.ordersCount,
-    ordersTotal: accountBalances.totalOrdersUsd.toFixed(2),
-    withdrawalsTotal: accountBalances.totalWithdrawalsUsd.toFixed(2),
-    paymentsTotal: accountBalances.totalPaymentsUsd.toFixed(2),
-    balance: accountBalances.openDebtUsd.toFixed(2),
+    ordersTotal: totalCharges.toFixed(2),
+    withdrawalsTotal: totalWithdrawals.toFixed(2),
+    paymentsTotal: totalPayments.toFixed(2),
+    balance: (rows.at(-1)?.balanceUsd ?? openingBalance.toFixed(2)),
   });
   if (perf.totalMs > 500) {
     console.table({
@@ -1389,17 +1451,18 @@ export async function buildCustomerAccountLedger(params: {
     });
   }
 
-  const headerSigned = accountBalances.openDebtUsd - accountBalances.availableCreditUsd;
+  const closingSigned = Number(rows.at(-1)?.balanceUsd ?? openingBalance.toFixed(2));
+  const books = ledgerBooksFromSignedBalance(closingSigned);
 
   return {
     rows,
-    totalChargesUsd: accountBalances.totalOrdersUsd.toFixed(2),
-    totalPaymentsUsd: accountBalances.totalPaymentsUsd.toFixed(2),
-    totalWithdrawalsUsd: accountBalances.totalWithdrawalsUsd.toFixed(2),
-    balanceUsd: headerSigned.toFixed(2),
-    openDebtUsd: accountBalances.openDebtUsd.toFixed(2),
-    availableCreditUsd: accountBalances.availableCreditUsd.toFixed(2),
-    commissionBalanceUsd: accountBalances.commissionBalanceUsd.toFixed(2),
+    totalChargesUsd: totalCharges.toFixed(2),
+    totalPaymentsUsd: totalPayments.toFixed(2),
+    totalWithdrawalsUsd: totalWithdrawals.toFixed(2),
+    balanceUsd: books.balanceUsd.toFixed(2),
+    openDebtUsd: books.openDebtUsd.toFixed(2),
+    availableCreditUsd: books.availableCreditUsd.toFixed(2),
+    commissionBalanceUsd: commissionBalanceUsd.toFixed(2),
     perf,
   };
 }

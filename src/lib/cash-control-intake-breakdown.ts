@@ -50,8 +50,8 @@ export type IntakeSaveDeviationRow = {
   receivedDisplay: string;
   diffDisplay: string;
   statusLabel: string;
-  /** excess/shortfall/rate = חוסם שמירה · surplus/amount = עודף תשלום (לא חריגה) · ok = תקין */
-  rowTone: "excess" | "shortfall" | "ok" | "rate" | "amount" | "surplus";
+  /** excess/shortfall = חוסם שמירה · surplus/amount = עודף תשלום (לא חריגה) · ok = תקין */
+  rowTone: "excess" | "shortfall" | "ok" | "amount" | "surplus";
 };
 
 function fmtUsd(n: number): string {
@@ -95,7 +95,7 @@ export function computeIntakeSaveDeviations(params: {
   formRateN: number;
   totalPaymentUsd: number;
 }): IntakeSaveDeviationRow[] {
-  const { orders, includedOrderIds, enteredByBucket, formRateN, totalPaymentUsd } = params;
+  const { orders, includedOrderIds, enteredByBucket, totalPaymentUsd } = params;
   const rows: IntakeSaveDeviationRow[] = [];
   const idSet = includedOrderIds ? new Set(includedOrderIds) : null;
   const includedOrders = orders.filter((o) => !idSet || idSet.has(o.id));
@@ -151,25 +151,6 @@ export function computeIntakeSaveDeviations(params: {
     });
   }
 
-  const rateChecked = new Set<string>();
-  for (const o of includedOrders) {
-    const orderRate = Number((o.rate || "").replace(",", "."));
-    if (!(orderRate > 0 && formRateN > 0) || Math.abs(orderRate - formRateN) <= 0.05) continue;
-    const key = orderRate.toFixed(4);
-    if (rateChecked.has(key)) continue;
-    rateChecked.add(key);
-    const diff = round2(formRateN - orderRate);
-    rows.push({
-      id: `rate:${o.id}`,
-      typeLabel: "שער דולר",
-      plannedDisplay: orderRate.toFixed(4),
-      receivedDisplay: formRateN.toFixed(4),
-      diffDisplay: diff >= 0 ? `+${diff.toFixed(4)}` : diff.toFixed(4),
-      statusLabel: "🟡 חריגת שער",
-      rowTone: "rate",
-    });
-  }
-
   if (globalOverageUsd > CASH_CONTROL_EPS) {
     rows.push({
       id: "balance:surplus",
@@ -190,7 +171,6 @@ export function computeIntakeSaveDeviations(params: {
 /**
  * באנר «נדרש עדכון חלוקת אמצעי תשלום» בקליטת תשלום:
  * כשיש עודף תשלום (payment > debt) — excess לא מוצג; מטופל בחלון תשלום היתר בלבד.
- * חריגת שער עדיין מוצגת.
  */
 export function filterIntakeCorrectionRowsForDisplay(
   rows: IntakeSaveDeviationRow[],
@@ -198,7 +178,6 @@ export function filterIntakeCorrectionRowsForDisplay(
 ): IntakeSaveDeviationRow[] {
   const hasPaymentSurplus = paymentBalanceState === "surplus";
   return rows.filter((r) => {
-    if (r.rowTone === "rate") return true;
     if (r.rowTone !== "excess") return false;
     if (hasPaymentSurplus) return false;
     return true;
@@ -209,19 +188,14 @@ export function intakeHasMethodMismatch(rows: IntakeSaveDeviationRow[]): boolean
   return rows.some((r) => r.rowTone === "excess" || r.id.startsWith("unplanned:"));
 }
 
-/** חריגת שער דולר */
-export function intakeHasRateMismatch(rows: IntakeSaveDeviationRow[]): boolean {
-  return rows.some((r) => r.rowTone === "rate");
-}
-
 /** יתרה פתוחה — סה"כ התשלום קטן מהיתרה הכוללת של המסמך (תשלום חלקי) */
 export function intakeHasOpenBalanceShortfall(rows: IntakeSaveDeviationRow[]): boolean {
   return rows.some((r) => r.rowTone === "shortfall");
 }
 
-/** חריגות שחוסמות שמירה — רק אמצעי שונה או שער (לא shortfall / surplus) */
+/** חריגות שחוסמות שמירה — רק אמצעי שונה (לא shortfall / surplus) */
 export function intakeSaveHasDeviations(rows: IntakeSaveDeviationRow[]): boolean {
-  return intakeHasMethodMismatch(rows) || intakeHasRateMismatch(rows);
+  return intakeHasMethodMismatch(rows);
 }
 
 // ---------------------------------------------------------------------------
@@ -648,8 +622,7 @@ export function formatIntakeSignedUsdDisplay(n: number): string {
 export type IntakeDeviationProblemKind =
   | "missing_money"
   | "method_mismatch_only"
-  | "both"
-  | "rate";
+  | "both";
 
 export type IntakeDeviationMethodCard = {
   bucket: PaymentBucketKey;
@@ -676,7 +649,7 @@ export type IntakeDeviationAutoFixSuggestion = {
 };
 
 export type IntakeDeviationModalView = {
-  mode: "method" | "rate";
+  mode: "method";
   orderTotalUsd: number;
   capturedUsd: number;
   remainingUsd: number;
@@ -836,27 +809,7 @@ export function buildIntakeDeviationModalView(params: {
   const remainingUsd = round2(Math.max(0, orderTotalUsd - capturedUsd));
   const orderDebtCovered = capturedUsd >= orderTotalUsd - CASH_CONTROL_EPS;
   const hasMethodMismatch = intakeHasMethodMismatch(devRows);
-  const hasRateMismatch = intakeHasRateMismatch(devRows);
   const hasMoneyShortfall = remainingUsd > CASH_CONTROL_EPS;
-
-  if (hasRateMismatch && !hasMethodMismatch) {
-    return {
-      mode: "rate",
-      orderTotalUsd,
-      capturedUsd,
-      remainingUsd,
-      problemKind: "rate",
-      balanceBanner: {
-        tone: hasMoneyShortfall ? "red" : "orange",
-        text: hasMoneyShortfall
-          ? `נשאר לתשלום ${formatIntakeUsdDisplay(remainingUsd)}`
-          : "🟠 שער הדולר בקליטה שונה משער ההזמנה",
-      },
-      subtitle: "שער הדולר בקליטה שונה משער ההזמנה — יש לעדכן את ההזמנה או את השער.",
-      methodCards: [],
-      showHowItWorks: false,
-    };
-  }
 
   const comparisonRows = buildDeviationComparisonRows(
     orders,

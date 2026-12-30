@@ -114,6 +114,14 @@ describe("buildOrdersResultSummary", () => {
     assert.equal(money.balanceUsd, 0);
   });
 
+  it("already-negative debt withdrawal is summed once", () => {
+    const money = moneyFromFilteredOrder(
+      row("dw", OS.DEBT_WITHDRAWAL, { amount: -80, total: -80, paid: 0 }),
+    );
+    assert.equal(money.dealUsd, -80);
+    assert.equal(money.totalUsd, -80);
+  });
+
   it("balance uses ledger SSOT, not total-paid invented in the UI", () => {
     const money = moneyFromFilteredOrder(
       row("1", OS.COMPLETED, { amount: 100, total: 110, commission: 10, paid: 40 }),

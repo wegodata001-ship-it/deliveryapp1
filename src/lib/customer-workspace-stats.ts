@@ -95,6 +95,7 @@ export function computeCustomerWorkspaceStats(input: {
 
   let paymentsTotalUsd = 0;
   for (const p of payments) {
+    if (p.isCancelled) continue;
     paymentsTotalUsd += parseMoneyStringOrZero(p.amountUsd);
   }
 

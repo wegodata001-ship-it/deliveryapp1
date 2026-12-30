@@ -26,7 +26,10 @@ import {
 import { computeOrderOpenDebtUsd } from "@/lib/order-remaining-debt";
 import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
 import { prisma } from "@/lib/prisma";
-import { activePaidPaymentWhere } from "@/lib/payment-record-status-shared";
+import {
+  activePaidPaymentWhere,
+  PAYMENT_RECORD_STATUS_CANCELLED,
+} from "@/lib/payment-record-status-shared";
 import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import { paymentRecordUsdEquivalent } from "@/lib/payment-usd-equivalent";
 import { type WorkCountryCode } from "@/lib/work-country";
@@ -330,9 +333,16 @@ export async function listCustomerWorkspacePayments(
   const cid = customerId?.trim() || null;
   const payments = await prisma.payment.findMany({
     where: {
-      ...activePaidPaymentWhere,
       countryCode: workCountry,
       ...(cid ? { customerId: cid } : { customerId: { not: null } }),
+      OR: [
+        activePaidPaymentWhere,
+        {
+          isPaid: true,
+          status: PAYMENT_RECORD_STATUS_CANCELLED,
+          paymentCode: { not: null },
+        },
+      ],
     },
     orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
     take: CUSTOMER_WORKSPACE_ROW_LIMIT,
@@ -347,6 +357,7 @@ export async function listCustomerWorkspacePayments(
       notes: true,
       usdNote: true,
       ilsNote: true,
+      status: true,
       customer: { select: { ...customerSelect, email: true } },
     },
   });
@@ -371,6 +382,7 @@ export async function listCustomerWorkspacePayments(
         paymentMethod: method ?? null,
         methodLabel: method ? PAYMENT_METHOD_LABELS[method] ?? method : "—",
         note: (p.notes ?? p.usdNote ?? p.ilsNote ?? "").trim() || "—",
+        isCancelled: p.status === PAYMENT_RECORD_STATUS_CANCELLED,
       };
     });
 }

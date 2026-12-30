@@ -49,6 +49,36 @@ export function convertDebtUsdToIlsIncludingVat(debtUsd: number, exchangeRate: n
   return roundMoney2(amount * rate * VAT_GROSS_FACTOR);
 }
 
+/** Order/payment ILS: (USD × rate) is before VAT; VAT is added on top. */
+export function convertUsdToIlsWithAddedVat(
+  usd: number,
+  exchangeRate: number,
+  includeVat: boolean = true,
+): UsdBalanceIlsVatBreakdown {
+  const amount = roundMoney2(finiteNumber(usd));
+  const rate = finiteNumber(exchangeRate);
+  const ilsNet = convertUsdToIlsNet(amount, rate);
+  if (!includeVat || rate <= 0) {
+    return {
+      usd: amount,
+      exchangeRate: rate,
+      ilsNet,
+      vatIls: 0,
+      ilsGrossWithVat: ilsNet,
+      kind: ILS_GROSS_WITH_VAT,
+    };
+  }
+  const vatIls = roundMoney2(ilsNet * VAT_RATE);
+  return {
+    usd: amount,
+    exchangeRate: rate,
+    ilsNet,
+    vatIls,
+    ilsGrossWithVat: roundMoney2(ilsNet + vatIls),
+    kind: ILS_GROSS_WITH_VAT,
+  };
+}
+
 export function convertUsdBalanceToIlsVat(
   usd: number,
   exchangeRate: number,

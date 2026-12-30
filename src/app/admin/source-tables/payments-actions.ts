@@ -7,9 +7,11 @@ import {
   getPaymentsSourceKpis,
   listPaymentsSourceForExport,
   listPaymentsSourceTable,
+  loadPaymentsSourceCollectionSummary,
   type PaymentsSourceFilters,
   type PaymentsSourceListQuery,
 } from "@/lib/payments-source-table";
+import { paymentsCollectionExportLines } from "@/lib/payments-collection-summary";
 import type { PaymentCaptureAllocationRow } from "@/lib/payments-source-shared";
 import { requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { workEnvironmentLabelHe, type WorkCountryCode } from "@/lib/work-country";
@@ -74,27 +76,45 @@ export async function exportPaymentsSourceAction(
       ...(search?.trim() ? { search: search.trim() } : {}),
     };
     const { page: _page, limit: _limit, ...exportQuery } = rest;
-    const rows = await listPaymentsSourceForExport({ ...exportQuery, filters });
+    const [rows, collection] = await Promise.all([
+      listPaymentsSourceForExport({ ...exportQuery, filters }),
+      loadPaymentsSourceCollectionSummary(filters),
+    ]);
     if (rows.length === 0) return { ok: false, error: "אין שורות לייצוא" };
+    const summaryLines = paymentsCollectionExportLines(collection, {
+      countryLabel: workEnvironmentLabelHe(scopedCountry),
+      weekCode: filters.weekCode,
+      fromYmd: filters.fromYmd,
+      toYmd: filters.toYmd,
+    });
 
     const headers = [
       "מספר תשלום",
       "תאריך",
       "לקוח",
+      "מזומן דולר",
+      "מזומן שקל",
+      "אשראי",
+      "העברה שקל",
+      "העברה דולר",
+      "צ׳קים",
       "סה״כ תשלום ($)",
-      "שקלים",
-      "דולרים",
-      "אמצעי תשלום",
       "סטטוס",
     ];
+    const { formatPaymentsListMixedMoney, formatPaymentsListMoney } = await import(
+      "@/lib/payments-source-breakdown"
+    );
     const data = rows.map((r) => [
       r.paymentCode,
       r.paymentDateYmd,
       r.customerName,
+      formatPaymentsListMoney(r.breakdown.cashUsd, "USD"),
+      formatPaymentsListMoney(r.breakdown.cashIls, "ILS"),
+      formatPaymentsListMixedMoney(r.breakdown.creditUsd, r.breakdown.creditIls),
+      formatPaymentsListMoney(r.breakdown.bankIls, "ILS"),
+      formatPaymentsListMoney(r.breakdown.bankUsd, "USD"),
+      formatPaymentsListMixedMoney(r.breakdown.checkUsd, r.breakdown.checkIls),
       r.totalUsd === "—" ? "—" : `$${r.totalUsd}`,
-      r.ils === "—" ? "—" : `₪${r.ils}`,
-      r.usd === "—" ? "—" : `$${r.usd}`,
-      r.methodLabel,
       r.statusLabel,
     ]);
 
@@ -102,7 +122,10 @@ export async function exportPaymentsSourceAction(
 
     if (kind === "excel") {
       const { generateExcel } = await import("@/lib/reports-excel");
-      const buf = generateExcel(headers, data, [[`דוח תשלומים · ${workEnvironmentLabelHe(scopedCountry)} · ${stamp}`]]);
+      const buf = generateExcel(headers, data, [
+        [`דוח תשלומים · ${workEnvironmentLabelHe(scopedCountry)} · ${stamp}`],
+        ...summaryLines,
+      ]);
       return {
         ok: true,
         base64: Buffer.from(buf).toString("base64"),
@@ -111,8 +134,18 @@ export async function exportPaymentsSourceAction(
       };
     }
 
-    const { buildCustomersExportHtml } = await import("@/lib/customers-source-export-pdf");
-    const html = buildCustomersExportHtml(headers, data, stamp);
+    const { buildAtlasExportHtml } = await import("@/lib/atlas-export-html");
+    const summaryRows = summaryLines
+      .filter((line) => line.length > 0)
+      .map((line) => [line[0] ?? "", line[1] ?? "", "", "", "", "", "", "", "", "", ""]);
+    const html = buildAtlasExportHtml({
+      title: `דוח תשלומים · ${workEnvironmentLabelHe(scopedCountry)} · ${stamp}`,
+      headers,
+      rows: [...data, ["", "", "", "", "", "", "", "", "", "", ""], ...summaryRows],
+      meta: {
+        extraMeta: `${workEnvironmentLabelHe(scopedCountry)} · הופק: ${stamp} · קליטות ${collection.captureCount}`,
+      },
+    });
     return {
       ok: true,
       base64: Buffer.from(html, "utf-8").toString("base64"),

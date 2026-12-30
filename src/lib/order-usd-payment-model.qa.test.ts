@@ -20,9 +20,9 @@ describe("order-usd-payment-model", () => {
     assert.equal(b.dealIls, 3000);
     assert.equal(b.commissionIls, 30);
     assert.equal(b.afterCommissionIls, 3030);
-    assert.equal(b.totalWithVatIls, 3030);
-    assert.equal(b.vatIls, 462.2);
-    assert.equal(b.beforeVatIls, 2567.8);
+    assert.equal(b.beforeVatIls, 3030);
+    assert.equal(b.vatIls, 545.4);
+    assert.equal(b.totalWithVatIls, 3575.4);
   });
 
   it("breakdown — ILS payment ₪450 @ 3.00 credits $150", () => {

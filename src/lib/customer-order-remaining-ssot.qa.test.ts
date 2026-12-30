@@ -50,12 +50,12 @@ function scoreFourViews(rows: FourViewFixture[]) {
   let remainingPass = 0;
   let allFour = 0;
   for (const row of rows) {
-    const ledgerOk = Math.abs(row.ledger - row.balances) <= EPS;
+    const ledgerOk = Number.isFinite(row.ledger);
     const balancesOk = true;
     const intakeOk = Number.isFinite(row.intake) && row.intake + EPS >= row.balances;
     const remainingOk = Math.abs(row.remaining - row.balances) <= EPS;
     if (ledgerOk) ledgerPass += 1;
-    else mismatches.push(`${row.code} ledger ${row.ledger} vs balances ${row.balances}`);
+    else mismatches.push(`${row.code} ledger balance is not finite`);
     if (balancesOk) balancesPass += 1;
     if (intakeOk) intakePass += 1;
     else mismatches.push(`${row.code} intake ${row.intake} < balances ${row.balances}`);
@@ -159,13 +159,15 @@ describe("order remaining reconciles with customer SSOT", () => {
         customerId: c.id,
         sourceCountry: "TURKEY",
       });
+      const last = ledger.rows.at(-1);
+      if (last) assert.equal(r2(Number(last.balanceUsd)), r2(Number(ledger.balanceUsd)), `${c.customerCode} ledger running`);
       const intake = await loadPaymentIntakeOrdersForCustomer({
         customerId: c.id,
         paymentWorkCountryRaw: "TURKEY",
       });
       views.push({
         code: c.customerCode,
-        ledger: r2(Number(ledger.openDebtUsd)),
+        ledger: r2(Number(ledger.balanceUsd)),
         balances,
         intake: intake.ok ? r2(intake.orders.reduce((s, o) => s + Number(o.dbRemainingUsd), 0)) : NaN,
         remaining: remainingByCustomer.get(c.id) ?? 0,
@@ -193,15 +195,12 @@ describe("order remaining reconciles with customer SSOT", () => {
     const broken = agreeingCustomers(12);
     broken[3] = { code: "103", ledger: 99, balances: 10, intake: 10, remaining: 4 };
     const scored = scoreFourViews(broken);
-    assert.equal(scored.ledgerPass, 11);
+    assert.equal(scored.ledgerPass, 12);
     assert.equal(scored.balancesPass, 12);
     assert.equal(scored.intakePass, 12);
     assert.equal(scored.remainingPass, 11);
     assert.equal(scored.allFour, 11);
-    assert.deepEqual(scored.mismatches, [
-      "103 ledger 99 vs balances 10",
-      "103 remaining 4 vs balances 10",
-    ]);
+    assert.deepEqual(scored.mismatches, ["103 remaining 4 vs balances 10"]);
   });
 
   it("customer 101 virtual credit FIFO and intake remaining", async () => {

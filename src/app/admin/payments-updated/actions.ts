@@ -1,6 +1,7 @@
 "use server";
 
 import { PaymentMethod, Prisma } from "@prisma/client";
+import { ORDER_OPERATION_COMPLETED_READONLY_ERROR } from "@/lib/order-completion-lock";
 import { OS } from "@/lib/order-status-slugs";
 import {
   allocatedOrderIdsFromPaymentEntries,
@@ -49,6 +50,10 @@ import {
   type PaymentIntentMethodAllocation,
   type PaymentIntentOrderChange,
 } from "@/lib/payment-method-payment-intent";
+import {
+  isPaymentIntentAlreadyMatchedError,
+  overpaymentDebtCloseAutoAdjustIntents,
+} from "@/lib/payment-intake-auto-adjust-save";
 import { collectUniquePaymentLineChecks, validatePaymentCheckLines } from "@/lib/payment-checks";
 import { firstUsdCreditOrCheckLineError, USD_CREDIT_OR_CHECK_ERROR } from "@/lib/payment-method-currency-rules";
 import { prisma } from "@/lib/prisma";
@@ -80,6 +85,8 @@ import {
 import { formatLocalYmd, parseLocalDate, parseLocalDateTime } from "@/lib/work-week";
 import {
   calculatePaymentLine,
+  paymentIntakeIlsBreakdown,
+  paymentLineAppliesVat,
   calculateTotals,
   normalizePaymentLine,
   type PaymentLine,
@@ -103,6 +110,11 @@ import {
   type EnteredBucketAmount,
 } from "@/lib/payment-method-matching-engine";
 import { evaluatePaymentBusinessRules } from "@/lib/payment-business-validation";
+import {
+  computePaymentOverpayment,
+  paymentIntakeRequiresOverpaymentApproval,
+  paymentOverpaymentApprovalMessage,
+} from "@/lib/payment-overpayment";
 import { computePaymentIntakePostSaveOutcome, type PaymentIntakePostSaveOutcome } from "@/lib/payment-intake-post-save";
 import {
   parsePaymentIntakeDollarRate,
@@ -110,6 +122,11 @@ import {
   PAYMENT_INTAKE_RATE_ERROR,
   validatePaymentIntakeCapture,
 } from "@/lib/payment-intake-dollar-rate";
+import {
+  allocatedOrderIdsForRateCheck,
+  paymentIntakeOrderRateGate,
+} from "@/lib/payment-intake-order-rate-match";
+import { orderDollarRate } from "@/lib/payment-fx-difference";
 import { loadPaymentIntakeOrdersForSave } from "@/lib/payment-intake-load";
 import {
   matchingBalancesNeedingPersist,
@@ -119,14 +136,6 @@ import { weekCodeForPaymentIntakeOrders } from "@/lib/payment-intake-week-contex
 import { VAT_RATE } from "@/lib/vat";
 import { prismaVatRatePercent } from "@/lib/vat-prisma";
 import { recordActivityAudit } from "@/lib/activity-audit";
-import {
-  PAYMENT_RATE_RECONCILIATION_ACTION,
-  paymentRateReconciliationAuditForSave,
-} from "@/lib/payment-intake-rate-reconciliation";
-import {
-  applyOrderRateSplitPlanInTx,
-  syncOrderBreakdownFromPaymentsInTx,
-} from "@/lib/payment-intake-rate-split-persist";
 import {
   activePaidPaymentWhere,
   ensurePaymentRecordStatusColumns,
@@ -143,6 +152,10 @@ import {
   pickOverpaymentCreditsToCancel,
 } from "@/lib/balance-reset-calculation";
 import { CUSTOMER_CREDIT_SURPLUS_NOTE_PREFIX } from "@/lib/cash-control-internal-payments";
+import {
+  customerCreditSourceReceiptNote,
+  customerCreditUsdCashPaymentFields,
+} from "@/lib/customer-credit-usd-cash";
 import {
   buildBalanceResetFeeNotes,
   buildPaymentAdjustmentFeeCreateData,
@@ -324,13 +337,10 @@ export type PaymentUpdatedSaveInput = {
     method: string;
     currency: "USD" | "ILS";
     amountNative: number;
+    vatMode?: "EXEMPT" | "BEFORE_VAT" | "INCLUDING_VAT" | null;
   }> | null;
   /** עריכת קליטה קיימת — מחליפים את אותה קליטה בלי ליצור קוד חדש */
   existingPaymentId?: string | null;
-  /** התאמת שער קליטה לשער הזמנה — נשמרת ביומן רק יחד עם שמירת התשלום */
-  rateReconciliation?: import("@/lib/payment-intake-rate-reconciliation").PaymentRateReconciliationAudit | null;
-  /** מזהה אישור התאמת שער — מונע פיצול כפול בניסיון חוזר */
-  rateSplitRequestId?: string | null;
 };
 
 const ALLOC_EPS = 0.02;
@@ -518,6 +528,23 @@ export async function savePaymentUpdatedAction(
   const rateN = parsedRate;
 
   const totals = calculateTotals(form.payments ?? [], rateN, VAT_RATE);
+  const includePaymentVat = (form.payments ?? []).some((line) => paymentLineAppliesVat(line));
+  const captureIls = paymentIntakeIlsBreakdown(form.payments ?? [], rateN, VAT_RATE);
+  const usdSliceIls = (sliceUsd: Prisma.Decimal, snap: {
+    baseDollarRate: Prisma.Decimal;
+    dollarFee: Prisma.Decimal;
+    finalDollarRate: Prisma.Decimal;
+    vatRate: Prisma.Decimal;
+  }) => {
+    const computed = computeFromUsdAmount(sliceUsd, snap, { includeVat: includePaymentVat });
+    if (totals.totalIls > 0 || !(totals.totalUsd > 0)) return computed;
+    const slice = Number(sliceUsd);
+    const ratio = slice / totals.totalUsd;
+    const totalIlsWithoutVat = new Prisma.Decimal(roundMoney2(slice * rateN).toFixed(2));
+    const vatAmount = new Prisma.Decimal(roundMoney2(captureIls.vatAmount * ratio).toFixed(2));
+    const totalIlsWithVat = new Prisma.Decimal(roundMoney2(Number(totalIlsWithoutVat) + Number(vatAmount)).toFixed(2));
+    return { ...computed, totalIlsWithoutVat, vatAmount, totalIlsWithVat };
+  };
   const captureValidation = validatePaymentIntakeCapture({
     formRate: rateN,
     totalUsd: totals.totalUsd,
@@ -690,26 +717,59 @@ export async function savePaymentUpdatedAction(
   let pendingAutoAdjustChanges: PaymentIntentOrderChange[] = [];
   let autoAdjustMethodAllocation: PaymentIntentMethodAllocation[] = [];
   let intakeOrdersForPlan = intakeOrdersResult.orders;
-  if (form.autoAdjustIntents && form.autoAdjustIntents.length > 0) {
+  const autoAdjustIntents =
+    form.autoAdjustIntents && form.autoAdjustIntents.length > 0
+      ? form.autoAdjustIntents
+      : overpaymentDebtCloseAutoAdjustIntents({
+          orders: intakeOrdersResult.orders,
+          includedOrderIds: form.includedOrderIds,
+          enteredByBucket: enteredMethodsUsdCompat,
+          totalPaymentUsd: totals.totalUsd,
+          paymentLines: form.payments ?? [],
+          exchangeRate: rateN,
+          customerOpenDebtUsd,
+        });
+  if (autoAdjustIntents && autoAdjustIntents.length > 0) {
     const plan = planPaymentIntentAdjustments({
       orders: intakeOrdersResult.orders,
-      intents: form.autoAdjustIntents,
+      intents: autoAdjustIntents,
       exchangeRate: rateN,
       customerOpenDebtUsd,
     });
-    if (!plan.ok) return { ok: false, error: plan.error };
-    pendingAutoAdjustChanges = plan.orderChanges;
-    autoAdjustMethodAllocation = plan.methodAllocation;
-    if (plan.orderChanges.length > 0) {
-      intakeOrdersForPlan = applyIntentOrderChangesToIntakeOrders(
-        intakeOrdersResult.orders,
-        plan.orderChanges,
-        rateN,
-      );
-      plannedMethods = buildIntakeBreakdownPlan(intakeOrdersForPlan, form.includedOrderIds);
+    if (!plan.ok) {
+      // התאמה חלקית כבר נכתבה לפני השמירה — אין לכתוב שוב, ממשיכים מול החלוקה העדכנית.
+      if (!isPaymentIntentAlreadyMatchedError(plan.error)) {
+        return { ok: false, error: plan.error };
+      }
+    } else {
+      pendingAutoAdjustChanges = plan.orderChanges;
+      autoAdjustMethodAllocation = plan.methodAllocation;
+      if (plan.orderChanges.length > 0) {
+        intakeOrdersForPlan = applyIntentOrderChangesToIntakeOrders(
+          intakeOrdersResult.orders,
+          plan.orderChanges,
+          rateN,
+        );
+        plannedMethods = buildIntakeBreakdownPlan(intakeOrdersForPlan, form.includedOrderIds);
+      }
     }
   }
   const totalDebtUsd = customerOpenDebtUsd;
+  const surplusDispositionForSave =
+    form.surplusDisposition ??
+    (form.saveSurplusAsCredit || totalDebtUsd <= ALLOC_EPS ? "credit" : null);
+  if (
+    !resetOnly &&
+    paymentIntakeRequiresOverpaymentApproval({
+      openDebtUsd: totalDebtUsd,
+      incomingPaymentUsd: totals.totalUsd,
+      surplusDisposition: surplusDispositionForSave,
+      eps: ALLOC_EPS,
+    })
+  ) {
+    const overpayment = computePaymentOverpayment(totalDebtUsd, totals.totalUsd, ALLOC_EPS);
+    return { ok: false, error: paymentOverpaymentApprovalMessage(overpayment.overpaymentUsd) };
+  }
   let availableCreditUsd = Math.max(0, Number(openDebtResult.internalSignedUsd));
   if (existingCapture) {
     availableCreditUsd = Math.max(0, roundMoney2(availableCreditUsd - existingCapture.creditUsd));
@@ -740,10 +800,8 @@ export async function savePaymentUpdatedAction(
     allowNegativeCommission: Boolean(form.applyCustomerBalanceReset),
     // זרימת save-first: חוסר אינו חוסם את קליטת התשלום — נשמר כחוב פתוח.
     deferShortageResolution: true,
-    deferSurplusDisposition: form.deferSurplusDisposition ?? true,
-    surplusDisposition:
-      form.surplusDisposition ??
-      (form.saveSurplusAsCredit ? "credit" : null),
+    deferSurplusDisposition: false,
+    surplusDisposition: surplusDispositionForSave,
     // העברת חוב בין אמצעים בוטלה — שינוי אמצעי רק במסך אמצעי מתוכננים.
     approvedDebtTransfers: null,
     requiredApprovalGranted: isAdminUser(me),
@@ -835,11 +893,13 @@ export async function savePaymentUpdatedAction(
     form.saveSurplusAsCredit ||
     form.surplusDisposition === "credit" ||
     noOpenDebtCreditIntake;
-  const deferSurplus =
-    Boolean(form.deferSurplusDisposition ?? true) &&
-    !surplusAsCredit &&
-    !surplusToCommission &&
-    !surplusForfeit;
+  if (surplusAsCredit && (surplusToCommission || surplusForfeit)) {
+    return {
+      ok: false,
+      error: "לא ניתן לשמור את אותו עודף גם כיתרת זכות וגם כעמלה",
+    };
+  }
+  const deferSurplus = false;
   let deferredSurplusUsd = 0;
 
   const resolveFeeTargetOrderId = (fallbackNewestOrderId: string | null): string | null =>
@@ -1182,6 +1242,19 @@ export async function savePaymentUpdatedAction(
       }
     }
 
+    const orderRateGate = paymentIntakeOrderRateGate({
+      paymentRate: rateN,
+      orders: intakeOrdersResult.orders.map((order) => ({
+        id: order.id,
+        orderNumber: order.orderNumber,
+        rate: order.rate,
+      })),
+      allocatedOrderIds: allocatedOrderIdsForRateCheck(
+        allocationEntries.map(([orderId, amountUsd]) => ({ orderId, amountUsd })),
+      ),
+    });
+    if (!orderRateGate.ok) return { ok: false, error: orderRateGate.error };
+
     // יתרת זכות/עמלה על עודף מותרת בלי הזמנה רק כשאין חוב פתוח שדורש הקצאה.
     // כשיש חוב + עודף: חייבות להיות שורות הקצאה לחוב; העודף ב-unallocated בנפרד.
     if (allocationEntries.length === 0 && customerOpenDebtUsd <= ALLOC_EPS) {
@@ -1481,65 +1554,6 @@ export async function savePaymentUpdatedAction(
       if (existingCapture) {
         await removeCaptureForReplacement(tx, existingCapture);
       }
-      let rateSplitSyncOrderIds: string[] = [];
-      if (form.rateReconciliation) {
-        const draftAllocations = (form.rateReconciliation.allocations ?? [])
-          .filter((row) => row.orderId && Number(row.amountUsd) > ALLOC_EPS)
-          .map((row) => [row.orderId, roundMoney2(Number(row.amountUsd))] as [string, number]);
-        if (draftAllocations.length > 0) {
-          allocationEntries = draftAllocations;
-          const allocatedDraft = roundMoney2(
-            allocationEntries.reduce((sum, [, amountUsd]) => sum + amountUsd, 0),
-          );
-          const leftoverUsd = roundMoney2(Math.max(0, totals.totalUsd - allocatedDraft));
-          if (deferSurplus) {
-            deferredSurplusUsd = leftoverUsd;
-            unallocatedUsd = leftoverUsd;
-          } else if (surplusToCommission) {
-            surplusFeeUsd = leftoverUsd;
-            unallocatedUsd = 0;
-          } else if (surplusForfeit) {
-            forfeitToCommissionUsd = leftoverUsd;
-            unallocatedUsd = 0;
-          } else {
-            unallocatedUsd = leftoverUsd;
-          }
-        }
-      }
-      if (form.rateReconciliation && allocationEntries.length > 0) {
-        const preSplitOrderIds = allocationEntries.map(([id]) => id);
-        const split = await applyOrderRateSplitPlanInTx(tx, {
-          customerId: cid,
-          workCountry: payWorkCountry,
-          paymentRate: rateN,
-          allocationEntries,
-          saveRequestId: form.rateSplitRequestId?.trim() || "",
-          userId: me.id,
-        });
-        allocationEntries = split.allocationEntries;
-        rateSplitSyncOrderIds = [
-          ...new Set([
-            ...preSplitOrderIds,
-            ...allocationEntries.map(([id]) => id),
-            ...split.plan.actions.map((action) => action.orderId),
-          ]),
-        ];
-        const splitOrderIds = [...new Set(allocationEntries.map(([id]) => id))];
-        const splitOrders =
-          splitOrderIds.length > 0
-            ? await tx.order.findMany({
-                where: {
-                  id: { in: splitOrderIds },
-                  customerId: cid,
-                  deletedAt: null,
-                  countryCode: payWorkCountry,
-                },
-                select: allocOrderSelect,
-              })
-            : [];
-        allocOrdersById.clear();
-        for (const order of splitOrders) allocOrdersById.set(order.id, order);
-      }
       if (pendingAutoAdjustChanges.length > 0) {
         for (const affected of pendingAutoAdjustChanges) {
           const rows = affected.afterBreakdown.map((line) => ({
@@ -1547,6 +1561,11 @@ export async function savePaymentUpdatedAction(
             amount: new Prisma.Decimal(line.amount).toDecimalPlaces(4, 4),
             currency: line.currency,
           }));
+          const lockedOrder = await tx.order.findFirst({
+            where: { id: affected.orderId, isCompleted: true },
+            select: { id: true },
+          });
+          if (lockedOrder) throw new Error(ORDER_OPERATION_COMPLETED_READONLY_ERROR);
           await tx.order.update({
             where: { id: affected.orderId },
             data: { paymentMethod: paymentMethodForBreakdown(affected.afterBreakdown) || null },
@@ -1581,7 +1600,7 @@ export async function savePaymentUpdatedAction(
       let allocIndex = 0;
       if (allocationEntries.length === 0 && surplusAsCredit && unallocatedUsd > ALLOC_EPS) {
         const receiptUsd = new Prisma.Decimal(totals.totalUsd.toFixed(4));
-        const receiptTotals = computeFromUsdAmount(receiptUsd, {
+        const receiptTotals = usdSliceIls(receiptUsd, {
           baseDollarRate: base,
           dollarFee: fee,
           finalDollarRate: finalUse,
@@ -1636,7 +1655,7 @@ export async function savePaymentUpdatedAction(
         const order = allocOrdersById.get(orderId);
         if (!order) throw new Error("הזמנה לא נמצאה או שאינה של הלקוח");
 
-        const totalsRow = computeFromUsdAmount(amt, {
+        const totalsRow = usdSliceIls(amt, {
           baseDollarRate: base,
           dollarFee: fee,
           finalDollarRate: finalUse,
@@ -1698,9 +1717,11 @@ export async function savePaymentUpdatedAction(
       }
 
       if (
-        (surplusAsCredit || Boolean(form.rateReconciliation)) &&
+        surplusAsCredit &&
         !deferSurplus &&
         unallocatedUsd > ALLOC_EPS &&
+        surplusFeeUsd <= ALLOC_EPS &&
+        forfeitToCommissionUsd <= ALLOC_EPS &&
         !form.applyCustomerBalanceReset &&
         !form.applyCustomerBalanceResetFromCredit
       ) {
@@ -1715,12 +1736,18 @@ export async function savePaymentUpdatedAction(
           .filter((row) => row.excessUsd > ALLOC_EPS)
           .map((row) => `${row.label} $${row.excessUsd.toFixed(2)}`)
           .join(" · ");
+        const creditCash = customerCreditUsdCashPaymentFields();
         const creditNotes = [
           CUSTOMER_CREDIT_SURPLUS_NOTE_PREFIX,
           "תשלום יתר → יתרת זכות",
           `קשור לקליטה ${primaryCode}`,
           `עודף: $${unallocatedUsd.toFixed(2)} (≈ ₪${Number(creditTotals.totalIlsWithVat).toFixed(2)})`,
-          excessByMethod ? `לפי אמצעי: ${excessByMethod}` : null,
+          customerCreditSourceReceiptNote({
+            originalMethod: String(payMethodDb),
+            originalUsdMethod: usdMethod ? String(usdMethod) : null,
+            originalIlsMethod: ilsMethod ? String(ilsMethod) : null,
+            excessByMethod: excessByMethod || null,
+          }),
         ]
           .filter(Boolean)
           .join("\n");
@@ -1735,10 +1762,10 @@ export async function savePaymentUpdatedAction(
             paymentDate,
             intakeDate,
             paymentPlace: null,
-            currency: "USD",
+            currency: creditCash.currency,
             amountUsd: creditUsd,
-            amountIls: null,
-            sourceCurrency: "USD",
+            amountIls: creditCash.amountIls,
+            sourceCurrency: creditCash.sourceCurrency,
             sourceAmount: creditUsd,
             exchangeRate: finalUse,
             vatRate,
@@ -1751,9 +1778,9 @@ export async function savePaymentUpdatedAction(
             totalIlsWithoutVat: creditTotals.totalIlsWithoutVat,
             vatAmount: creditTotals.vatAmount,
             manualDateChanged,
-            paymentMethod: payMethodDb,
-            usdPaymentMethod: usdMethod,
-            ilsPaymentMethod: ilsMethod,
+            paymentMethod: creditCash.paymentMethod,
+            usdPaymentMethod: creditCash.usdPaymentMethod,
+            ilsPaymentMethod: creditCash.ilsPaymentMethod,
             usdNote: null,
             ilsNote: null,
             isPaid: true,
@@ -1878,7 +1905,7 @@ export async function savePaymentUpdatedAction(
           const entryUsd = new Prisma.Decimal(entry.surplusUsd.toFixed(4));
           const entryTotals = surplusEntries.length === 1
             ? feeTotals
-            : computeFromUsdAmount(entryUsd, { baseDollarRate: base, dollarFee: fee, finalDollarRate: finalUse, vatRate });
+            : computeFromUsdAmount(entryUsd, { baseDollarRate: base, dollarFee: fee, finalDollarRate: finalUse, vatRate }, { includeVat: includePaymentVat });
 
           const feeRow = await tx.paymentAdjustmentFee.create({
             data: buildPaymentAdjustmentFeeCreateData({
@@ -2093,10 +2120,6 @@ export async function savePaymentUpdatedAction(
         }
       }
 
-      if (rateSplitSyncOrderIds.length > 0) {
-        await syncOrderBreakdownFromPaymentsInTx(tx, rateSplitSyncOrderIds, payWorkCountry);
-      }
-
       if (commissionResetOrdersPrefetch.length > 0) {
         const closedCommissionResetIds: string[] = [];
 
@@ -2180,35 +2203,6 @@ export async function savePaymentUpdatedAction(
           },
         });
         balanceResetAudits = resetResult.auditEntries;
-      }
-
-      const rateAudit = paymentRateReconciliationAuditForSave({
-        audit: form.rateReconciliation,
-        savedRate: rateN,
-        savedPaymentUsd: totals.totalUsd,
-      });
-      if (rateAudit && primaryPaymentId) {
-        pendingAudits.push({
-          userId: me.id,
-          actionType: PAYMENT_RATE_RECONCILIATION_ACTION,
-          entityType: "Payment",
-          entityId: primaryPaymentId,
-          oldValue: {
-            intakeRate: rateAudit.originalIntakeRate,
-            paymentUsd: rateAudit.originalPaymentUsd,
-          } satisfies Prisma.InputJsonValue,
-          newValue: {
-            intakeRate: rateAudit.adjustedIntakeRate,
-            paymentUsd: rateAudit.adjustedPaymentUsd,
-          } satisfies Prisma.InputJsonValue,
-          metadata: {
-            ...rateAudit,
-            customerId: cid,
-            paymentCaptureCode: primaryCode,
-            workCountry: payWorkCountry,
-            at: new Date().toISOString(),
-          } satisfies Prisma.InputJsonValue,
-        });
       }
 
       await completeAllocatedOpenOrdersInTx(tx, {
@@ -2485,9 +2479,11 @@ export async function resetOrderBalanceAction(input: {
           amountUsd: true,
           commissionUsd: true,
           totalUsd: true,
+          isCompleted: true,
         },
       });
       if (!target) throw new Error("הזמנה לא נמצאה");
+      if (target.isCompleted) throw new Error(ORDER_OPERATION_COMPLETED_READONLY_ERROR);
       if (!target.customerId) throw new Error("להזמנה אין לקוח");
 
       const deal = target.amountUsd ?? new Prisma.Decimal(0);
@@ -3228,6 +3224,11 @@ async function applyCustomerOutstandingBalanceResetInTx(
       });
     }
 
+    const lockedOrder = await tx.order.findFirst({
+      where: { id: row.orderId, isCompleted: true },
+      select: { id: true },
+    });
+    if (lockedOrder) throw new Error(ORDER_OPERATION_COMPLETED_READONLY_ERROR);
     await tx.order.update({
       where: { id: row.orderId },
       data: { status: OS.COMPLETED },
@@ -3477,9 +3478,9 @@ export async function applyPaymentSurplusDispositionAction(input: {
             totalIlsWithoutVat: creditTotals.totalIlsWithoutVat,
             vatAmount: creditTotals.vatAmount,
             manualDateChanged: primary.manualDateChanged ?? false,
-            paymentMethod: primary.paymentMethod,
-            usdPaymentMethod: primary.usdPaymentMethod,
-            ilsPaymentMethod: primary.ilsPaymentMethod,
+            paymentMethod: customerCreditUsdCashPaymentFields().paymentMethod,
+            usdPaymentMethod: customerCreditUsdCashPaymentFields().usdPaymentMethod,
+            ilsPaymentMethod: customerCreditUsdCashPaymentFields().ilsPaymentMethod,
             isPaid: true,
             businessType: "CUSTOMER_CREDIT",
             notes: [
@@ -3487,6 +3488,11 @@ export async function applyPaymentSurplusDispositionAction(input: {
               "יתרת זכות ללקוח — עודף מתשלום (post-save)",
               `קשור לקליטה ${primaryCode}`,
               `עודף: $${surplusUsd.toFixed(2)}`,
+              customerCreditSourceReceiptNote({
+                originalMethod: primary.paymentMethod,
+                originalUsdMethod: primary.usdPaymentMethod,
+                originalIlsMethod: primary.ilsPaymentMethod,
+              }),
             ].join("\n"),
             createdById: me.id,
           },
@@ -3915,7 +3921,15 @@ export async function applyCustomerCreditToOpenOrdersAction(input: {
           ...(requestedOrderIds.length > 0 ? { id: { in: requestedOrderIds } } : {}),
         },
         orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
-        select: { id: true, orderNumber: true, weekCode: true, countryCode: true },
+        select: {
+          id: true,
+          orderNumber: true,
+          weekCode: true,
+          countryCode: true,
+          usdRateUsed: true,
+          snapshotFinalDollarRate: true,
+          exchangeRate: true,
+        },
       });
       if (orders.length === 0) throw new Error("אין הזמנות ללקוח");
 
@@ -3929,6 +3943,15 @@ export async function applyCustomerCreditToOpenOrdersAction(input: {
             weekCode: o.weekCode?.trim() || null,
             countryCode: o.countryCode,
             remaining,
+            rate: orderDollarRate({
+              id: o.id,
+              orderNumber: o.orderNumber,
+              customerCode: null,
+              usdRateUsed: o.usdRateUsed == null ? null : Number(o.usdRateUsed),
+              snapshotFinalDollarRate:
+                o.snapshotFinalDollarRate == null ? null : Number(o.snapshotFinalDollarRate),
+              exchangeRate: o.exchangeRate == null ? null : Number(o.exchangeRate),
+            }),
           };
         })
         .filter((o) => o.remaining.gt(EPS));
@@ -3992,6 +4015,19 @@ export async function applyCustomerCreditToOpenOrdersAction(input: {
             if (take.gt(left)) take = left;
           }
           if (take.lte(EPS)) break;
+
+          const creditRateGate = paymentIntakeOrderRateGate({
+            paymentRate: c.exchangeRate == null ? null : Number(c.exchangeRate),
+            orders: [
+              {
+                id: ord.orderId,
+                orderNumber: ord.orderNumber,
+                rate: ord.rate,
+              },
+            ],
+            allocatedOrderIds: [ord.orderId],
+          });
+          if (!creditRateGate.ok) throw new Error(creditRateGate.error);
 
           // cancel original credit row
           await tx.payment.update({
@@ -4091,9 +4127,9 @@ export async function applyCustomerCreditToOpenOrdersAction(input: {
                 exchangeRate: c.exchangeRate,
                 vatRate: c.vatRate ?? new Prisma.Decimal(VAT_RATE),
                 manualDateChanged: false,
-                paymentMethod: c.paymentMethod ?? PaymentMethod.OTHER,
-                usdPaymentMethod: c.usdPaymentMethod ?? PaymentMethod.OTHER,
-                ilsPaymentMethod: c.ilsPaymentMethod ?? null,
+                paymentMethod: customerCreditUsdCashPaymentFields().paymentMethod,
+                usdPaymentMethod: customerCreditUsdCashPaymentFields().usdPaymentMethod,
+                ilsPaymentMethod: customerCreditUsdCashPaymentFields().ilsPaymentMethod,
                 usdNote: null,
                 ilsNote: null,
                 isPaid: true,

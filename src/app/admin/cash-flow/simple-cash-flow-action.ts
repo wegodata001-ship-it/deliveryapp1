@@ -44,7 +44,8 @@ import {
   mergePaymentWhere,
   requireExplicitCountryScope,
 } from "@/lib/country-data-scope";
-import { resolveOrderTotalUsd } from "@/lib/order-remaining-debt";
+import { orderActiveNetUsd } from "@/lib/debt-withdrawal-order";
+import { OS } from "@/lib/order-status-slugs";
 import { formatAhWeekLabel, getAhWeekRange } from "@/lib/weeks/ah-week";
 import { listAhWeekCodesUpTo, parseAhWeekNumber } from "@/lib/weeks/ah-week-nav";
 import type { WorkCountryCode } from "@/lib/work-country";
@@ -136,8 +137,18 @@ export async function loadSimpleCashFlowRangeAction(
         select: { weekCode: true },
       }),
       prisma.order.findMany({
-        where: mergeOrderWhere({ weekCode: { in: listAhWeekCodesUpTo(to) }, deletedAt: null }, scope),
-        select: { weekCode: true, totalUsd: true, amountUsd: true, commissionUsd: true },
+        where: mergeOrderWhere(
+          { weekCode: { in: listAhWeekCodesUpTo(to) }, deletedAt: null, status: { not: OS.CANCELLED } },
+          scope,
+        ),
+        select: {
+          weekCode: true,
+          status: true,
+          totalUsd: true,
+          amountUsd: true,
+          commissionUsd: true,
+          debtWithdrawalUsd: true,
+        },
       }),
     ]);
 
@@ -183,7 +194,7 @@ export async function loadSimpleCashFlowRangeAction(
     for (const order of orderRows) {
       const code = order.weekCode?.trim();
       if (!code) continue;
-      ordersByWeek[code] = roundMoney((ordersByWeek[code] ?? 0) + resolveOrderTotalUsd(order));
+      ordersByWeek[code] = roundMoney((ordersByWeek[code] ?? 0) + orderActiveNetUsd(order));
     }
     const projected = projectWeeks(facts, undefined, ordersByWeek);
     const settlementByWeek = accumulateTurkeySettlement(listAhWeekCodesUpTo(to), ordersByWeek, loadedFacts.turkeyByWeek);

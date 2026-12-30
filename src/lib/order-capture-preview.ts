@@ -8,7 +8,7 @@ export type OrderSummaryPreview = {
   totalUsd: number;
   /** שער סופי (בסיס + עמלה) — usd_rate_used בזמן שמירה */
   finalRate: number;
-  /** total_usd × שער (ברוטו ₪ לפני פירוט מע״מ במודל המחיר כולל מע״מ) */
+  /** סכום לפני עמלה בשקלים: סכום ההזמנה × שער */
   amountNisFromRate: number;
   totalIlsWithVat: number;
   totalIlsWithoutVat: number;
@@ -25,11 +25,12 @@ export function previewOrderIlsSummary(
   if (!Number.isFinite(amountUsd) || amountUsd < 0 || !Number.isFinite(finalRate) || finalRate <= 0) return null;
   const fee = Number.isFinite(feeUsd) && feeUsd >= 0 ? feeUsd : 0;
   const totalUsd = amountUsd + fee;
-  const vatFactor = 1 + vatPercent / 100;
-  const amountNisFromRate = Math.round(totalUsd * finalRate * 100) / 100;
-  const totalIlsWithVat = amountNisFromRate;
-  const totalIlsWithoutVat = Math.round((totalIlsWithVat / vatFactor) * 100) / 100;
-  const vatAmount = Math.round((totalIlsWithVat - totalIlsWithoutVat) * 100) / 100;
+  const dealIls = Math.round(amountUsd * finalRate * 100) / 100;
+  const commissionIls = Math.round(fee * finalRate * 100) / 100;
+  const totalIlsWithoutVat = Math.round((dealIls + commissionIls) * 100) / 100;
+  const vatAmount = Math.round(totalIlsWithoutVat * (vatPercent / 100) * 100) / 100;
+  const totalIlsWithVat = Math.round((totalIlsWithoutVat + vatAmount) * 100) / 100;
+  const amountNisFromRate = dealIls;
   return {
     amountUsd,
     feeUsd: fee,

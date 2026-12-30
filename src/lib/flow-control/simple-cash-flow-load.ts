@@ -8,7 +8,8 @@ import { aggregateFlowIntakesByDay, parseFxPurchasesJson } from "@/lib/flow-cont
 import { FLOW_WEEK_PAYMENT_SELECT, type FlowWeekPaymentRow } from "@/lib/flow-control/flow-week-payments-cache";
 import type { SimpleExpense, SimpleFx, SimpleTurkey, WeekFacts } from "@/lib/flow-control/simple-cash-flow";
 import { accumulateTurkeySettlement, emptyTurkeySettlement, roundMoney, type TurkeySettlement } from "@/lib/flow-control/simple-cash-flow";
-import { resolveOrderTotalUsd } from "@/lib/order-remaining-debt";
+import { orderActiveNetUsd } from "@/lib/debt-withdrawal-order";
+import { OS } from "@/lib/order-status-slugs";
 import {
   buildTurkeyBalanceResult,
   computeOpeningBalanceBeforeWeek,
@@ -222,8 +223,18 @@ export async function loadCumulativeTurkeySettlement(week: string, scope: Countr
   if (history.length === 0) return emptyTurkeySettlement();
   const [orders, turkeyRows] = await Promise.all([
     prisma.order.findMany({
-      where: mergeOrderWhere({ weekCode: { in: history }, deletedAt: null }, scope),
-      select: { weekCode: true, totalUsd: true, amountUsd: true, commissionUsd: true },
+      where: mergeOrderWhere(
+        { weekCode: { in: history }, deletedAt: null, status: { not: OS.CANCELLED } },
+        scope,
+      ),
+      select: {
+        weekCode: true,
+        status: true,
+        totalUsd: true,
+        amountUsd: true,
+        commissionUsd: true,
+        debtWithdrawalUsd: true,
+      },
     }),
     prisma.turkeyTransferMovement.findMany({
       where: { countryCode: scope.workCountry, weekCode: { in: history } },
@@ -234,7 +245,7 @@ export async function loadCumulativeTurkeySettlement(week: string, scope: Countr
   for (const order of orders) {
     const code = order.weekCode?.trim();
     if (!code) continue;
-    ordersByWeek[code] = roundMoney((ordersByWeek[code] ?? 0) + resolveOrderTotalUsd(order));
+    ordersByWeek[code] = roundMoney((ordersByWeek[code] ?? 0) + orderActiveNetUsd(order));
   }
   const turkeyByWeek = new Map<string, SimpleTurkey[]>();
   for (const row of turkeyRows) {

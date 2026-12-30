@@ -38,6 +38,10 @@ import { INTAKE_EPS, type IntakeSaveInput } from "@/lib/payment-intake-rebuild/t
 import { mapFeeReasonToPrisma, mapIntakeMethodToPaymentFields, INTAKE_FEE_OPTIONS } from "@/lib/payment-intake-rebuild/catalog";
 import { validatePaymentIntake } from "@/lib/payment-intake-rebuild/validate";
 import { paymentMethodCurrencyError } from "@/lib/payment-method-currency-rules";
+import {
+  customerCreditSourceReceiptNote,
+  customerCreditUsdCashPaymentFields,
+} from "@/lib/customer-credit-usd-cash";
 import { loadPaymentIntakeOrdersForCustomer } from "@/lib/payment-intake-load";
 import { buildIntakeBreakdownPlan } from "@/lib/cash-control-intake-breakdown";
 import {
@@ -451,10 +455,10 @@ export async function executePaymentIntake(params: {
             weekCode,
             paymentDate,
             intakeDate: paymentDate,
-            currency: "USD",
+            currency: customerCreditUsdCashPaymentFields().currency,
             amountUsd: creditUsd,
-            amountIls: null,
-            sourceCurrency: "USD",
+            amountIls: customerCreditUsdCashPaymentFields().amountIls,
+            sourceCurrency: customerCreditUsdCashPaymentFields().sourceCurrency,
             sourceAmount: creditUsd,
             exchangeRate: finalUse,
             vatRate,
@@ -467,12 +471,19 @@ export async function executePaymentIntake(params: {
             totalIlsWithoutVat: creditTotals.totalIlsWithoutVat,
             vatAmount: creditTotals.vatAmount,
             manualDateChanged: false,
-            paymentMethod: primary,
-            usdPaymentMethod: usdMethod,
-            ilsPaymentMethod: ilsMethod,
+            paymentMethod: customerCreditUsdCashPaymentFields().paymentMethod,
+            usdPaymentMethod: customerCreditUsdCashPaymentFields().usdPaymentMethod,
+            ilsPaymentMethod: customerCreditUsdCashPaymentFields().ilsPaymentMethod,
             isPaid: true,
             businessType: "CUSTOMER_CREDIT",
-            notes: buildCreditSurplusNotes(primaryCode, creditSurplusUsd),
+            notes: [
+              buildCreditSurplusNotes(primaryCode, creditSurplusUsd),
+              customerCreditSourceReceiptNote({
+                originalMethod: primary,
+                originalUsdMethod: usdMethod,
+                originalIlsMethod: ilsMethod,
+              }),
+            ].join("\n"),
             createdById: userId,
           },
         });

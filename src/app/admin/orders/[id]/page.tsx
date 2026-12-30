@@ -7,6 +7,8 @@ import { formatLocalYmd } from "@/lib/work-week";
 import { orderBusinessStatusDisplay } from "@/lib/order-business-status";
 import { orderCountryBadgeClass, orderCountryLabel } from "@/lib/order-countries";
 import { OrderDetailActions } from "@/components/admin/OrderDetailActions";
+import { OrderCompletionLiveRefresh } from "@/components/admin/OrderCompletionLiveRefresh";
+import { activityActionLabelHe } from "@/lib/activity-audit";
 import { DocumentsPanel } from "@/components/admin/DocumentsPanel";
 import { resolveOrderPaymentFormDisplay } from "@/lib/order-payment-form-display";
 import { isCompositePaymentMethod } from "@/lib/payment-breakdown-shared";
@@ -40,7 +42,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   const docCanDownload = userHasAnyPermission(me, ["documents.download", "documents.view"]);
 
   const orderId = id.trim();
-  const [order, editEntryHint, paidAgg, adjustmentAudits, methodPayments] = await Promise.all([
+  const [order, editEntryHint, paidAgg, adjustmentAudits, methodPayments, completionAudits] = await Promise.all([
     prisma.order.findFirst({
       where: { id: orderId, deletedAt: null },
       select: {
@@ -61,6 +63,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
         },
         editUnlockedForUserId: true,
         editUnlockedUntil: true,
+        isCompleted: true,
       },
     }),
     canEdit ? getOrderEditEntryHintAction(orderId) : Promise.resolve({ kind: "direct" } as OrderEditEntryHint),
@@ -80,6 +83,20 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
     prisma.payment.findMany({
       where: { orderId, status: "ACTIVE", amountUsd: { not: null } },
       select: { amountUsd: true, paymentMethod: true, usdPaymentMethod: true, ilsPaymentMethod: true },
+    }),
+    prisma.auditLog.findMany({
+      where: {
+        entityType: "Order",
+        entityId: orderId,
+        actionType: { in: ["ORDER_OPERATION_COMPLETED", "ORDER_OPERATION_REOPENED"] },
+      },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        createdAt: true,
+        actionType: true,
+        user: { select: { fullName: true } },
+      },
     }),
   ]);
   if (!order) notFound();
@@ -125,12 +142,21 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
 
   return (
     <div className="adm-order-detail-page">
+      <OrderCompletionLiveRefresh orderId={order.id} />
       <div className="adm-order-detail-head">
         <div>
           <h1 className="adm-page-title adm-page-title--sm">הזמנה {order.orderNumber ?? "—"}</h1>
-          <p className="adm-order-detail-sub">דף הזמנה · תצוגה בלבד</p>
+          <p className="adm-order-detail-sub">
+            {order.isCompleted
+              ? "דף הזמנה · צפייה בלבד — הזמנה מסומנת הושלם"
+              : "דף הזמנה · תצוגה בלבד"}
+          </p>
         </div>
-        <OrderDetailActions orderId={order.id} canEdit={canEdit} editEntryHint={editEntryHint} />
+        <OrderDetailActions
+          orderId={order.id}
+          canEdit={canEdit && !order.isCompleted}
+          editEntryHint={editEntryHint}
+        />
       </div>
 
       <div className="adm-order-detail-grid">
@@ -294,6 +320,30 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
                   </tr>
                 );
               })}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
+
+      {completionAudits.length > 0 ? (
+        <section className="adm-order-detail-card">
+          <h2 className="adm-order-detail-h">היסטוריית סימון הושלם</h2>
+          <table className="adm-table">
+            <thead>
+              <tr>
+                <th>תאריך</th>
+                <th>פעולה</th>
+                <th>בוצע על ידי</th>
+              </tr>
+            </thead>
+            <tbody>
+              {completionAudits.map((audit) => (
+                <tr key={audit.id}>
+                  <td dir="ltr">{formatLocalYmd(audit.createdAt)}</td>
+                  <td>{activityActionLabelHe(audit.actionType)}</td>
+                  <td>{audit.user?.fullName ?? "—"}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </section>

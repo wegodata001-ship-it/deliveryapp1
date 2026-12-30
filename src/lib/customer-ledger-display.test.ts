@@ -4,6 +4,7 @@ import type { CustomerLedgerRow } from "@/lib/customer-account-ledger";
 import {
   DEFAULT_CUSTOMER_LEDGER_DATE_SORT,
   filterLedgerRowsForDisplay,
+  ledgerRowOriginalPaymentUsd,
   prepareLedgerRowsForDisplay,
   sortLedgerRowsForDisplay,
 } from "@/lib/customer-ledger-display";
@@ -27,7 +28,14 @@ describe("filterLedgerRowsForDisplay", () => {
   const rows: CustomerLedgerRow[] = [
     row({ id: "o1", kind: "ORDER", typeLabel: "הזמנה" }),
     row({ id: "p1", kind: "PAYMENT", typeLabel: "תשלום", document: "TR-P-00010" }),
-    row({ id: "c1", kind: "PAYMENT", typeLabel: "ביטול חשבונית באישור מנהל", isPaymentCancelled: true }),
+    row({
+      id: "c1",
+      kind: "PAYMENT",
+      typeLabel: "ביטול חשבונית באישור מנהל",
+      isPaymentCancelled: true,
+      paymentId: "pay-c1",
+      document: "TR-P-00011",
+    }),
     row({ id: "ob", kind: "OPENING_BALANCE", typeLabel: "יתרת פתיחה", document: "יתרת פתיחה" }),
   ];
 
@@ -51,16 +59,57 @@ describe("filterLedgerRowsForDisplay", () => {
     assert.equal(filterLedgerRowsForDisplay(withReset, "payments").some((r) => r.id === "br1"), false);
   });
 
-  it("payments — only regular payments", () => {
-    const out = filterLedgerRowsForDisplay(rows, "payments");
+  it("payments — active and cancelled payments, without order-cancel rows", () => {
+    const withOrderCancel = [
+      ...rows,
+      row({
+        id: "oc1",
+        kind: "PAYMENT",
+        typeLabel: "ביטול הזמנה",
+        isOrderCancelled: true,
+        document: "TR-126-0004",
+      }),
+    ];
+    const out = filterLedgerRowsForDisplay(withOrderCancel, "payments");
+    assert.deepEqual(out.map((r) => r.id), ["p1", "c1"]);
+  });
+
+  it("payments — cancelled-only history is not empty", () => {
+    const cancelledOnly = [
+      row({
+        id: "c-only",
+        kind: "PAYMENT",
+        typeLabel: "ביטול חשבונית באישור מנהל",
+        isPaymentCancelled: true,
+        paymentId: "pay-cancel",
+        document: "TR-P-000148",
+        paymentUsd: "70.00",
+      }),
+    ];
+    const out = filterLedgerRowsForDisplay(cancelledOnly, "payments");
     assert.equal(out.length, 1);
-    assert.equal(out[0]?.id, "p1");
+    assert.equal(out[0]?.id, "c-only");
   });
 
   it("orders — only regular orders", () => {
     const out = filterLedgerRowsForDisplay(rows, "orders");
     assert.equal(out.length, 1);
     assert.equal(out[0]?.id, "o1");
+  });
+
+  it("cancelled — only cancelled payments and orders", () => {
+    const withOrderCancel = [
+      ...rows,
+      row({
+        id: "oc1",
+        kind: "PAYMENT",
+        typeLabel: "ביטול הזמנה",
+        isOrderCancelled: true,
+        document: "TR-126-0004",
+      }),
+    ];
+    const out = filterLedgerRowsForDisplay(withOrderCancel, "cancelled");
+    assert.deepEqual(out.map((r) => r.id), ["c1", "oc1"]);
   });
 
   it("orders filter keeps order-update history rows", () => {
@@ -209,5 +258,30 @@ describe("prepareLedgerRowsForDisplay", () => {
     ];
     const out = prepareLedgerRowsForDisplay(rows, "payments", "old_new").map((r) => r.id);
     assert.deepEqual(out, ["p-old", "p-new"]);
+  });
+});
+
+describe("ledgerRowOriginalPaymentUsd", () => {
+  it("keeps the original cancelled capture amount for history display", () => {
+    const cancelled = row({
+      id: "c1",
+      kind: "PAYMENT",
+      typeLabel: "ביטול חשבונית באישור מנהל",
+      isPaymentCancelled: true,
+      paymentId: "pay-1",
+      paymentUsd: "0.00",
+      paymentDetail: {
+        paymentCode: "TR-P-000148",
+        totalUsd: "70.00",
+        exchangeRate: "3.5000",
+        totalIls: "245.00",
+        components: [],
+        methods: [],
+        checks: [],
+        orders: [],
+        isCancelled: true,
+      },
+    });
+    assert.equal(ledgerRowOriginalPaymentUsd(cancelled), "70.00");
   });
 });

@@ -89,6 +89,7 @@ type PreviewState = {
     method: string;
     currency: PaymentBalanceCurrency;
     amountNative: number;
+    vatMode?: "EXEMPT" | "BEFORE_VAT" | "INCLUDING_VAT" | null;
     amountUsd: number;
     grossIls: number | null;
     vatIls: number;
@@ -266,7 +267,7 @@ export function PaymentMethodAutoAdjustModal({
     }
     setBusy("preview");
     setErr(null);
-    const intents = autoAdjustDraftsToIntents(drafts);
+    const intents = autoAdjustDraftsToIntents(drafts, draftPaymentLines);
     const plan = planPaymentIntentAdjustments({
       orders,
       intents,
@@ -389,6 +390,7 @@ export function PaymentMethodAutoAdjustModal({
         method: intent.method,
         currency: intent.currency,
         amountNative: intent.amountNative,
+        vatMode: intent.vatMode,
       })),
       reasonText: DEFAULT_REASON,
     });
@@ -721,11 +723,31 @@ export function PaymentMethodAutoAdjustModal({
               </div>
               <div>
                 <span>סה״כ לסגירת חוב בדולר</span>
-                <strong dir="ltr">{liveTotalUsd != null ? fmtUsd(liveTotalUsd) : "—"}</strong>
+                <strong dir="ltr">
+                  {preview
+                    ? fmtUsd(preview.closesDebtUsd)
+                    : liveTotalUsd != null
+                      ? fmtUsd(Math.min(liveTotalUsd, debt))
+                      : "—"}
+                </strong>
               </div>
+              {(preview?.hasOverpayment || (liveTotalUsd != null && liveTotalUsd > debt + 0.02)) ? (
+                <div>
+                  <span>תשלום יתר</span>
+                  <strong dir="ltr">
+                    {fmtUsd(preview?.overpaymentUsd ?? Math.max(0, (liveTotalUsd ?? 0) - debt))}
+                  </strong>
+                </div>
+              ) : null}
               <div>
                 <span>שווי משוערך בשקלים</span>
-                <strong dir="ltr">{estimatedIls != null ? fmtMoney("ILS", estimatedIls) : "—"}</strong>
+                <strong dir="ltr">
+                  {preview && rateN
+                    ? fmtMoney("ILS", Math.round(preview.closesDebtUsd * rateN * 100) / 100)
+                    : estimatedIls != null
+                      ? fmtMoney("ILS", estimatedIls)
+                      : "—"}
+                </strong>
               </div>
               <div className={`pm-adjust-net pm-adjust-net--${netTone}`}>
                 <span>יתרת לקוח</span>

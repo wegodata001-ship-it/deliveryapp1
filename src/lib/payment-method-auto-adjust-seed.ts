@@ -2,6 +2,7 @@ import { paymentMethodBucketKey } from "@/lib/payment-breakdown-shared";
 import { calculatePaymentIntentDeduction } from "@/lib/payment-intent-vat";
 import type { PaymentBalanceCurrency } from "@/lib/payment-method-captured-balances";
 import { intentsFromDraftPaymentLines } from "@/lib/payment-method-payment-intent";
+import { effectivePaymentIntentVatMode } from "@/lib/payment-intent-vat";
 import {
   calculateLineTotalPaymentUsd,
   paymentMethodRequiresIlsOnly,
@@ -32,6 +33,7 @@ export type AutoAdjustDraftSeed = {
 export type AutoAdjustMethodDraft = {
   usd: string;
   ils: string;
+  vatMode?: PaymentLineVatMode;
 };
 
 export type AutoAdjustDetailRow = {
@@ -71,11 +73,11 @@ function methodOf(line: AutoAdjustDraftSeed, currency: PaymentBalanceCurrency): 
 
 export function emptyAutoAdjustDrafts(): Record<AutoAdjustMethodKey, AutoAdjustMethodDraft> {
   return {
-    CASH: { usd: "", ils: "" },
-    BANK_TRANSFER: { usd: "", ils: "" },
-    CREDIT: { usd: "", ils: "" },
-    CHECK: { usd: "", ils: "" },
-    OTHER: { usd: "", ils: "" },
+    CASH: { usd: "", ils: "", vatMode: "EXEMPT" },
+    BANK_TRANSFER: { usd: "", ils: "", vatMode: "INCLUDING_VAT" },
+    CREDIT: { usd: "", ils: "", vatMode: "EXEMPT" },
+    CHECK: { usd: "", ils: "", vatMode: "EXEMPT" },
+    OTHER: { usd: "", ils: "", vatMode: "EXEMPT" },
   };
 }
 
@@ -98,15 +100,27 @@ export function seedAutoAdjustDraftsFromPaymentLines(
             ? roundMoney2(intent.amountNative * usdRate)
             : intent.amountNative;
       const prevIls = amountOf(drafts[key].ils);
-      drafts[key] = { usd: "", ils: String(roundMoney2(prevIls + ilsAmount)) };
+      drafts[key] = {
+        usd: "",
+        ils: String(roundMoney2(prevIls + ilsAmount)),
+        vatMode: intent.vatMode ?? drafts[key].vatMode,
+      };
       continue;
     }
     if (intent.currency === "ILS") {
       const prevIls = amountOf(drafts[key].ils);
-      drafts[key] = { ...drafts[key], ils: String(roundMoney2(prevIls + intent.amountNative)) };
+      drafts[key] = {
+        ...drafts[key],
+        ils: String(roundMoney2(prevIls + intent.amountNative)),
+        vatMode: intent.vatMode ?? drafts[key].vatMode,
+      };
     } else {
       const prevUsd = amountOf(drafts[key].usd);
-      drafts[key] = { ...drafts[key], usd: String(roundMoney2(prevUsd + intent.amountNative)) };
+      drafts[key] = {
+        ...drafts[key],
+        usd: String(roundMoney2(prevUsd + intent.amountNative)),
+        vatMode: intent.vatMode ?? drafts[key].vatMode,
+      };
     }
   }
   return drafts;
@@ -114,14 +128,30 @@ export function seedAutoAdjustDraftsFromPaymentLines(
 
 export function autoAdjustDraftsToIntents(
   drafts: Record<AutoAdjustMethodKey, AutoAdjustMethodDraft>,
-): Array<{ method: AutoAdjustMethodKey; currency: PaymentBalanceCurrency; amountNative: number }> {
+  lines?: AutoAdjustDraftSeed[],
+): Array<{
+  method: AutoAdjustMethodKey;
+  currency: PaymentBalanceCurrency;
+  amountNative: number;
+  vatMode: PaymentLineVatMode;
+}> {
+  const vatByMethod = new Map<AutoAdjustMethodKey, PaymentLineVatMode>();
+  for (const line of lines ?? []) {
+    const usdMethod = methodOf(line, "USD");
+    const ilsMethod = methodOf(line, "ILS");
+    for (const method of [usdMethod, ilsMethod]) {
+      if (!method || vatByMethod.has(method)) continue;
+      vatByMethod.set(method, effectivePaymentIntentVatMode(method, line.vatMode));
+    }
+  }
   return AUTO_ADJUST_METHOD_KEYS.flatMap((method) => {
     const draft = drafts[method];
+    const vatMode = vatByMethod.get(method) ?? effectivePaymentIntentVatMode(method, draft.vatMode);
     const rows = paymentMethodRequiresIlsOnly(method)
-      ? [{ method, currency: "ILS" as const, amountNative: amountOf(draft.ils) }]
+      ? [{ method, currency: "ILS" as const, amountNative: amountOf(draft.ils), vatMode }]
       : [
-          { method, currency: "USD" as const, amountNative: amountOf(draft.usd) },
-          { method, currency: "ILS" as const, amountNative: amountOf(draft.ils) },
+          { method, currency: "USD" as const, amountNative: amountOf(draft.usd), vatMode },
+          { method, currency: "ILS" as const, amountNative: amountOf(draft.ils), vatMode },
         ];
     return rows.filter((row) => row.amountNative > 0);
   });
@@ -153,7 +183,7 @@ export function buildAutoAdjustMethodTable(
         method,
         usd: usdMethod === method ? usd : 0,
         ils: ilsMethod === method ? ils : 0,
-        vatMode: line.vatMode === "BEFORE_VAT" || line.vatMode === "INCLUDING_VAT" ? line.vatMode : "EXEMPT",
+        vatMode: effectivePaymentIntentVatMode(method, line.vatMode),
         usdNote: String(line.usdNote ?? line.note ?? "").trim(),
         ilsNote: String(line.ilsNote ?? line.note ?? "").trim(),
         checks: [...(line.ilsChecks ?? []), ...(line.usdChecks ?? []), ...(line.checks ?? [])],
@@ -168,13 +198,16 @@ export function buildAutoAdjustMethodTable(
     const usd = amountOf(drafts[method].usd);
     const ils = amountOf(drafts[method].ils);
     if (!(usd > 0) && !(ils > 0)) return [];
+    const details = detailsByMethod.get(method) ?? [];
+    const vatModes = details.map((item) => item.vatMode);
+    const vatMode = vatModes.length > 0 && vatModes.every((mode) => mode === vatModes[0]) ? vatModes[0] : undefined;
     const usdDeduction =
       usd > 0
-        ? calculatePaymentIntentDeduction({ amountNative: usd, currency: "USD", exchangeRate: usdRate, method })
+        ? calculatePaymentIntentDeduction({ amountNative: usd, currency: "USD", exchangeRate: usdRate, method, vatMode })
         : null;
     const ilsDeduction =
       ils > 0
-        ? calculatePaymentIntentDeduction({ amountNative: ils, currency: "ILS", exchangeRate: usdRate, method })
+        ? calculatePaymentIntentDeduction({ amountNative: ils, currency: "ILS", exchangeRate: usdRate, method, vatMode })
         : null;
     const usdNet = usdDeduction?.amountUsd ?? (usd > 0 ? usd : 0);
     const ilsNet = ilsDeduction?.amountUsd;
@@ -187,7 +220,6 @@ export function buildAutoAdjustMethodTable(
           ? usdNet
           : ilsNet ?? null;
     const vatIls = ilsDeduction?.vatIls ?? 0;
-    const details = detailsByMethod.get(method) ?? [];
     return [
       {
         method,
@@ -223,7 +255,10 @@ export function summarizeAutoAdjustCapture(
     receivedIls = roundMoney2(receivedIls + amountOf(line.ilsAmount));
     paymentLines.push({
       id: `seed-${index}`,
-      vatMode: line.vatMode === "BEFORE_VAT" || line.vatMode === "INCLUDING_VAT" ? line.vatMode : "EXEMPT",
+      vatMode: effectivePaymentIntentVatMode(
+        String(line.paymentMethod ?? line.usdPaymentMethod ?? line.ilsPaymentMethod ?? "CASH"),
+        line.vatMode,
+      ),
       usdAmount: amountOf(line.usdAmount) || "",
       ilsAmount: amountOf(line.ilsAmount) || "",
       paymentMethod: String(line.paymentMethod ?? line.usdPaymentMethod ?? line.ilsPaymentMethod ?? "CASH"),

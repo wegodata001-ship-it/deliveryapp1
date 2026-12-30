@@ -2,14 +2,16 @@
  * השוואת תשלום מול חוב באותו מטבע לפני המרה.
  * ILS מול ILS, USD מול USD. המרה לדולר רק אחרי זיהוי העודף, לפי כללי הקליטה הקיימים.
  */
-import { paymentMethodBucketKey } from "@/lib/payment-breakdown-shared";
 import { roundMoney2 } from "@/lib/payment-intake";
-import { paymentMethodUsesCommissionCloaking } from "@/lib/payment-updated";
+import { type PaymentLineVatMode } from "@/lib/payment-updated";
 import {
   convertDebtUsdToIlsIncludingVat,
   convertUsdToIlsNet,
 } from "@/lib/usd-balance-ils-vat";
-import { calculatePaymentIntentDeduction } from "@/lib/payment-intent-vat";
+import {
+  calculatePaymentIntentDeduction,
+  effectivePaymentIntentVatMode,
+} from "@/lib/payment-intent-vat";
 import type { PaymentBalanceCurrency } from "@/lib/payment-method-captured-balances";
 
 const EPS = 0.02;
@@ -18,6 +20,7 @@ export type SameCurrencyIntent = {
   method: string;
   currency: PaymentBalanceCurrency;
   amountNative: number;
+  vatMode?: PaymentLineVatMode | null;
 };
 
 export type SameCurrencyOverpayment = {
@@ -32,13 +35,15 @@ export type SameCurrencyOverpayment = {
   surplusIls: number;
 };
 
-function ilsDebtForMethods(openDebtUsd: number, rate: number, methods: string[]): number | null {
-  if (!(rate > 0) || methods.length === 0) return null;
-  const cloaked = methods.map((method) =>
-    paymentMethodUsesCommissionCloaking(paymentMethodBucketKey(method)),
-  );
-  if (cloaked.every(Boolean)) return convertDebtUsdToIlsIncludingVat(openDebtUsd, rate);
-  if (cloaked.every((value) => !value)) return convertUsdToIlsNet(openDebtUsd, rate);
+function intentVatMode(intent: SameCurrencyIntent): PaymentLineVatMode {
+  return effectivePaymentIntentVatMode(intent.method, intent.vatMode);
+}
+
+function ilsDebtForIntents(openDebtUsd: number, rate: number, intents: SameCurrencyIntent[]): number | null {
+  if (!(rate > 0) || intents.length === 0) return null;
+  const includingVat = intents.map((intent) => intentVatMode(intent) === "INCLUDING_VAT");
+  if (includingVat.every(Boolean)) return convertDebtUsdToIlsIncludingVat(openDebtUsd, rate);
+  if (includingVat.every((value) => !value)) return convertUsdToIlsNet(openDebtUsd, rate);
   return null;
 }
 
@@ -48,16 +53,18 @@ function intentUsd(intent: SameCurrencyIntent, rate: number | null): number | nu
     currency: intent.currency,
     exchangeRate: rate,
     method: intent.method,
+    vatMode: intentVatMode(intent),
   });
   return deduction.amountUsd;
 }
 
-function ilsToUsd(surplusIls: number, method: string, rate: number): number {
+function ilsToUsd(surplusIls: number, intent: SameCurrencyIntent, rate: number): number {
   const deduction = calculatePaymentIntentDeduction({
     amountNative: surplusIls,
     currency: "ILS",
     exchangeRate: rate,
-    method,
+    method: intent.method,
+    vatMode: intentVatMode(intent),
   });
   return deduction.amountUsd ?? 0;
 }
@@ -96,20 +103,17 @@ export function detectSameCurrencyOverpayment(params: {
   const paymentIls = allIls
     ? roundMoney2(intents.reduce((sum, intent) => sum + roundMoney2(intent.amountNative), 0))
     : 0;
-  const debtIls =
-    allIls && rateN
-      ? ilsDebtForMethods(
-          openDebtUsd,
-          rateN,
-          intents.map((intent) => intent.method),
-        )
-      : null;
+  const debtIls = allIls && rateN ? ilsDebtForIntents(openDebtUsd, rateN, intents) : null;
 
   if (allIls && debtIls != null && rateN) {
     const surplusIls = roundMoney2(Math.max(0, paymentIls - debtIls));
     const hasOverpayment = paymentIls > debtIls + EPS;
-    const surplusMethod = intents[intents.length - 1]?.method ?? "CASH";
-    const overpaymentUsd = hasOverpayment ? ilsToUsd(surplusIls, surplusMethod, rateN) : 0;
+    const surplusIntent = intents[intents.length - 1] ?? {
+      method: "CASH",
+      currency: "ILS" as const,
+      amountNative: 0,
+    };
+    const overpaymentUsd = hasOverpayment ? ilsToUsd(surplusIls, surplusIntent, rateN) : 0;
     const closesDebtUsd = hasOverpayment
       ? openDebtUsd
       : roundMoney2(Math.min(openDebtUsd, totalPayUsd));

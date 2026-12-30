@@ -9,6 +9,7 @@ import {
   formatLedgerPaymentMethodAmount,
   ledgerPaymentExpandLines,
   ledgerPaymentMethodDisplayLines,
+  ledgerCaptureRunningPaymentUsd,
   ledgerPaymentMethodsSummary,
   shouldShowLedgerPaymentMethodSubrows,
   type LedgerPaymentBatchRow,
@@ -304,5 +305,48 @@ describe("buildLedgerPaymentDetail", () => {
     assert.ok(cashAmount.native.includes("300"));
     assert.ok(cashAmount.usdEquivalent?.includes("83.33"));
     assert.equal(cashAmount.rateLabel, "3.6000");
+  });
+
+  it("rebuilds original cancelled capture details for read-only display", () => {
+    const rows: LedgerPaymentBatchRow[] = [
+      batchRow({
+        id: "p-cancel",
+        paymentCode: "TR-P-000099",
+        status: "CANCELLED",
+        cancelledAt: new Date("2026-12-20T10:00:00"),
+        cancelReason: "טעות קליטה",
+        amountUsd: { toString: () => "200", toNumber: () => 200 } as never,
+        exchangeRate: { toString: () => "3.6", toNumber: () => 3.6 } as never,
+        usdPaymentMethod: "CASH",
+        paymentMethod: "CASH",
+        methodAllocations: [
+          { method: "CASH", currency: "USD", sourceAmount: 200, amountUsd: 200 },
+          { method: "BANK_TRANSFER", currency: "ILS", sourceAmount: 360, amountUsd: 100 },
+        ],
+      }),
+      batchRow({
+        id: "p-cancel-alloc",
+        paymentCode: null,
+        status: "CANCELLED",
+        orderId: "o1",
+        amountUsd: { toString: () => "250", toNumber: () => 250 } as never,
+        usdPaymentMethod: "CASH",
+        paymentMethod: "CASH",
+      }),
+    ];
+    const detail = buildLedgerPaymentDetail({
+      batchRows: rows,
+      orderNumberById: new Map([["o1", "TR-126-0004"]]),
+    });
+    assert.ok(detail);
+    assert.equal(detail.isCancelled, true);
+    assert.equal(detail.totalUsd, "300.00");
+    assert.equal(detail.exchangeRate, "3.6000");
+    assert.equal(detail.cancelledAtYmd, "2026-12-20");
+    assert.equal(detail.cancelReason, "טעות קליטה");
+    assert.equal(detail.orders[0]?.orderNumber, "TR-126-0004");
+    assert.equal(detail.orders[0]?.amountUsd, "250.00");
+    assert.equal(ledgerPaymentMethodsSummary(detail), "מזומן + העברה בנקאית");
+    assert.equal(ledgerCaptureRunningPaymentUsd(rows), 0);
   });
 });

@@ -26,23 +26,53 @@ export function LedgerPaymentDetailBlock({ detail, dateYmd, onOpenCommissionOrde
   const debtClosed = parseMoneyStringOrZero(detail.debtClosedUsd ?? "0");
   const creditSurplus = parseMoneyStringOrZero(detail.creditSurplusUsd ?? "0");
   const capturedOn = displayDate(dateYmd);
+  const cancelledOn = displayDate(detail.cancelledAtYmd ?? undefined);
+  const isCancelled = detail.isCancelled === true;
 
   return (
-    <div className="adm-ledger-payment-detail" dir="rtl">
+    <div
+      className={`adm-ledger-payment-detail${isCancelled ? " adm-ledger-payment-detail--cancelled" : ""}`}
+      dir="rtl"
+    >
+      {isCancelled ? (
+        <div className="adm-ledger-payment-detail-cancelled-banner" role="status">
+          <span className="adm-ledger-payment-detail-cancelled-badge">מבוטל</span>
+          <span>תשלום מבוטל — קריאה בלבד</span>
+        </div>
+      ) : null}
       <div className="adm-ledger-payment-detail-head">
         <div>
           <div className="adm-ledger-payment-detail-kicker">פרטי תשלום</div>
           <span className="adm-ledger-payment-detail-code" dir="ltr">
             {detail.paymentCode}
           </span>
+          {isCancelled ? (
+            <div className="adm-ledger-payment-detail-status">סטטוס: מבוטל</div>
+          ) : null}
         </div>
         {capturedOn ? (
           <div className="adm-ledger-payment-detail-captured">
-            <span>נקלט</span>
+            <span>תאריך ביצוע</span>
             <strong dir="ltr">{capturedOn}</strong>
           </div>
         ) : null}
       </div>
+      {isCancelled && (cancelledOn || detail.cancelReason) ? (
+        <div className="adm-ledger-payment-detail-cancel-meta">
+          {cancelledOn ? (
+            <div>
+              <span>תאריך ביטול</span>
+              <strong dir="ltr">{cancelledOn}</strong>
+            </div>
+          ) : null}
+          {detail.cancelReason ? (
+            <div>
+              <span>סיבת ביטול</span>
+              <strong>{detail.cancelReason}</strong>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <section className="adm-ledger-payment-detail-section">
         <h4 className="adm-ledger-payment-detail-section-title">פירוט אמצעי תשלום</h4>
@@ -72,7 +102,7 @@ export function LedgerPaymentDetailBlock({ detail, dateYmd, onOpenCommissionOrde
       </section>
 
       <div className="adm-ledger-payment-detail-total-row">
-        <span>סה״כ תשלום</span>
+        <span>{isCancelled ? "סכום מקורי" : "סה״כ תשלום"}</span>
         <strong dir="ltr">{formatLedgerPaymentTotalUsd(detail.totalUsd)}</strong>
       </div>
 

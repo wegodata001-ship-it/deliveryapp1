@@ -14,7 +14,7 @@ function sessionCanViewCustomerCard(session: { role: string; perms?: string[] })
 }
 
 function asFilter(value: string | null): CustomerLedgerQuickFilter {
-  return value === "payments" || value === "orders" ? value : "all";
+  return value === "payments" || value === "orders" || value === "cancelled" ? value : "all";
 }
 
 function asSort(value: string | null): CustomerLedgerDateSort {

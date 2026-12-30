@@ -6,6 +6,12 @@ import { OrdersListToolbar, type OrdersListToolbarProps } from "@/components/adm
 import { useRouter, useSearchParams } from "next/navigation";
 import { PaymentMethod } from "@prisma/client";
 import { OS } from "@/lib/order-status-slugs";
+import {
+  ORDER_OPERATION_COMPLETED_STATUS_ERROR,
+  canToggleOrderOperationCompleted,
+  isOrderOperationCompleted,
+} from "@/lib/order-completion-lock";
+import { applyPendingOrderCompletion } from "@/lib/order-completion-pending";
 import { useOrderStatusCatalog } from "@/components/admin/OrderStatusCatalogProvider";
 import { OrderStatusSelect } from "@/components/admin/OrderStatusSelect";
 import {
@@ -56,9 +62,15 @@ import {
   type OrderStatusKpiKey,
   type OrdersKpiFilterKey,
 } from "@/lib/orders-status-kpi-filter";
+import {
+  orderVisibleInOrdersListView,
+  ordersListExplicitlyRequestsCancelled,
+} from "@/lib/orders-list-cancelled-filter";
+import { readMultiParam } from "@/lib/orders-list-filter-params";
 import { adjustStatusSummaryForStatusChange } from "@/lib/orders-status-kpi-optimistic";
 import { OrderRowActionsMenu } from "@/components/admin/orders/OrderRowActionsMenu";
 import {
+  dispatchOrderCompletionChanged,
   dispatchOrdersListRefresh,
   WEGO_ORDERS_LIST_REFRESH_EVENT,
 } from "@/lib/orders-list-refresh-bus";
@@ -350,6 +362,7 @@ export function OrdersListShell({
   const [refreshLoading, setRefreshLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const recentLocalStatusRef = useRef(new Map<string, { status: string; isCompleted: boolean; at: number }>());
+  const recentLocalCompletedRef = useRef(new Map<string, { isCompleted: boolean; at: number }>());
   const [listErr, setListErr] = useState<string | null>(loadError);
   const [listStale, setListStale] = useState(false);
   const [loadFailedLive, setLoadFailedLive] = useState(loadFailed);
@@ -450,14 +463,27 @@ export function OrdersListShell({
     return m;
   }, [mergedPaymentLocationOptions]);
 
+  const explicitCancelledFilter = ordersListExplicitlyRequestsCancelled({
+    kpiKeys: activeKpiFilters,
+    statusValues: [
+      ...readMultiParam(
+        { status: searchParams.get("status") ?? undefined },
+        "status",
+      ),
+      ...(searchParams.get("ordersOpenOnly") === "1" ? [OS.OPEN] : []),
+      ...(searchParams.get("ordersReadyOnly") === "1" ? [OS.COMPLETED] : []),
+    ],
+  });
+
   const tableRows = useMemo(
     () =>
       rows.filter((o) => {
         if (completedFilter === "done" && !o.isCompleted) return false;
         if (completedFilter === "not_done" && o.isCompleted) return false;
+        if (!orderVisibleInOrdersListView(o.status, explicitCancelledFilter)) return false;
         return orderMatchesOrdersKpiFilters(o, activeKpiFilters);
       }),
-    [rows, activeKpiFilters, completedFilter],
+    [rows, activeKpiFilters, completedFilter, explicitCancelledFilter],
   );
 
   const statusKpiCards = useMemo(
@@ -537,15 +563,21 @@ export function OrdersListShell({
     const pending = recentLocalStatusRef.current;
     setRows((cur) => {
       const curById = new Map(cur.map((r) => [r.id, r]));
-      return orders.map((o) => {
+      const merged = orders.map((o) => {
         const local = pending.get(o.id);
         if (local && Date.now() - local.at < 15_000 && o.status !== local.status) {
           const prev = curById.get(o.id);
-          return prev ? { ...prev, ...o, status: local.status, isCompleted: local.isCompleted } : { ...o, status: local.status, isCompleted: local.isCompleted };
+          const next = prev
+            ? { ...prev, ...o, status: local.status }
+            : { ...o, status: local.status };
+          return recentLocalCompletedRef.current.has(o.id)
+            ? next
+            : { ...next, isCompleted: local.isCompleted };
         }
         if (local && o.status === local.status) pending.delete(o.id);
         return o;
       });
+      return applyPendingOrderCompletion(merged, recentLocalCompletedRef.current);
     });
     setStatusSummaryLive(statusSummary);
     setPaginationLive(pagination);
@@ -617,7 +649,7 @@ export function OrdersListShell({
           return;
         }
         const data = result.data;
-        setRows(data.orders);
+        setRows(applyPendingOrderCompletion(data.orders, recentLocalCompletedRef.current));
         setStatusSummaryLive(data.statusSummary);
         setPaginationLive(data.pagination);
         setResultSummaryLive(data.resultSummary);
@@ -659,9 +691,16 @@ export function OrdersListShell({
     return () => window.removeEventListener(WEGO_ORDERS_LIST_REFRESH_EVENT, onOrdersRefresh);
   }, [refreshList]);
 
+  const openOrderView = useCallback(
+    (orderId: string) => {
+      router.push(`/admin/orders/${orderId}`);
+    },
+    [router],
+  );
+
   const openOrderOverlay = useCallback(
     (orderId: string, row?: OrderListRow) => {
-      if (!canEditOrders) {
+      if (!canEditOrders || (row && isOrderOperationCompleted(row))) {
         router.push(`/admin/orders/${orderId}`);
         return;
       }
@@ -724,6 +763,16 @@ export function OrdersListShell({
     setStatusSummaryLive((summary) =>
       adjustStatusSummaryForStatusChange(summary, prevRow.status, next, orderTotalUsd),
     );
+    if (!explicitCancelledFilter && prevRow.status !== OS.CANCELLED && next === OS.CANCELLED) {
+      setPaginationLive((cur) => {
+        const totalCount = Math.max(0, cur.totalCount - 1);
+        return {
+          ...cur,
+          totalCount,
+          totalPages: Math.max(1, Math.ceil(totalCount / Math.max(1, cur.pageSize))),
+        };
+      });
+    }
     setStatusSummaryLive((summary) =>
       adjustOperationalCompletedSummary(summary, {
         wasCompleted: prevRow.isCompleted,
@@ -749,6 +798,16 @@ export function OrdersListShell({
       setStatusSummaryLive((summary) =>
         adjustStatusSummaryForStatusChange(summary, next, prevRow.status, orderTotalUsd),
       );
+      if (!explicitCancelledFilter && prevRow.status !== OS.CANCELLED && next === OS.CANCELLED) {
+        setPaginationLive((cur) => {
+          const totalCount = cur.totalCount + 1;
+          return {
+            ...cur,
+            totalCount,
+            totalPages: Math.max(1, Math.ceil(totalCount / Math.max(1, cur.pageSize))),
+          };
+        });
+      }
       setStatusSummaryLive((summary) =>
         adjustOperationalCompletedSummary(summary, {
           wasCompleted: nextIsCompleted,
@@ -795,19 +854,20 @@ export function OrdersListShell({
         totalMs,
       });
     }
-  }, [rows]);
+  }, [rows, explicitCancelledFilter]);
 
   const onRowCompletedChange = useCallback(
     async (orderId: string, next: boolean) => {
       const row = rows.find((r) => r.id === orderId);
       if (!row) return;
-      if (row.status !== OS.COMPLETED) {
-        setListErr("אפשר לסמן הושלם רק להזמנה בסטטוס בוצע");
+      if (!canToggleOrderOperationCompleted(row.status)) {
+        setListErr(ORDER_OPERATION_COMPLETED_STATUS_ERROR);
         return;
       }
       setListErr(null);
       const prevSnapshot = rows;
       const rowTotalUsd = parseNumeric(row.totalAmountUsd) ?? 0;
+      recentLocalCompletedRef.current.set(orderId, { isCompleted: next, at: Date.now() });
       setRows((cur) =>
         cur
           .map((r) => (r.id === orderId ? { ...r, isCompleted: next } : r))
@@ -828,6 +888,7 @@ export function OrdersListShell({
       const res = await updateOrderCompletedFlagAction(orderId, next);
       setBusyId(null);
       if (!res.ok) {
+        recentLocalCompletedRef.current.delete(orderId);
         setRows(prevSnapshot);
         setStatusSummaryLive((summary) =>
           adjustOperationalCompletedSummary(summary, {
@@ -838,7 +899,12 @@ export function OrdersListShell({
         );
         setListErr(res.error);
       } else {
-        showToast(next ? "ההזמנה סומנה כהושלמה" : "סימון הושלם בוטל");
+        recentLocalCompletedRef.current.set(orderId, { isCompleted: res.isCompleted, at: Date.now() });
+        setRows((cur) =>
+          cur.map((r) => (r.id === orderId ? { ...r, isCompleted: res.isCompleted } : r)),
+        );
+        showToast(res.isCompleted ? "ההזמנה סומנה כהושלמה" : "סימון הושלם בוטל");
+        dispatchOrderCompletionChanged({ orderId, isCompleted: res.isCompleted });
         dispatchOrdersListRefresh({ orderId });
       }
     },
@@ -1450,16 +1516,16 @@ export function OrdersListShell({
                         className={[
                           "adm-order-completed-check",
                           o.isCompleted ? "adm-order-completed-check--done" : "",
-                          !canEditOrders || busyId === o.id || !!o.quickStatusLocked || o.status !== OS.COMPLETED
+                          !canEditOrders || busyId === o.id || !!o.quickStatusLocked || !canToggleOrderOperationCompleted(o.status)
                             ? "adm-order-completed-check--disabled"
                             : "",
                         ]
                           .filter(Boolean)
                           .join(" ")}
-                        disabled={!canEditOrders || busyId === o.id || !!o.quickStatusLocked || o.status !== OS.COMPLETED}
+                        disabled={!canEditOrders || busyId === o.id || !!o.quickStatusLocked || !canToggleOrderOperationCompleted(o.status)}
                         aria-pressed={o.isCompleted}
                         aria-label={o.isCompleted ? "סמן כהזמנה לא הושלמה" : "סמן כהזמנה שהושלמה"}
-                        title={o.status !== OS.COMPLETED ? "אפשר לסמן הושלם רק להזמנה בסטטוס בוצע" : undefined}
+                        title={!canToggleOrderOperationCompleted(o.status) ? ORDER_OPERATION_COMPLETED_STATUS_ERROR : undefined}
                         onClick={() => void onRowCompletedChange(o.id, !o.isCompleted)}
                       >
                         <span aria-hidden>{o.isCompleted ? "☑" : "☐"}</span>
@@ -1472,7 +1538,7 @@ export function OrdersListShell({
                         className="adm-table-status-sel"
                         value={selVal}
                         includeCurrentValue
-                        disabled={!canEditOrders || !!o.quickStatusLocked}
+                        disabled={!canEditOrders || !!o.quickStatusLocked || isOrderOperationCompleted(o)}
                         aria-label="סטטוס הזמנה"
                         onChange={(v) => void onRowStatusChange(o.id, v)}
                       />
@@ -1481,7 +1547,7 @@ export function OrdersListShell({
                       <select
                         className="adm-pay-sel adm-pay-sel--neutral"
                         value={(o.paymentType as string | null) ?? ""}
-                        disabled={!canEditOrders || busyId === o.id || !!o.quickStatusLocked}
+                        disabled={!canEditOrders || busyId === o.id || !!o.quickStatusLocked || isOrderOperationCompleted(o)}
                         aria-label="צורת תשלום"
                         title={o.paymentFormTooltip ?? undefined}
                         onChange={(e) => void onRowPaymentMethodChange(o.id, e.target.value)}
@@ -1499,7 +1565,7 @@ export function OrdersListShell({
                         row={o}
                         canEditOrders={canEditOrders}
                         canReceivePayments={canReceivePayments}
-                        onView={(row) => openOrderOverlay(row.id, row)}
+                        onView={(row) => openOrderView(row.id)}
                         onEdit={(row) => openOrderOverlay(row.id, row)}
                         onPayment={openPaymentForOrder}
                       />
@@ -1563,13 +1629,13 @@ export function OrdersListShell({
                     className={[
                       "adm-order-completed-check",
                       o.isCompleted ? "adm-order-completed-check--done" : "",
-                      !canEditOrders || busyId === o.id || !!o.quickStatusLocked || o.status !== OS.COMPLETED
+                      !canEditOrders || busyId === o.id || !!o.quickStatusLocked || !canToggleOrderOperationCompleted(o.status)
                         ? "adm-order-completed-check--disabled"
                         : "",
                     ]
                       .filter(Boolean)
                       .join(" ")}
-                    disabled={!canEditOrders || busyId === o.id || !!o.quickStatusLocked || o.status !== OS.COMPLETED}
+                    disabled={!canEditOrders || busyId === o.id || !!o.quickStatusLocked || !canToggleOrderOperationCompleted(o.status)}
                     aria-pressed={o.isCompleted}
                     aria-label={o.isCompleted ? "סמן כהזמנה לא הושלמה" : "סמן כהזמנה שהושלמה"}
                     onClick={() => void onRowCompletedChange(o.id, !o.isCompleted)}
@@ -1582,7 +1648,7 @@ export function OrdersListShell({
                     className="adm-table-status-sel"
                     value={o.status?.trim() ? o.status : OS.OPEN}
                     includeCurrentValue
-                    disabled={!canEditOrders || !!o.quickStatusLocked}
+                    disabled={!canEditOrders || !!o.quickStatusLocked || isOrderOperationCompleted(o)}
                     aria-label="סטטוס הזמנה"
                     onChange={(v) => void onRowStatusChange(o.id, v)}
                   />
@@ -1590,7 +1656,7 @@ export function OrdersListShell({
                     row={o}
                     canEditOrders={canEditOrders}
                     canReceivePayments={canReceivePayments}
-                    onView={(row) => openOrderOverlay(row.id, row)}
+                    onView={(row) => openOrderView(row.id)}
                     onEdit={(row) => openOrderOverlay(row.id, row)}
                     onPayment={openPaymentForOrder}
                   />

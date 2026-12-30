@@ -30,7 +30,8 @@ import {
   type StampedTurkey,
 } from "@/lib/flow-control/simple-cash-flow-drill";
 import { roundMoney, turkeySettlementTone, type WeekFacts } from "@/lib/flow-control/simple-cash-flow";
-import { resolveOrderTotalUsd } from "@/lib/order-remaining-debt";
+import { orderActiveNetUsd } from "@/lib/debt-withdrawal-order";
+import { OS } from "@/lib/order-status-slugs";
 import { activePaidPaymentWhere } from "@/lib/payment-record-status-shared";
 import { prisma } from "@/lib/prisma";
 import { getAhWeekRange } from "@/lib/weeks/ah-week";
@@ -272,7 +273,10 @@ export async function loadSimpleCashFlowDrillAction(
     const [orderRows, paymentRows, expenseRows, flowRows, turkeyRows] = await Promise.all([
       needsOrders
         ? prisma.order.findMany({
-            where: mergeOrderWhere({ weekCode: { in: weeks }, deletedAt: null }, scope),
+            where: mergeOrderWhere(
+              { weekCode: { in: weeks }, deletedAt: null, status: { not: OS.CANCELLED } },
+              scope,
+            ),
             select: {
               id: true,
               orderNumber: true,
@@ -285,6 +289,7 @@ export async function loadSimpleCashFlowDrillAction(
               totalUsd: true,
               amountUsd: true,
               commissionUsd: true,
+              debtWithdrawalUsd: true,
               customerCodeSnapshot: true,
               customerNameSnapshot: true,
               customer: { select: { customerCode: true, displayName: true } },
@@ -354,7 +359,7 @@ export async function loadSimpleCashFlowDrillAction(
       orderNumber: order.orderNumber?.trim() || "—",
       customerCode: order.customerCodeSnapshot?.trim() || order.customer?.customerCode?.trim() || "—",
       customerName: order.customerNameSnapshot?.trim() || order.customer?.displayName?.trim() || "—",
-      amount: resolveOrderTotalUsd(order),
+      amount: orderActiveNetUsd(order),
       status: getOfficialOrderStatusDisplayLabel(order.status),
     }));
 

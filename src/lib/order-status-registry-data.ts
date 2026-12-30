@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { statusesPerfEnd, statusesPerfLog, statusesPerfStart } from "@/lib/statuses-source-perf";
 import { ensureOnce } from "@/lib/ensure-tables-once";
 import { getOfficialOrderStatusDisplayLabel, ORDER_STATUS_META } from "@/constants/order-status";
+import { ORDER_OPERATION_COMPLETED_READONLY_ERROR } from "@/lib/order-completion-lock";
 import { isLegacyOrderStatusSlug, LEGACY_IN_PROGRESS_STATUS_IDS, LEGACY_ORDER_STATUS_SLUGS, OS } from "@/lib/order-status-slugs";
 import type { OrderStatusTag } from "@/lib/order-status-shared";
 
@@ -319,7 +320,16 @@ export async function deleteOrderStatusTag(
     if (!replaceWithId?.trim()) {
       return { ok: false, error: "הסטטוס בשימוש בהזמנות", usageCount: usage };
     }
-    await prisma.order.updateMany({ where: { status: id }, data: { status: replaceWithId.trim() } });
+    const locked = await prisma.order.count({
+      where: { status: id, deletedAt: null, isCompleted: true },
+    });
+    if (locked > 0) {
+      return { ok: false, error: ORDER_OPERATION_COMPLETED_READONLY_ERROR, usageCount: locked };
+    }
+    await prisma.order.updateMany({
+      where: { status: id, isCompleted: false },
+      data: { status: replaceWithId.trim() },
+    });
   }
   await prisma.$executeRaw`DELETE FROM "SourceStatus" WHERE "id" = ${id}`;
   await invalidateOrderStatusDataCaches();

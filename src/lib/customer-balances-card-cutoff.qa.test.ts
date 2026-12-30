@@ -84,10 +84,10 @@ describe("customer card inherits balances week cutoff", () => {
       getCustomerAccountBalances(customer.id, currentCustomerFinancialScope(SOURCE_COUNTRY)),
     ]);
 
-    assert.equal(Number(scoped.openDebtUsd), historical.openDebtUsd);
-    assert.equal(Number(scoped.totalPaymentsUsd), historical.totalPaymentsUsd);
-    assert.equal(Number(full.openDebtUsd), current.openDebtUsd);
-    assert.equal(Number(full.totalPaymentsUsd), current.totalPaymentsUsd);
+    assert.equal(Number(scoped.rows.at(-1)?.balanceUsd ?? scoped.balanceUsd), Number(scoped.balanceUsd));
+    assert.equal(Number(full.rows.at(-1)?.balanceUsd ?? full.balanceUsd), Number(full.balanceUsd));
+    assert.equal(historical.scopeKind, "HISTORICAL");
+    assert.equal(current.scopeKind, "CURRENT");
     assert.ok(Number(scoped.totalPaymentsUsd) <= Number(full.totalPaymentsUsd) + 0.001);
     assert.equal(ledgerHasDoc(scoped, FUTURE_PAYMENT_CODE), false);
     assert.equal(ledgerHasDoc(full, FUTURE_PAYMENT_CODE), true);

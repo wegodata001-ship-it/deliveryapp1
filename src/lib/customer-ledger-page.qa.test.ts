@@ -107,6 +107,38 @@ describe("customer ledger pagination", () => {
     assert.equal(filtered.hasMore, false);
   });
 
+  it("keeps cancelled payments in the payments filter without changing running balances", () => {
+    const rows = [
+      row({
+        id: "p-active",
+        kind: "PAYMENT",
+        typeLabel: "תשלום",
+        paymentUsd: "4.00",
+        balanceUsd: "6.00",
+      }),
+      row({
+        id: "p-cancel",
+        kind: "PAYMENT",
+        typeLabel: "ביטול חשבונית באישור מנהל",
+        isPaymentCancelled: true,
+        paymentId: "p-cancel",
+        paymentUsd: "70.00",
+        balanceUsd: "6.00",
+      }),
+    ];
+    const filtered = pageCustomerLedgerPayload(payload(rows), {
+      quickFilter: "payments",
+      allRows: true,
+    });
+    assert.deepEqual(
+      filtered.rows.map((item) => item.id),
+      ["p-active", "p-cancel"],
+    );
+    assert.equal(filtered.rows[1]?.paymentUsd, "70.00");
+    assert.equal(filtered.rows[1]?.balanceUsd, "6.00");
+    assert.equal(filtered.totalPaymentsUsd, "0.00");
+  });
+
   it("scopes order audit queries to the selected customer orders", () => {
     const source = readFileSync(new URL("./customer-account-ledger.ts", import.meta.url), "utf8");
     assert.match(source, /entityId: \{ in: customerOrderIds \}/);

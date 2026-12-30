@@ -3,13 +3,12 @@
  *
  * globalWorkWeek = שבוע שנבחר בבית (שבוע הזמנות / דשבורד / יתרות לפי מסך).
  *
- * קליטת תשלום: שבוע הקליטה = globalWorkWeek (השבוע הנבחר).
- * מקור הזמנות בקליטה = אותו שבוע — ראו payment-intake-default-week /
+ * קליטת תשלום חדשה: שבוע הקליטה = prev(globalWorkWeek).
+ * מקור הזמנות בקליטה = שבוע הקליטה שנבחר במסך — ראו payment-intake-default-week /
  * payment-intake-week-context. אין לשנות את השבוע הגלובלי בעת כניסה לקליטה.
  * paymentDate אינו קובע שבוע קליטה.
  *
- * sourceWeekCode כאן נשאר prev(global) לתאימות יתרות/snapshot קיימים — לא משמש
- * כברירת מחדל לשבוע הקליטה.
+ * sourceWeekCode כאן נשאר prev(global) ליתרות/snapshot ולברירת מחדל של קליטה חדשה.
  */
 import {
   balancesSnapshotToYmd,

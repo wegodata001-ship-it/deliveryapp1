@@ -320,6 +320,14 @@ export function buildCustomerLedgerPdfHtml(params: {
         ${infoLine("שם:", meta.displayName || "—")}
         ${infoLine("קוד לקוח:", meta.customerCode || "—", { ltrValue: true })}
         ${infoLine("תאריך הפקה:", generatedAtLabel, { ltrValue: true })}
+        ${infoLine(
+          "חתך:",
+          meta.toYmd.trim()
+            ? meta.fromYmd.trim()
+              ? `${meta.fromYmd.trim()} — ${meta.toYmd.trim()}`
+              : `עד ${meta.toYmd.trim()}`
+            : "מצב נוכחי",
+        )}
         ${isManual ? infoLine("שורות שנבחרו:", String(selection.selectedCount), { ltrValue: true }) : ""}
       </div>
     </section>

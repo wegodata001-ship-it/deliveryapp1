@@ -199,7 +199,6 @@ export async function getCustomerBalancesReport(filters: CustomerBalancesReportF
   ]);
   const customerIds = customers.map((c) => c.id);
   const toYmd = filters.dateTo?.trim() || "";
-  const fromYmd = filters.dateFrom?.trim() || "";
   const looksUnbounded = !toYmd || (to && to.getFullYear() >= 2900);
   const [accountsByCustomer, sharedBalances] = await Promise.all([
     getCustomerAccountBalancesMany(
@@ -208,7 +207,6 @@ export async function getCustomerBalancesReport(filters: CustomerBalancesReportF
         ? currentCustomerFinancialScope(countryEnum)
         : historicalCustomerFinancialScope({
             cutoffYmd: toYmd,
-            fromYmd: fromYmd || null,
             sourceCountry: countryEnum,
           }),
     ),

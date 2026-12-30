@@ -55,6 +55,7 @@ import {
 } from "@/lib/capture-perf";
 import { CaptureSavePerf } from "@/lib/capture-save-perf";
 import { invalidateOrdersListDataCache } from "@/lib/orders-list-data";
+import { scheduleAfterOrderCaptureSave } from "@/lib/revalidate-after-order-save";
 import { breakdownIlsIncludingVat, computeFromUsdAmount } from "@/lib/financial-calc";
 import {
   ensureDefaultFinancialSettings,
@@ -128,6 +129,7 @@ import {
 import { normalizeCustomerPlaceInput } from "@/lib/customer-place";
 import { rememberCustomerPlace } from "@/lib/customer-place-catalog";
 import { canUserEditCompletedOrder } from "@/lib/order-edit-lock";
+import { orderOperationCompletedLockError } from "@/lib/order-completion-lock";
 import { ensureOrderCompletionColumnOnce } from "@/lib/order-completion";
 import { searchCustomersPrisma } from "@/lib/customer-search-prisma";
 import { writeOrderBreakdownInTx } from "@/lib/order-breakdown-write";
@@ -1212,7 +1214,7 @@ export async function getCustomerLedgerAction(params: {
   fromYmd?: string | null;
   toYmd?: string | null;
   sourceCountry?: string | null;
-  quickFilter?: "all" | "payments" | "orders";
+  quickFilter?: "all" | "payments" | "orders" | "cancelled";
   dateSort?: "new_old" | "old_new";
   offset?: number;
   limit?: number | null;
@@ -1401,6 +1403,8 @@ export async function captureOrderAction(form: {
   orderNumber?: string | null;
   /** שער דולר סופי לחישוב ₪ (עקיפת הגדרות גלובליות) */
   finalRateOverride?: string | null;
+  /** בעריכה: אם השער לא נערך, משאירים את שערי ההזמנה השמורים */
+  keepExistingOrderRates?: boolean;
   customerId: string;
   /** אופציונלי — ברירת מחדל מרשומת הלקוח */
   customerTypeSnapshot?: string | null;
@@ -1838,23 +1842,10 @@ async function captureOrderActionInner(
   }));
   capturePerfTimeEnd("capture.response");
   perf.logSummary({ mode: "create", orderId: order.id, orderNumber });
-  invalidateOrdersListDataCache();
-  void Promise.resolve().then(() => {
-    revalidatePath("/admin/orders");
+  scheduleAfterOrderCaptureSave({
+    customerId: customer.id,
+    sourceCountry: sourceCountryCreate,
   });
-  void (async () => {
-    try {
-      const { refreshCustomerBalanceSnapshotFromSsot, openDebtScopeForWorkCountry } = await import(
-        "@/lib/customer-open-debt"
-      );
-      await refreshCustomerBalanceSnapshotFromSsot(
-        customer.id,
-        openDebtScopeForWorkCountry(workCountryFromOrderSourceCountry(sourceCountryCreate)),
-      );
-    } catch {
-      /* snapshot best-effort */
-    }
-  })();
   return out;
 }
 
@@ -1880,6 +1871,7 @@ export type OrderWorkPanelPayload = {
   locationId: string | null;
   locationName: string | null;
   status: string;
+  isCompleted: boolean;
   usdRateUsed: string;
   commissionPercent: string;
   notes: string;
@@ -1929,6 +1921,7 @@ export async function getOrderForWorkPanelAction(orderId: string): Promise<Order
         customerCodeSnapshot: true,
         amountUsd: true,
         commissionUsd: true,
+        isCompleted: true,
         paymentMethod: true,
         paymentBreakdown: {
           select: { paymentMethod: true, amount: true, currency: true },
@@ -2033,7 +2026,7 @@ export async function getOrderForWorkPanelAction(orderId: string): Promise<Order
       customerCode: order.customer?.customerCode ?? order.customerCodeSnapshot ?? null,
       amountUsd: deal.toString(),
       feeUsd: com.toString(),
-      paymentMethod: order.paymentMethod ?? PM.BANK_TRANSFER,
+      paymentMethod: order.paymentMethod ?? "",
       paymentBreakdown: order.paymentBreakdown.map((b) => ({
         paymentMethod: b.paymentMethod,
         amount: b.amount.toString(),
@@ -2045,6 +2038,7 @@ export async function getOrderForWorkPanelAction(orderId: string): Promise<Order
         geo?.locationName ??
         (order.paymentPoint?.city ? `${order.paymentPoint.pointName} · ${order.paymentPoint.city}` : order.paymentPoint?.pointName ?? null),
       status: order.status,
+      isCompleted: Boolean(order.isCompleted),
       usdRateUsed: rateUsed.toFixed(4),
       commissionPercent: commissionPct.toFixed(2),
       notes: order.notes ?? "",
@@ -2159,9 +2153,12 @@ export async function updateOrderListStatusAction(
       debtWithdrawalUsd: true,
       editUnlockedForUserId: true,
       editUnlockedUntil: true,
+      isCompleted: true,
     },
   });
   if (!exists) return { ok: false, error: "הזמנה לא נמצאה" };
+  const completedLock = orderOperationCompletedLockError(exists);
+  if (completedLock) return { ok: false, error: completedLock };
 
   await clearExpiredOrderEditUnlockForOrder(id);
   const gate = await prisma.order.findFirst({
@@ -2310,10 +2307,13 @@ export async function updateOrderListStatusActionForApi(
       debtWithdrawalUsd: true,
       editUnlockedForUserId: true,
       editUnlockedUntil: true,
+      isCompleted: true,
     },
   });
   findOrderMs = Math.round(performance.now() - findT0);
   if (!exists) return { ok: false, error: "הזמנה לא נמצאה" };
+  const completedLock = orderOperationCompletedLockError(exists);
+  if (completedLock) return { ok: false, error: completedLock };
 
   const unlockExpired =
     exists.editUnlockedUntil != null && exists.editUnlockedUntil.getTime() < Date.now();
@@ -2449,9 +2449,11 @@ export async function updateOrderListPaymentMethodAction(
 
   const existing = await prisma.order.findFirst({
     where: { id, deletedAt: null },
-    select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true },
+    select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true, isCompleted: true },
   });
   if (!existing) return { ok: false, error: "הזמנה לא נמצאה" };
+  const completedLock = orderOperationCompletedLockError(existing);
+  if (completedLock) return { ok: false, error: completedLock };
   if (!canUserEditCompletedOrder(me, existing)) {
     return { ok: false, error: "הזמנה במצב ״בוצע״ או ״מבוטל״ נעולה — שינוי דורש אישור מנהל." };
   }
@@ -2489,6 +2491,7 @@ export async function applyIntakePaymentMethodSwapAction(params: {
       status: true,
       editUnlockedForUserId: true,
       editUnlockedUntil: true,
+      isCompleted: true,
       totalUsd: true,
       exchangeRate: true,
       snapshotFinalDollarRate: true,
@@ -2500,6 +2503,8 @@ export async function applyIntakePaymentMethodSwapAction(params: {
     },
   });
   if (!existing) return { ok: false, error: "הזמנה לא נמצאה" };
+  const completedLock = orderOperationCompletedLockError(existing);
+  if (completedLock) return { ok: false, error: completedLock };
   if (!canUserEditCompletedOrder(me, existing)) {
     return { ok: false, error: "הזמנה במצב ״בוצע״ או ״מבוטל״ נעולה — שינוי דורש אישור מנהל." };
   }
@@ -2572,9 +2577,11 @@ export async function updateOrderListPaymentMethodActionForApi(
 
   const existing = await prisma.order.findFirst({
     where: { id, deletedAt: null },
-    select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true },
+    select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true, isCompleted: true },
   });
   if (!existing) return { ok: false, error: "הזמנה לא נמצאה" };
+  const completedLock = orderOperationCompletedLockError(existing);
+  if (completedLock) return { ok: false, error: completedLock };
 
   // Same lock-gate behavior as the server action, but without extra refresh.
   const unlockExpired =
@@ -2611,9 +2618,11 @@ export async function updateOrderListPaymentLocationAction(
 
   const existing = await prisma.order.findFirst({
     where: { id, deletedAt: null },
-    select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true },
+    select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true, isCompleted: true },
   });
   if (!existing) return { ok: false, error: "הזמנה לא נמצאה" };
+  const completedLock = orderOperationCompletedLockError(existing);
+  if (completedLock) return { ok: false, error: completedLock };
 
   const trimmedLoc = (locationId ?? "").trim() || null;
   if (trimmedLoc) {
@@ -2660,6 +2669,7 @@ export async function updateOrderWorkPanelAction(form: {
   sourceCountry?: OrderCountryCode | string | null;
   draftNameAr?: string | null;
   draftNameEn?: string | null;
+  keepExistingOrderRates?: boolean;
 } & CaptureOrderFormExtras,
   applyOptions?: { orderEditRequestId?: string },
 ): Promise<CaptureState> {
@@ -2705,7 +2715,12 @@ async function updateOrderWorkPanelActionInner(
     return { ok: false, error: "יש לבחור לקוח" };
   }
 
-  if (!isCompositePaymentMethod(form.paymentMethod) && !PAYMENT_METHODS.has(form.paymentMethod)) {
+  const paymentMethodRaw = (form.paymentMethod ?? "").trim();
+  if (
+    paymentMethodRaw &&
+    !isCompositePaymentMethod(paymentMethodRaw) &&
+    !PAYMENT_METHODS.has(paymentMethodRaw)
+  ) {
     capturePerfTimeEnd("capture.validation");
     perf.validateInputMs = Date.now() - validationT0;
     return { ok: false, error: "אמצעי תשלום לא תקין" };
@@ -2725,7 +2740,8 @@ async function updateOrderWorkPanelActionInner(
 
   const ratesResultUp = await perf.time("exchangeRateMs", () => resolveCaptureRatesForSave(form));
   if (!ratesResultUp.ok) return { ok: false, error: ratesResultUp.error };
-  const ratesResolved = ratesResultUp.rates;
+  let ratesResolved = ratesResultUp.rates;
+  let skipRateAndIlsWrite = false;
 
   const countriesFromClient = parseEnabledCountriesFromForm(form.enabledCountries);
 
@@ -2740,8 +2756,22 @@ async function updateOrderWorkPanelActionInner(
             weekCode: true,
             sourceCountry: true,
             status: true,
+            isCompleted: true,
             editUnlockedForUserId: true,
             editUnlockedUntil: true,
+            amountUsd: true,
+            commissionUsd: true,
+            commissionPercent: true,
+            paymentMethod: true,
+            usdRateUsed: true,
+            snapshotFinalDollarRate: true,
+            snapshotBaseDollarRate: true,
+            snapshotDollarFee: true,
+            exchangeRate: true,
+            orderDate: true,
+            orderExecutionDate: true,
+            intakeDateTime: true,
+            createdAt: true,
           },
         }),
         prisma.payment.aggregate({
@@ -2763,6 +2793,8 @@ async function updateOrderWorkPanelActionInner(
     draftName: form.intakeLocationDraftName,
   });
   if (!existing) return { ok: false, error: "הזמנה לא נמצאה" };
+  const completedLock = orderOperationCompletedLockError(existing);
+  if (completedLock) return { ok: false, error: completedLock };
   if (!customerResolved) return { ok: false, error: "לקוח לא נמצא" };
   const customer = customerResolved.customer;
 
@@ -2785,6 +2817,18 @@ async function updateOrderWorkPanelActionInner(
   }
 
   const existingPaidUsd = paidAgg._sum.amountUsd ?? new Prisma.Decimal(0);
+  const paymentMethodForUpdate = paymentMethodRaw || (existing.paymentMethod ?? "").trim();
+  const existingFinalRate =
+    existing.usdRateUsed ?? existing.snapshotFinalDollarRate ?? existing.exchangeRate ?? null;
+  if (form.keepExistingOrderRates) {
+    if (existingFinalRate && existingFinalRate.gt(0)) {
+      ratesResolved = {
+        base: existing.snapshotBaseDollarRate ?? ratesResolved.base,
+        fee: existing.snapshotDollarFee ?? ratesResolved.fee,
+        final: existingFinalRate,
+      };
+    }
+  }
 
   // Apply Ar/En name drafts only if needed; merge with the customer fetch we already did.
   const namePatches = computeCustomerNamePatches(
@@ -2828,8 +2872,29 @@ async function updateOrderWorkPanelActionInner(
     }
   }
 
+  const existingAmount = existing.amountUsd ?? new Prisma.Decimal(0);
+  const existingCommissionPercent = existing.commissionPercent ?? new Prisma.Decimal(0);
+  if (deal.eq(existingAmount) && commissionPercentDec.eq(existingCommissionPercent)) {
+    commissionUsd = (existing.commissionUsd ?? commissionUsd).toDecimalPlaces(4, 4);
+  }
+  if (
+    form.keepExistingOrderRates &&
+    !(existingFinalRate && existingFinalRate.gt(0)) &&
+    deal.eq(existingAmount) &&
+    commissionUsd.eq((existing.commissionUsd ?? new Prisma.Decimal(0)).toDecimalPlaces(4, 4))
+  ) {
+    skipRateAndIlsWrite = true;
+  }
+
   const totalUsd = deal.add(commissionUsd).toDecimalPlaces(4, 4);
-  const bdResolved = resolveOrderBreakdownRows(form, totalUsd, final);
+  const skipBreakdownRewrite = !paymentMethodForUpdate;
+  const bdResolved: { ok: true; rows: ParsedBreakdownRow[] } | { ok: false; error: string } = skipBreakdownRewrite
+    ? { ok: true, rows: [] }
+    : resolveOrderBreakdownRows(
+        { ...form, paymentMethod: paymentMethodForUpdate },
+        totalUsd,
+        final.gt(0) ? final : existingFinalRate && existingFinalRate.gt(0) ? existingFinalRate : final,
+      );
   if (!bdResolved.ok) return bdResolved;
   const breakdownRows = bdResolved.rows;
   if (hasActualPaymentLinesInOrderCapture(form.paymentLines)) {
@@ -2850,7 +2915,32 @@ async function updateOrderWorkPanelActionInner(
   const commissionIlsGross = commissionUsd.mul(final).toDecimalPlaces(2, 4);
   const datesResolvedUp = resolveOrderCaptureDates(form);
   if (!datesResolvedUp.ok) return datesResolvedUp;
-  const { orderExecutionDate, intakeDateTime, orderDate, weekCode } = datesResolvedUp;
+  let { orderExecutionDate, orderDate, weekCode } = datesResolvedUp;
+  let intakeDateTime: Date | null = datesResolvedUp.intakeDateTime;
+  const existingOrderStamp = existing.orderDate ?? existing.orderExecutionDate;
+  if (existingOrderStamp && formatLocalYmd(existingOrderStamp) === formatLocalYmd(orderDate)) {
+    orderDate = existing.orderDate ?? existingOrderStamp;
+    orderExecutionDate = existing.orderExecutionDate ?? existingOrderStamp;
+  }
+  const intakeYmd = (form.intakeDateYmd ?? "").trim();
+  const intakeHm = (form.intakeTimeHm ?? form.orderTimeHm ?? "").trim();
+  if (existing.intakeDateTime) {
+    if (
+      formatLocalYmd(existing.intakeDateTime) === intakeYmd &&
+      formatLocalHm(existing.intakeDateTime) === intakeHm
+    ) {
+      intakeDateTime = existing.intakeDateTime;
+    }
+  } else {
+    const fallbackIntake = existing.createdAt ?? existingOrderStamp;
+    if (
+      fallbackIntake &&
+      formatLocalYmd(fallbackIntake) === intakeYmd &&
+      formatLocalHm(fallbackIntake) === intakeHm
+    ) {
+      intakeDateTime = null;
+    }
+  }
   const typeSnap = (form.customerTypeSnapshot?.trim() || customer.customerType || "רגיל").trim() || "רגיל";
 
   if (!resolvedUp.ok) return { ok: false, error: resolvedUp.error };
@@ -2930,24 +3020,29 @@ async function updateOrderWorkPanelActionInner(
           orderExecutionDate,
           intakeDateTime,
           status,
-          paymentMethod: form.paymentMethod,
+          ...(paymentMethodForUpdate ? { paymentMethod: paymentMethodForUpdate } : {}),
           paymentPointId: paymentPointIdUpdate,
           amountUsd: deal,
           commissionUsd,
           totalUsd,
-          exchangeRate: final,
           commissionPercent: commissionPercentDec,
-          vatRate,
-          amountWithoutVat: totals.totalIlsWithoutVat,
-          snapshotBaseDollarRate: totals.snapshotBaseDollarRate,
-          snapshotDollarFee: totals.snapshotDollarFee,
-          snapshotFinalDollarRate: totals.snapshotFinalDollarRate,
-          totalIlsWithVat: totals.totalIlsWithVat,
-          totalIlsWithoutVat: totals.totalIlsWithoutVat,
-          vatAmount: totals.vatAmount,
-          totalIls: totals.totalIlsWithVat,
-          amountIls: dealIlsGross,
-          commissionIls: commissionIlsGross,
+          ...(skipRateAndIlsWrite
+            ? {}
+            : {
+                exchangeRate: final,
+                usdRateUsed: final,
+                vatRate,
+                amountWithoutVat: totals.totalIlsWithoutVat,
+                snapshotBaseDollarRate: totals.snapshotBaseDollarRate,
+                snapshotDollarFee: totals.snapshotDollarFee,
+                snapshotFinalDollarRate: totals.snapshotFinalDollarRate,
+                totalIlsWithVat: totals.totalIlsWithVat,
+                totalIlsWithoutVat: totals.totalIlsWithoutVat,
+                vatAmount: totals.vatAmount,
+                totalIls: totals.totalIlsWithVat,
+                amountIls: dealIlsGross,
+                commissionIls: commissionIlsGross,
+              }),
           notes: form.notes?.trim() || null,
           locationId: resolvedUp.locationId ?? null,
         },
@@ -2955,12 +3050,13 @@ async function updateOrderWorkPanelActionInner(
       });
       perf.add("createOrderMs", Date.now() - tOrder);
 
-      // תשלום מורכב: כתיבה מחדש של החלוקה (composite=rows, אחרת ניקוי)
-      await writeOrderBreakdown(tx, existing.id, breakdownRows, {
-        userId: me.id,
-        intakeWeekCode: weekCode,
-        rateN: Number(final),
-      });
+      if (!skipBreakdownRewrite) {
+        await writeOrderBreakdown(tx, existing.id, breakdownRows, {
+          userId: me.id,
+          intakeWeekCode: weekCode,
+          rateN: Number(final),
+        });
+      }
     }),
   );
   capturePerfTimeEnd("capture.insertOrder");
@@ -3059,12 +3155,20 @@ async function updateOrderWorkPanelActionInner(
   const out: CaptureState = await perf.time("responseSerializationMs", async () => ({
     ok: true as const,
     orderNumber: existing.orderNumber ?? "",
+    saved: {
+      orderId: existing.id,
+      orderNumber: existing.orderNumber ?? "",
+      customerLabel: customer.displayName,
+      totalUsd: totalUsd.toFixed(2),
+      payments: [],
+    },
   }));
   capturePerfTimeEnd("capture.response");
   perf.logSummary({ mode: "update", orderId: existing.id, orderNumber: existing.orderNumber });
-  invalidateOrdersListDataCache();
-  revalidatePath("/admin/orders");
-  revalidatePath("/admin/balances");
+  scheduleAfterOrderCaptureSave({
+    customerId: customer.id,
+    sourceCountry: sourceCountryUpdate,
+  });
   return out;
 }
 

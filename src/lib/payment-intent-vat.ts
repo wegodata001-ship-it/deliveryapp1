@@ -1,6 +1,10 @@
 import type { PaymentBalanceCurrency } from "@/lib/payment-method-captured-balances";
 import { paymentMethodBucketKey } from "@/lib/payment-breakdown-shared";
-import { paymentMethodUsesCommissionCloaking } from "@/lib/payment-updated";
+import {
+  paymentMethodAllowsVatMode,
+  paymentMethodUsesCommissionCloaking,
+  type PaymentLineVatMode,
+} from "@/lib/payment-updated";
 
 export const PAYMENT_INTENT_ILS_VAT_RATE = 0.18;
 
@@ -20,6 +24,21 @@ export type PaymentIntentDeduction = {
   /** הסכום שמותר לקזז מחוב הלקוח */
   amountUsd: number | null;
 };
+
+/** מצב מע״מ האפקטיבי להתאמה: מזומן/אחר פטורים; אשראי/צ׳ק/העברה לפי בחירת השורה. */
+export function effectivePaymentIntentVatMode(
+  method: string | null | undefined,
+  vatMode?: PaymentLineVatMode | null,
+): PaymentLineVatMode {
+  const key = paymentMethodBucketKey(String(method ?? "").trim());
+  if (!paymentMethodAllowsVatMode(key) && !paymentMethodUsesCommissionCloaking(key)) {
+    return "EXEMPT";
+  }
+  if (vatMode === "BEFORE_VAT" || vatMode === "INCLUDING_VAT" || vatMode === "EXEMPT") {
+    return vatMode;
+  }
+  return paymentMethodUsesCommissionCloaking(key) ? "INCLUDING_VAT" : "EXEMPT";
+}
 
 /** מוציא 18% מע"מ מתוך מחיר ILS הכולל מע"מ: gross / 1.18. */
 export function extractIncludedVatIls(grossIlsRaw: number): {
@@ -45,6 +64,7 @@ export function calculatePaymentIntentDeduction(params: {
   currency: PaymentBalanceCurrency;
   exchangeRate?: number | null;
   method?: string | null;
+  vatMode?: PaymentLineVatMode | null;
 }): PaymentIntentDeduction {
   const currency: PaymentBalanceCurrency = params.currency === "ILS" ? "ILS" : "USD";
   const grossNative = roundMoney2(Math.max(0, Number(params.amountNative) || 0));
@@ -60,7 +80,12 @@ export function calculatePaymentIntentDeduction(params: {
   }
 
   const method = (params.method ?? "BANK_TRANSFER").trim() || "BANK_TRANSFER";
-  const cloakVat = paymentMethodUsesCommissionCloaking(paymentMethodBucketKey(method));
+  const cloakVat =
+    params.vatMode === "EXEMPT" || params.vatMode === "BEFORE_VAT"
+      ? false
+      : params.vatMode === "INCLUDING_VAT"
+        ? true
+        : paymentMethodUsesCommissionCloaking(paymentMethodBucketKey(method));
   const rate = Number(params.exchangeRate);
   if (!cloakVat) {
     return {

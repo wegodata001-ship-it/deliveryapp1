@@ -74,12 +74,12 @@ export function CustomerPaymentOverageModal({
         dir="rtl"
       >
         <h2 id="payment-overage-title" className="adm-mini-modal-title">
-          התקבל תשלום יתר
+          זוהה תשלום יתר
         </h2>
 
         <dl className="adm-payment-overage-stats">
           <div>
-            <dt>החוב הפתוח של הלקוח הוא</dt>
+            <dt>חוב לפני התשלום</dt>
             <dd dir="ltr">
               {formatUsdDisplay(preview.openDebtUsd)}
               <UsdBalanceIlsGrossText
@@ -90,7 +90,7 @@ export function CustomerPaymentOverageModal({
             </dd>
           </div>
           <div>
-            <dt>הוזן תשלום בסך</dt>
+            <dt>תשלום נוכחי</dt>
             <dd dir="ltr">{formatUsdDisplay(preview.paymentUsd)}</dd>
           </div>
           <div>
@@ -98,14 +98,13 @@ export function CustomerPaymentOverageModal({
             <dd dir="ltr">{formatUsdDisplay(closesDebtUsd)}</dd>
           </div>
           <div className="adm-payment-overage-stats--overpayment">
-            <dt>תשלום יתר</dt>
+            <dt>יתרת זכות חדשה</dt>
             <dd dir="ltr">{formatOverpaymentUsdSigned(surplusUsd)}</dd>
           </div>
         </dl>
 
         <p className="adm-payment-overage-lead">
-          התקבלו <strong dir="ltr">{formatOverpaymentUsdSigned(surplusUsd)}</strong> יותר מהחוב הפתוח.
-          מה לעשות עם ההפרש?
+          ממתין לאישור טיפול בתשלום יתר. עד האישור התשלום לא נשמר וסטטוס ההזמנה לא משתנה.
         </p>
 
         {!pendingDisposition ? (

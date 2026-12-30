@@ -64,7 +64,7 @@ describe("Post-save payment intake outcome", () => {
     assert.equal(o.needsSurplusDisposition, true);
   });
 
-  it("deferSurplusDisposition allows save without disposition", () => {
+  it("overpayment stays blocked until surplus disposition is approved", () => {
     const d = evaluatePaymentBusinessRules({
       plannedByMethod: [],
       enteredByMethod: [{ bucket: "CASH", label: "מזומן", enteredUsd: 60 }],
@@ -72,7 +72,8 @@ describe("Post-save payment intake outcome", () => {
       totalPaymentUsd: 60,
       deferSurplusDisposition: true,
     });
-    assert.equal(d.code, "READY");
+    assert.equal(d.code, "CHOOSE_SURPLUS_DISPOSITION");
+    assert.equal(d.ok, false);
     assert.equal(d.surplusUsd, 7.28);
   });
 });

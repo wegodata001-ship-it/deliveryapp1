@@ -1,20 +1,38 @@
 import type { CustomerLedgerPayload, CustomerLedgerRow } from "@/lib/customer-account-ledger";
+import { parseMoneyStringOrZero } from "@/lib/money-format";
 
-export type CustomerLedgerQuickFilter = "all" | "payments" | "orders";
+export type CustomerLedgerQuickFilter = "all" | "payments" | "orders" | "cancelled";
 export type CustomerLedgerDateSort = "new_old" | "old_new";
 
 /** ברירת מחדל בכל פתיחת כרטסת: ישן → חדש */
 export const DEFAULT_CUSTOMER_LEDGER_DATE_SORT: CustomerLedgerDateSort = "old_new";
 
-/** תשלום רגיל בלבד — ללא ביטולים ואיפוס יתרה */
+/** תשלום פעיל או מבוטל — בלי ביטול הזמנה, איפוס יתרה וסגירת עמלה */
 export function isLedgerDisplayPaymentRow(row: CustomerLedgerRow): boolean {
+  if (row.isOrderCancelled || row.isBalanceReset || row.kind === "BALANCE_RESET") return false;
+  if (row.isCommissionDebtClosure) return false;
+  if (row.isPaymentCancelled) return row.kind === "PAYMENT" && !!row.paymentId;
   return row.kind === "PAYMENT" && row.typeLabel === "תשלום";
+}
+
+/** סכום מקורי לתצוגת היסטוריה — תשלום מבוטל לא מוצג כאפס רק בגלל הביטול */
+export function ledgerRowOriginalPaymentUsd(row: CustomerLedgerRow): string {
+  if (row.isPaymentCancelled) {
+    const fromDetail = row.paymentDetail?.totalUsd?.trim() ?? "";
+    if (fromDetail && parseMoneyStringOrZero(fromDetail) > 0.005) return fromDetail;
+  }
+  return row.paymentUsd;
 }
 
 /** הזמנה רגילה או עדכון הזמנה — ללא משיכה מחוב, ביטולים ואיפוס */
 export function isLedgerDisplayOrderRow(row: CustomerLedgerRow): boolean {
   if (row.isOrderUpdated) return true;
   return row.kind === "ORDER" && row.typeLabel === "הזמנה";
+}
+
+/** תשלומים והזמנות שבוטלו — כולל תנועת הביטול בכרטסת */
+export function isLedgerDisplayCancelledRow(row: CustomerLedgerRow): boolean {
+  return row.isPaymentCancelled === true || row.isOrderCancelled === true;
 }
 
 export function filterLedgerRowsForDisplay(
@@ -24,6 +42,7 @@ export function filterLedgerRowsForDisplay(
   const safe = rows ?? [];
   if (filter === "all") return safe;
   if (filter === "payments") return safe.filter(isLedgerDisplayPaymentRow);
+  if (filter === "cancelled") return safe.filter(isLedgerDisplayCancelledRow);
   return safe.filter(isLedgerDisplayOrderRow);
 }
 

@@ -4,23 +4,36 @@ import {
   getAhWeekRange,
   getBusinessWeekClosingDate,
   normalizeAhWeekCode,
+  prevWeekCode,
 } from "@/lib/work-week";
 
 /**
- * ברירת מחדל לשבוע קליטת תשלום = שבוע העבודה הפעיל/הנבחר.
+ * ברירת מחדל לשבוע קליטת תשלום חדשה = השבוע הקודם לשבוע הגלובלי.
  *
- * selectedWorkWeek (בית / בורר הקליטה) = שבוע הקליטה = שבוע ההזמנות.
- * דוגמה: בית AH-141 → קליטה AH-141 → הזמנות AH-141
+ * דוגמאות: בית AH-155 → קליטה AH-154; בית AH-156 → קליטה AH-155.
+ * מעבר שנים נשען על prevWeekCode / getPrevAhWeek — בלי חישוב ידני.
  *
- * paymentDate לא קובע שבוע. לא nextWeek.
+ * paymentDate לא קובע שבוע. האתחול חל רק בפתיחת קליטה חדשה.
  */
 export function defaultPaymentIntakeWeekCode(fromHomeWeek: string = DEFAULT_WEEK_CODE): string {
-  return normalizeAhWeekCode(fromHomeWeek) ?? DEFAULT_WEEK_CODE;
+  const home = normalizeAhWeekCode(fromHomeWeek) ?? DEFAULT_WEEK_CODE;
+  return prevWeekCode(home) ?? home;
+}
+
+/**
+ * תאריך ביצוע קליטה חדשה נשאר שבת השבוע הקודם לשבוע הגלובלי.
+ * שינוי שבוע ברירת המחדל של הקליטה לא מזיז את תאריך הביצוע.
+ */
+export function defaultPaymentIntakeDateYmdForNewCapture(
+  fromHomeWeek: string = DEFAULT_WEEK_CODE,
+): string {
+  const home = normalizeAhWeekCode(fromHomeWeek) ?? DEFAULT_WEEK_CODE;
+  return defaultPaymentIntakeDateYmd(home);
 }
 
 /** תאריך ביצוע קליטה = שבת השבוע הפיננסי (הקודם לשבוע הקליטה במסך). לא תאריך היום. */
 export function defaultPaymentIntakeDateYmd(forWeekCode?: string): string {
-  const week = forWeekCode?.trim() || defaultPaymentIntakeWeekCode();
+  const week = forWeekCode?.trim() || DEFAULT_WEEK_CODE;
   const period = resolvePaymentIntakeAccountingPeriod(week);
   if (period) return period.businessDate;
   return getBusinessWeekClosingDate(week) || getAhWeekRange(DEFAULT_WEEK_CODE)?.to || "";

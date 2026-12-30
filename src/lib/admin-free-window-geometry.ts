@@ -40,8 +40,8 @@ export function maximizedAdminFreeWindowGeometry(viewport: ViewportSize): AdminF
   return {
     x: MARGIN,
     y: MARGIN,
-    w: Math.max(MIN_W, viewport.width - MARGIN * 2),
-    h: Math.max(MIN_H, viewport.height - MARGIN * 2),
+    w: Math.max(320, viewport.width - MARGIN * 2),
+    h: Math.max(280, viewport.height - MARGIN * 2),
     maximized: true,
   };
 }
@@ -67,11 +67,53 @@ export function clampAdminFreeWindowGeometry(
   };
 }
 
+export function commissionDetailsDefaultGeometry(viewport: ViewportSize): AdminFreeWindowGeometry {
+  if (viewport.width < 720) return maximizedAdminFreeWindowGeometry(viewport);
+  const maxW = Math.max(320, viewport.width - MARGIN * 2);
+  const maxH = Math.max(280, viewport.height - MARGIN * 2);
+  const w = Math.min(950, maxW);
+  const h = Math.min(Math.max(480, Math.round(viewport.height * 0.82)), maxH);
+  return clampAdminFreeWindowGeometry(
+    {
+      x: Math.round((viewport.width - w) / 2),
+      y: Math.round((viewport.height - h) / 2),
+      w,
+      h,
+      maximized: false,
+    },
+    viewport,
+  );
+}
+
+export function clampMinimizedAdminFreeWindowGeometry(
+  current: AdminFreeWindowGeometry,
+  viewport: ViewportSize,
+): AdminFreeWindowGeometry {
+  const h = 52;
+  const maxW = Math.max(280, viewport.width - MARGIN * 2);
+  const w = Math.min(Math.max(280, current.w), maxW);
+  const x = Math.min(viewport.width - MARGIN - w, Math.max(MARGIN, Math.round(finite(current.x, MARGIN))));
+  const y = Math.min(viewport.height - MARGIN - h, Math.max(MARGIN, Math.round(finite(current.y, MARGIN))));
+  return { x, y, w, h, maximized: false };
+}
+
+export function minimizedAdminFreeWindowGeometry(
+  current: AdminFreeWindowGeometry,
+  viewport: ViewportSize,
+): AdminFreeWindowGeometry {
+  const docked = clampMinimizedAdminFreeWindowGeometry(current, viewport);
+  return {
+    ...docked,
+    y: Math.max(MARGIN, viewport.height - MARGIN - docked.h),
+  };
+}
+
 export function readPreferredAdminFreeWindowGeometry(
   storageKey: string,
   viewport: ViewportSize,
+  fallbackGeometry?: AdminFreeWindowGeometry,
 ): AdminFreeWindowGeometry {
-  const fallback = defaultAdminFreeWindowGeometry(viewport);
+  const fallback = fallbackGeometry ?? defaultAdminFreeWindowGeometry(viewport);
   if (typeof window === "undefined") return fallback;
   try {
     const raw = window.localStorage.getItem(storageKey);

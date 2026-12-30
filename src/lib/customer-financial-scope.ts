@@ -54,6 +54,25 @@ export function currentCustomerFinancialScopeForWorkCountry(
   };
 }
 
+/**
+ * חתך קליטת תשלום: יתרות עד שבת השבוע שנבחר, כולל חוב קודם.
+ * תמיד HISTORICAL כשיש שבוע — גם אם השבוע הוא השבוע הנוכחי — כדי לא לכלול שבועות עתידיים.
+ */
+export function paymentIntakeWeekFinancialScope(input: {
+  selectedWeekCode: string | null | undefined;
+  sourceCountry?: OrderSourceCountry | null;
+}): CustomerFinancialScope {
+  const weekCode = normalizeAhWeekCode(input.selectedWeekCode ?? "");
+  const cutoffYmd = weekCode ? (getAhWeekRange(weekCode)?.to ?? "") : "";
+  if (!weekCode || !cutoffYmd) {
+    return currentCustomerFinancialScope(input.sourceCountry);
+  }
+  return historicalCustomerFinancialScope({
+    cutoffYmd,
+    sourceCountry: input.sourceCountry ?? null,
+  });
+}
+
 export function historicalCustomerFinancialScope(input: {
   cutoffYmd: string;
   fromYmd?: string | null;

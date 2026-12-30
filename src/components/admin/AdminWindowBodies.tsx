@@ -27,7 +27,7 @@ import {
   type CustomerLedgerRow,
 } from "@/app/admin/capture/actions";
 import { fetchCustomerLedgerClient } from "@/lib/customer-ledger-client";
-import { CUSTOMER_LEDGER_PAGE_SIZE } from "@/lib/customer-ledger-display";
+import { CUSTOMER_LEDGER_PAGE_SIZE, ledgerRowOriginalPaymentUsd } from "@/lib/customer-ledger-display";
 import {
   WEGO_CUSTOMER_CREATED_EVENT,
   type CustomerCreatedDetail,
@@ -774,7 +774,9 @@ export function CustomerCardWindowBody({
             ? "תשלומים"
             : ledgerQuickFilter === "orders"
               ? "הזמנות"
-              : "הכל",
+              : ledgerQuickFilter === "cancelled"
+                ? "מבוטלים"
+                : "הכל",
         sortLabel: ledgerSort === "old_new" ? "ישן → חדש" : "חדש → ישן",
       }
     : null;
@@ -1287,6 +1289,14 @@ export function CustomerCardWindowBody({
               >
                 הזמנות
               </button>
+              <button
+                type="button"
+                className={`adm-btn adm-btn--xs ${ledgerQuickFilter === "cancelled" ? "adm-btn--primary" : "adm-btn--ghost"}`}
+                aria-pressed={ledgerQuickFilter === "cancelled"}
+                onClick={() => setLedgerQuickFilter("cancelled")}
+              >
+                מבוטלים
+              </button>
             </div>
             {manualPdfMode ? (
               <div className="adm-ledger-manual-pdf-tools" role="group" aria-label="בחירת שורות ל-PDF">
@@ -1382,7 +1392,7 @@ export function CustomerCardWindowBody({
                         hasDetail ||
                         (r.kind !== "OPENING_BALANCE" && !!(r.orderId || r.paymentId));
                       const chargeNum = parseMoneyStringOrZero(r.chargeUsd);
-                      const paymentNum = parseMoneyStringOrZero(r.paymentUsd);
+                      const paymentNum = parseMoneyStringOrZero(ledgerRowOriginalPaymentUsd(r));
                       const isPayment = r.kind === "PAYMENT";
                       const isWithdrawal = !!r.isDebtWithdrawal;
                       const isCancelledPayment = !!r.isPaymentCancelled;
@@ -1468,6 +1478,9 @@ export function CustomerCardWindowBody({
                           <td>
                             <span className="adm-ledger-type-cell">
                               {r.typeLabel}
+                              {isCancelledPayment ? (
+                                <span className="adm-ws-cancelled-badge">מבוטל</span>
+                              ) : null}
                               {isSuperseded ? (
                                 <span className="adm-ledger-version-badge">גרסה קודמת</span>
                               ) : null}
@@ -1532,7 +1545,7 @@ export function CustomerCardWindowBody({
                             ) : isBalanceReset ? (
                               fmtUsd(r.paymentUsd)
                             ) : paymentNum > 0 ? (
-                              formatLedgerPaymentTotalUsd(r.paymentDetail?.totalUsd ?? r.paymentUsd)
+                              formatLedgerPaymentTotalUsd(ledgerRowOriginalPaymentUsd(r))
                             ) : (
                               "—"
                             )}
@@ -1649,6 +1662,8 @@ export function CustomerCardWindowBody({
         customerId={customerId}
         customerLabel={snap?.displayName || customerName || null}
         previewBalanceUsd={ledger ? Number(ledger.commissionBalanceUsd ?? 0) : null}
+        toYmd={toYmd || null}
+        country={effectiveLedgerCountry}
         onClose={() => setCommissionPopoverOpen(false)}
         onOpenOrderDetail={(orderId, orderNumber) => {
           setCommissionPopoverOpen(false);

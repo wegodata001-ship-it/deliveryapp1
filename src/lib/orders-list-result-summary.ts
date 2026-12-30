@@ -1,4 +1,4 @@
-import { isDebtWithdrawalOrderStatus } from "@/lib/debt-withdrawal-order";
+import { isDebtWithdrawalOrderStatus, orderDisplayUsdSigned } from "@/lib/debt-withdrawal-order";
 import { computeOrderLedgerView, roundOrderMoney2 } from "@/lib/order-remaining-debt";
 import {
   ORDERS_KPI_FILTER_KEYS,
@@ -14,6 +14,7 @@ export type OrdersResultSummaryMoneyRow = {
   amountUsd: unknown;
   commissionUsd: unknown;
   totalUsd: unknown;
+  debtWithdrawalUsd?: unknown;
   paidUsd: number;
   /** יתרה לגבייה אחרי משיכת חוב FIFO. אם חסר — total−paid. */
   collectibleRemainingUsd?: number | null;
@@ -57,8 +58,16 @@ export function moneyFromFilteredOrder(row: OrdersResultSummaryMoneyRow): {
   });
   if (dw) {
     return {
-      dealUsd: roundOrderMoney2(-Math.abs(dealRaw)),
-      totalUsd: roundOrderMoney2(-Math.abs(totalRaw)),
+      dealUsd: roundOrderMoney2(dealRaw < 0 ? dealRaw : -Math.abs(dealRaw)),
+      totalUsd: roundOrderMoney2(
+        orderDisplayUsdSigned({
+          status: row.status,
+          totalUsd: row.totalUsd,
+          amountUsd: row.amountUsd,
+          commissionUsd: row.commissionUsd,
+          debtWithdrawalUsd: row.debtWithdrawalUsd,
+        }),
+      ),
       balanceUsd: 0,
     };
   }

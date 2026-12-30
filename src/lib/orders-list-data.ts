@@ -30,6 +30,7 @@ import {
   loadCollectibleRemainingUsdByOrderId,
 } from "@/lib/orders-list-collectible-remaining";
 import { resolveCountryScope } from "@/lib/country-data-scope";
+import { orderDisplayUsdSigned } from "@/lib/debt-withdrawal-order";
 
 function fmtUsd2(n: unknown): string | null {
   if (n == null) return null;
@@ -126,6 +127,14 @@ type ResultSummaryLeanRow = {
   amountUsd: unknown;
   commissionUsd: unknown;
   totalUsd: unknown;
+  debtWithdrawalUsd: unknown;
+};
+type DebtWithdrawalKpiRow = {
+  status: string;
+  amountUsd: unknown;
+  commissionUsd: unknown;
+  totalUsd: unknown;
+  debtWithdrawalUsd: unknown;
 };
 type EditRequestsPayload = {
   pendingRows: { orderId: string; requestedByUserId: string }[];
@@ -330,20 +339,23 @@ export async function fetchOrdersListPageData(
         ? { AND: [where, { id: { in: [] } }] }
         : { AND: [where, { id: { in: paymentStatusIds } }] };
   const statsScopeParams = buildOrdersStatsScopeParams(sp);
-  const statsWhere = buildOrdersListWhereFromSearchParams(statsScopeParams);
-  const countryOptionsWhere = buildOrdersListWhereFromSearchParams({
-    ...statsScopeParams,
-    ordersCountry: undefined,
-  });
-  const fullCacheKey = `${stableSearchParamsKey(sp)}|kpiExactV1`;
-  const scopeCacheKey = `${ordersScopeCacheKey(sp)}|kpiExactV1`;
+  const statsWhere = buildOrdersListWhereFromSearchParams(statsScopeParams, { includeCancelled: true });
+  const countryOptionsWhere = buildOrdersListWhereFromSearchParams(
+    {
+      ...statsScopeParams,
+      ordersCountry: undefined,
+    },
+    { includeCancelled: true },
+  );
+  const fullCacheKey = `${stableSearchParamsKey(sp)}|kpiExactV2`;
+  const scopeCacheKey = `${ordersScopeCacheKey(sp)}|kpiExactV2`;
   const page = readPageParam(sp);
   const pageSize = ORDERS_LIST_PAGE_SIZE;
   const ordersPageCacheKey = `${fullCacheKey}|page=${page}|pageSize=${pageSize}|user=${me.id}|payStatus=${paymentStatusValues.join(",")}`;
   const countCacheKey = `${fullCacheKey}|count|payStatus=${paymentStatusValues.join(",")}`;
 
   const requestedSkip = (page - 1) * pageSize;
-  const [statusGroups, completedGroups, intakeLocationRows, totalCount, createdByOptions, countryFilterOptions, summaryLean, requestedRows] =
+  const [statusGroups, completedGroups, debtWithdrawalRows, intakeLocationRows, totalCount, createdByOptions, countryFilterOptions, summaryLean, requestedRows] =
     await withPerfTimer("orders.page.fetchOrders", () =>
       Promise.all([
         cachedTimed("ordersKpiStore", ordersKpiStore, scopeCacheKey, (ms) => (kpiMs += ms), async () =>
@@ -379,6 +391,16 @@ export async function fetchOrdersListPageData(
             })) as CompletedGroupRow[],
           { bypass: options.refreshStats },
         ),
+        prisma.order.findMany({
+          where: { AND: [statsWhere, { status: OS.DEBT_WITHDRAWAL }] },
+          select: {
+            status: true,
+            amountUsd: true,
+            commissionUsd: true,
+            totalUsd: true,
+            debtWithdrawalUsd: true,
+          },
+        }) as Promise<DebtWithdrawalKpiRow[]>,
         cachedTimed(
           "ordersStatsStore",
           ordersStatsStore,
@@ -418,7 +440,7 @@ export async function fetchOrdersListPageData(
         cachedTimed(
           "ordersResultSummaryLeanStore",
           ordersResultSummaryLeanStore,
-          `${countCacheKey}|summaryLean|v2`,
+          `${countCacheKey}|summaryLean|v3`,
           (ms) => (ordersQueryMs += ms),
           () =>
             prisma.order.findMany({
@@ -431,6 +453,7 @@ export async function fetchOrdersListPageData(
                 amountUsd: true,
                 commissionUsd: true,
                 totalUsd: true,
+                debtWithdrawalUsd: true,
               },
             }) as Promise<ResultSummaryLeanRow[]>,
         ),
@@ -615,13 +638,20 @@ export async function fetchOrdersListPageData(
   );
   const fmtUsdCompact = (n: number) =>
     n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  let allCount = 0;
   let allTotalUsd = 0;
   for (const g of statusGroups) {
+    if (g.status === OS.CANCELLED) continue;
+    allCount += g._count?._all ?? 0;
+    if (g.status === OS.DEBT_WITHDRAWAL) continue;
     allTotalUsd += Number(g._sum?.totalUsd ?? 0);
+  }
+  for (const row of debtWithdrawalRows) {
+    allTotalUsd += orderDisplayUsdSigned(row);
   }
   const statusSummary: OrdersStatusSummary = {
     all: {
-      count: totalCount.toLocaleString("he-IL"),
+      count: allCount.toLocaleString("he-IL"),
       totalUsd: fmtUsdCompact(allTotalUsd),
     },
     open: {
@@ -759,6 +789,7 @@ export async function fetchOrdersListPageData(
       amountUsd: r.amountUsd,
       commissionUsd: r.commissionUsd,
       totalUsd: r.totalUsd,
+      debtWithdrawalUsd: r.debtWithdrawalUsd,
       paidUsd: paidByOrder.get(r.id) ?? 0,
       collectibleRemainingUsd: collectibleRemainingByOrderId.get(r.id) ?? null,
     })),

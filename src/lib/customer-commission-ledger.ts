@@ -18,6 +18,12 @@ import {
 import { loadPaymentFxDifferenceMovements } from "@/lib/payment-fx-difference-load";
 import { FX_DIFFERENCE_TYPE_LABEL, fxDifferenceReason } from "@/lib/payment-fx-difference";
 import { requireExplicitCountryScope } from "@/lib/country-data-scope";
+import {
+  commissionCountryScope,
+  commissionFeeBusinessDateWhere,
+  commissionFeeCountryWhere,
+  feeBelongsToCancelledOrder,
+} from "@/lib/customer-commission-scope";
 
 export type {
   CommissionMovementType,
@@ -44,12 +50,15 @@ export async function getCustomerCommissionMovements(
   const cid = customerId.trim();
   if (!cid) return [];
   const dateFilter = commissionDateFilter(scope);
+  const country = commissionCountryScope(scope.sourceCountry);
 
   const [orders, fees] = await Promise.all([
     prisma.order.findMany({
       where: {
         customerId: cid,
         deletedAt: null,
+        sourceCountry: country.sourceCountry,
+        countryCode: country.workCountry,
         ...(dateFilter ? { orderDate: dateFilter } : {}),
       },
       orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
@@ -59,12 +68,16 @@ export async function getCustomerCommissionMovements(
         orderDate: true,
         commissionUsd: true,
         createdAt: true,
+        status: true,
       },
     }),
     prisma.paymentAdjustmentFee.findMany({
       where: {
         customerId: cid,
-        ...(dateFilter ? { createdAt: dateFilter } : {}),
+        AND: [
+          commissionFeeCountryWhere(country.sourceCountry),
+          commissionFeeBusinessDateWhere(scope),
+        ],
       },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: {
@@ -81,7 +94,7 @@ export async function getCustomerCommissionMovements(
         createdAt: true,
         createdById: true,
         createdBy: { select: { fullName: true } },
-        payment: { select: { paymentCode: true } },
+        payment: { select: { paymentCode: true, paymentDate: true } },
       },
     }),
   ]);
@@ -91,6 +104,7 @@ export async function getCustomerCommissionMovements(
     orders,
     fees: fees.map((f) => ({
       ...f,
+      createdAt: f.payment?.paymentDate ?? f.createdAt,
       reason: String(f.reason),
     })),
   });
@@ -124,12 +138,16 @@ export async function buildCustomerCommissionLedger(
   }
 
   const dateFilter = commissionDateFilter(scope);
+  const country = commissionCountryScope(scope.sourceCountry);
   const [movements, orders, fees] = await Promise.all([
-    getCustomerCommissionMovements(cid, scope),
+    getCustomerCommissionMovements(cid, { ...scope, sourceCountry: country.sourceCountry }),
     prisma.order.findMany({
       where: {
         customerId: cid,
         deletedAt: null,
+        status: { not: "CANCELLED" },
+        sourceCountry: country.sourceCountry,
+        countryCode: country.workCountry,
         ...(dateFilter ? { orderDate: dateFilter } : {}),
       },
       orderBy: [{ orderDate: "asc" }, { createdAt: "asc" }],
@@ -143,12 +161,16 @@ export async function buildCustomerCommissionLedger(
       where: {
         customerId: cid,
         status: { not: "CANCELLED" },
-        ...(dateFilter ? { createdAt: dateFilter } : {}),
+        AND: [
+          commissionFeeCountryWhere(country.sourceCountry),
+          commissionFeeBusinessDateWhere(scope),
+        ],
       },
       select: {
         orderId: true,
         amountUsd: true,
         userChoice: true,
+        order: { select: { status: true } },
       },
     }),
   ]);
@@ -159,7 +181,7 @@ export async function buildCustomerCommissionLedger(
     select: { countryCode: true },
   });
   const fxMovements = await loadPaymentFxDifferenceMovements({
-    scope: requireExplicitCountryScope(customer?.countryCode),
+    scope: requireExplicitCountryScope(country.workCountry ?? customer?.countryCode),
     customerId: cid,
   });
   const fxRows: CommissionMovementRow[] = fxMovements
@@ -207,6 +229,7 @@ export async function buildCustomerCommissionLedger(
   const feesByOrder = new Map<string, Array<{ amountUsd: number; userChoice: string | null }>>();
   for (const f of fees) {
     if (!f.orderId || isLegacyCommissionOrderMutationFee(f.userChoice)) continue;
+    if (feeBelongsToCancelledOrder(f.order?.status)) continue;
     const list = feesByOrder.get(f.orderId) ?? [];
     list.push({ amountUsd: Number(f.amountUsd ?? 0), userChoice: f.userChoice });
     feesByOrder.set(f.orderId, list);

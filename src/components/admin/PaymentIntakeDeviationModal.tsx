@@ -4,14 +4,11 @@ import { useState } from "react";
 import {
   formatIntakeUsdDisplay,
   type IntakeDeviationModalView,
-  type IntakeSaveDeviationRow,
-  intakeDeviationModalRows,
 } from "@/lib/cash-control-intake-breakdown";
 
 type Props = {
   open: boolean;
   view: IntakeDeviationModalView | null;
-  rateRows: IntakeSaveDeviationRow[];
   onClose: () => void;
   onEditOrder: () => void;
   onAutoFix?: () => void | Promise<void>;
@@ -26,7 +23,6 @@ function fmtIls(n: number): string {
 export function PaymentIntakeDeviationModal({
   open,
   view,
-  rateRows,
   onClose,
   onEditOrder,
   onAutoFix,
@@ -36,9 +32,6 @@ export function PaymentIntakeDeviationModal({
   const [howOpen, setHowOpen] = useState(false);
 
   if (!open || !view) return null;
-
-  const isRateOnly = view.mode === "rate";
-  const modalRows = intakeDeviationModalRows(rateRows);
 
   return (
     <div className="adm-cash-modal-backdrop" role="presentation" onClick={onClose}>
@@ -50,9 +43,7 @@ export function PaymentIntakeDeviationModal({
         aria-labelledby="intake-dev-title"
       >
         <div className="adm-cash-modal__head payment-intake-dev-modal__head">
-          <h3 id="intake-dev-title">
-            {isRateOnly ? "חריגת שער דולר" : "נדרש עדכון חלוקת אמצעי תשלום"}
-          </h3>
+          <h3 id="intake-dev-title">נדרש עדכון חלוקת אמצעי תשלום</h3>
           <p className="payment-intake-dev-modal__subtitle">{view.subtitle}</p>
         </div>
 
@@ -99,14 +90,14 @@ export function PaymentIntakeDeviationModal({
             </div>
           ) : null}
 
-          {!isRateOnly && view.headlineProblem ? (
+          {view.headlineProblem ? (
             <section className="payment-intake-dev-modal__problem">
               <h4>⚠️ מה לא תואם?</h4>
               <p>{view.headlineProblem}</p>
             </section>
           ) : null}
 
-          {!isRateOnly && view.primaryBlocking ? (
+          {view.primaryBlocking ? (
             <section className="payment-intake-dev-modal__fix-card">
               <h4>⚠️ מה צריך לתקן?</h4>
               <p className="payment-intake-dev-modal__fix-method">{view.primaryBlocking.methodLabel}</p>
@@ -127,7 +118,7 @@ export function PaymentIntakeDeviationModal({
             </section>
           ) : null}
 
-          {!isRateOnly && view.methodCards.length > 0 ? (
+          {view.methodCards.length > 0 ? (
             <div className="payment-intake-dev-modal__methods">
               {view.methodCards.map((card) => (
                 <article
@@ -160,20 +151,6 @@ export function PaymentIntakeDeviationModal({
             </div>
           ) : null}
 
-          {isRateOnly && modalRows.length > 0 ? (
-            <div className="payment-intake-dev-modal__rate-list">
-              {modalRows.map((row) => (
-                <div key={row.id} className="payment-intake-dev-modal__rate-row">
-                  <span>{row.typeLabel}</span>
-                  <span dir="ltr">
-                    {row.plannedDisplay} → {row.receivedDisplay}
-                  </span>
-                  <strong dir="ltr">{row.diffDisplay}</strong>
-                </div>
-              ))}
-            </div>
-          ) : null}
-
           {view.autoFix && onAutoFix ? (
             <section className="payment-intake-dev-modal__autofix">
               <h4>זיהינו שהסכום זהה</h4>
@@ -194,16 +171,14 @@ export function PaymentIntakeDeviationModal({
             </section>
           ) : null}
 
-          {!isRateOnly ? (
-            <details
-              className="payment-intake-dev-modal__how"
-              open={howOpen}
-              onToggle={(e) => setHowOpen((e.target as HTMLDetailsElement).open)}
-            >
-              <summary>? איך החישוב עובד</summary>
-              <p>כל אמצעי תשלום נבדק בנפרד מול מה שהוגדר בהזמנה. יתרת ההזמנה הכוללת מחושבת בדולר בלבד.</p>
-            </details>
-          ) : null}
+          <details
+            className="payment-intake-dev-modal__how"
+            open={howOpen}
+            onToggle={(e) => setHowOpen((e.target as HTMLDetailsElement).open)}
+          >
+            <summary>? איך החישוב עובד</summary>
+            <p>כל אמצעי תשלום נבדק בנפרד מול מה שהוגדר בהזמנה. יתרת ההזמנה הכוללת מחושבת בדולר בלבד.</p>
+          </details>
 
           {showEmployeeHint ? (
             <p className="payment-intake-dev-modal__employee-hint">

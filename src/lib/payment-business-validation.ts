@@ -6,7 +6,7 @@ import {
   type PlannedBucketUsd,
 } from "@/lib/payment-breakdown-shared";
 import { roundMoney2 } from "@/lib/payment-intake";
-import { computePaymentOverpayment } from "@/lib/payment-overpayment";
+import { computePaymentOverpayment, paymentOverpaymentApprovalMessage } from "@/lib/payment-overpayment";
 
 export const PAYMENT_BUSINESS_EPS = 0.02;
 
@@ -92,7 +92,7 @@ export type PaymentBusinessValidationInput = {
    */
   deferShortageResolution?: boolean;
   /**
-   * save-first לעודף: התשלום נשמר, טיפול ביתרה נדחה לחלון שלאחר השמירה.
+   * נשמר לתאימות קלט בלבד. עודף מעל חוב פתוח אינו נשמר לפני בחירת טיפול.
    */
   deferSurplusDisposition?: boolean;
   surplusDisposition?: "credit" | "commission" | "forfeit" | null;
@@ -358,14 +358,10 @@ export function evaluatePaymentBusinessRules(
     );
   }
 
-  if (
-    overpayment.hasOverpayment &&
-    !input.surplusDisposition &&
-    !input.deferSurplusDisposition
-  ) {
+  if (overpayment.hasOverpayment && !input.surplusDisposition) {
     return result(
       "CHOOSE_SURPLUS_DISPOSITION",
-      `קיים עודף של $${surplusUsd.toFixed(2)}. יש לבחור: יתרת זכות ללקוח או העברה לעמלות.`,
+      paymentOverpaymentApprovalMessage(surplusUsd),
       { creditAppliedUsd, commissionAppliedUsd, shortageUsd, surplusUsd },
     );
   }

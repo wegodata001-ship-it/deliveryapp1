@@ -433,7 +433,7 @@ export function PaymentsWorkspacePanel({
             payments.map((p) => (
               <tr
                 key={p.id}
-                className="adm-ws-row-click"
+                className={`adm-ws-row-click${p.isCancelled ? " adm-ws-row--payment-cancelled" : ""}`}
                 tabIndex={0}
                 role="button"
                 onClick={() => onOpenPayment(p.id)}
@@ -454,6 +454,9 @@ export function PaymentsWorkspacePanel({
                 ) : null}
                 <td dir="ltr" className="adm-ws-td-code">
                   {p.paymentCode}
+                  {p.isCancelled ? (
+                    <span className="adm-ws-cancelled-badge">מבוטל</span>
+                  ) : null}
                 </td>
                 <td dir="ltr" className="adm-ws-td-date">
                   {p.dateYmd}

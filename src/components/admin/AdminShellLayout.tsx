@@ -38,6 +38,12 @@ export async function AdminShellLayout({ mode, children }: Props) {
     try {
       await logAdminLoadDiagnostics("AdminShellLayout.start");
 
+      void import("@/lib/week-open-order-auto-cancel")
+        .then(({ ensureWeekOpenOrderAutoCancel }) => ensureWeekOpenOrderAutoCancel())
+        .catch((err) => {
+          console.error("[week-open-order-auto-cancel] admin layout failed", err);
+        });
+
       await adminLayoutPerfRun("layout.counts", async () => {
         adminLayoutPerfLog("layout.counts skipped — no global table counts on shell");
       });

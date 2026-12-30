@@ -135,6 +135,7 @@ describe("Payment intake FX detail display", () => {
     assert.equal(modal.includes("PaymentIntakeCorrectionPopup"), true);
     assert.equal(modal.includes("<PaymentIntakeCorrectionBanner"), false);
     assert.equal(modal.includes("payment-intake-correction-banner"), false);
-    assert.equal(modal.includes('row.rowTone !== "rate"'), true);
+    assert.equal(modal.includes("התאמת שער דולר"), false);
+    assert.equal(modal.includes("PaymentRateReconciliationModal"), false);
   });
 });
