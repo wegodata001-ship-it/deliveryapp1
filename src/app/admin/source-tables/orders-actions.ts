@@ -17,6 +17,7 @@ import { workEnvironmentLabelHe, type WorkCountryCode } from "@/lib/work-country
 import { isValidOrderStatusId, resolveOrderStatusFromDisplayText } from "@/lib/order-status-registry";
 import { OS } from "@/lib/order-status-slugs";
 import { executeOrderCancellation } from "@/lib/order-cancellation";
+import { applyHistoricalOpenStatusOnExistingOrder } from "@/lib/historical-week-order-status-server";
 import { prisma } from "@/lib/prisma";
 
 async function ensureOrdersTableAccess() {
@@ -79,6 +80,8 @@ export async function updateOrderStatusSourceAction(
       editUnlockedForUserId: true,
       editUnlockedUntil: true,
       isCompleted: true,
+      weekCode: true,
+      orderDate: true,
     },
   });
   if (!orderRow) return { ok: false, error: "הזמנה לא נמצאה" };
@@ -87,6 +90,21 @@ export async function updateOrderStatusSourceAction(
   if (!isAdminUser(me)) {
     return { ok: false, error: "עדכון הזמנה דורש אישור מנהל. פתחו את ההזמנה ושלחו בקשת עדכון." };
   }
+  const historicalOpen = await applyHistoricalOpenStatusOnExistingOrder({
+    orderId: oid,
+    nextStatus: status,
+    currentStatus: orderRow.status,
+    weekCode: orderRow.weekCode,
+    orderDate: orderRow.orderDate,
+    actor: { userId: me.id, fullName: me.fullName },
+  });
+  if (historicalOpen.action === "deleted") {
+    revalidatePath("/admin/orders");
+    revalidatePath("/admin/balances");
+    revalidatePath("/admin/source-tables/orders");
+    return { ok: true };
+  }
+  if (historicalOpen.action === "blocked") return { ok: false, error: historicalOpen.error };
   if (status === OS.CANCELLED) {
     if (orderRow.status === OS.CANCELLED) {
       return { ok: false, error: "ההזמנה כבר מבוטלת" };

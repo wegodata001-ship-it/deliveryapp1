@@ -73,6 +73,10 @@ import {
   parseLocalDateTime,
 } from "@/lib/work-week";
 import { deriveAhWeekCodeFromOrderDateYmd } from "@/lib/weeks/order-week-dates";
+import {
+  applyHistoricalOpenStatusOnExistingOrder,
+  rejectNewHistoricalOpenOrder,
+} from "@/lib/historical-week-order-status-server";
 import { isValidYmd } from "@/lib/weeks/ah-week";
 import { orderNumberMatchesWeekFormat } from "@/lib/order-number";
 import {
@@ -255,6 +259,31 @@ const PAYMENT_METHODS = {
     return getActivePaymentMethodIdsSync().has(id);
   },
 };
+
+async function resolveExistingOrderLocationName(order: {
+  id: string;
+  locationId?: string | null;
+  paymentPointId?: string | null;
+  paymentPoint?: { pointName: string | null; city: string | null } | null;
+}): Promise<string | null> {
+  if (!order.locationId && !order.paymentPointId) return null;
+  const geoRows = order.locationId
+    ? await prisma.$queryRaw<Array<{ locationName: string | null }>>`
+        SELECT COALESCE(il."name", ol."name") AS "locationName"
+        FROM "Order" o
+        LEFT JOIN "IntakeLocation" il ON il."id" = o."locationId"
+        LEFT JOIN "OrderLocations" ol ON ol."id" = o."locationId"
+        WHERE o."id" = ${order.id}
+        LIMIT 1
+      `
+    : [];
+  const geoName = geoRows[0]?.locationName?.trim() || null;
+  if (geoName) return geoName;
+  const pointName = order.paymentPoint?.pointName?.trim() || null;
+  if (!pointName) return null;
+  const city = order.paymentPoint?.city?.trim();
+  return city ? `${pointName} · ${city}` : pointName;
+}
 
 async function loadCustomerForCapture(
   customerId: string,
@@ -1031,6 +1060,8 @@ export async function createMinimalOrderAction(form: {
 
   const orderDate = parseLocalDateTime(form.orderDateYmd, form.orderTimeHm || "00:00");
   const weekCode = getWeekCodeForLocalDate(orderDate);
+  const historicalOpenReject = rejectNewHistoricalOpenOrder({ status: OS.OPEN, orderWeekCode: weekCode });
+  if (historicalOpenReject) return historicalOpenReject;
   const workCountry = normalizeWorkCountryCode(String(customer.countryCode));
   if (!workCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
   const sourceCountry = orderSourceCountryFromWorkCountry(workCountry);
@@ -1580,6 +1611,8 @@ async function captureOrderActionInner(
   const datesResolved = resolveOrderCaptureDates(form);
   if (!datesResolved.ok) return datesResolved;
   const { orderExecutionDate, intakeDateTime, orderDate, weekCode } = datesResolved;
+  const historicalOpenReject = rejectNewHistoricalOpenOrder({ status, orderWeekCode: weekCode });
+  if (historicalOpenReject) return historicalOpenReject;
   const typeSnap = (form.customerTypeSnapshot?.trim() || "").trim();
 
   let requestedOldOrderNumber = "";
@@ -2180,11 +2213,30 @@ export async function updateOrderListStatusAction(
       editUnlockedForUserId: true,
       editUnlockedUntil: true,
       isCompleted: true,
+      weekCode: true,
+      orderDate: true,
     },
   });
   if (!exists) return { ok: false, error: "הזמנה לא נמצאה" };
   const editDenied = orderEditDeniedReason(me, exists);
   if (editDenied) return { ok: false, error: editDenied };
+
+  const historicalOpen = await applyHistoricalOpenStatusOnExistingOrder({
+    orderId: id,
+    nextStatus: status,
+    currentStatus: exists.status,
+    weekCode: exists.weekCode,
+    orderDate: exists.orderDate,
+    actor: { userId: me.id, fullName: me.fullName },
+  });
+  if (historicalOpen.action === "deleted") {
+    invalidateOrdersListDataCache();
+    revalidatePath("/admin");
+    revalidatePath("/admin/orders");
+    revalidatePath("/admin/balances");
+    return { ok: true };
+  }
+  if (historicalOpen.action === "blocked") return { ok: false, error: historicalOpen.error };
 
   await clearExpiredOrderEditUnlockForOrder(id);
   const gate = await prisma.order.findFirst({
@@ -2333,6 +2385,8 @@ export async function updateOrderListStatusActionForApi(
       editUnlockedForUserId: true,
       editUnlockedUntil: true,
       isCompleted: true,
+      weekCode: true,
+      orderDate: true,
     },
   });
   findOrderMs = Math.round(performance.now() - findT0);
@@ -2352,6 +2406,17 @@ export async function updateOrderListStatusActionForApi(
   if (unlockExpired) {
     void clearExpiredOrderEditUnlockForOrder(id).catch(() => {});
   }
+
+  const historicalOpen = await applyHistoricalOpenStatusOnExistingOrder({
+    orderId: id,
+    nextStatus: status,
+    currentStatus: exists.status,
+    weekCode: exists.weekCode,
+    orderDate: exists.orderDate,
+    actor: { userId: me.id, fullName: me.fullName },
+  });
+  if (historicalOpen.action === "deleted") return { ok: true };
+  if (historicalOpen.action === "blocked") return { ok: false, error: historicalOpen.error };
 
   const updateT0 = performance.now();
   await ensureOrderCompletionColumnOnce();
@@ -2785,6 +2850,14 @@ async function updateOrderWorkPanelActionInner(
             orderExecutionDate: true,
             intakeDateTime: true,
             createdAt: true,
+            notes: true,
+            locationId: true,
+            paymentPointId: true,
+            paymentPoint: { select: { pointName: true, city: true } },
+            paymentBreakdown: {
+              select: { paymentMethod: true, amount: true, currency: true },
+              orderBy: { createdAt: "asc" },
+            },
           },
         }),
         prisma.payment.aggregate({
@@ -2988,13 +3061,50 @@ async function updateOrderWorkPanelActionInner(
   }
 
   if (options?.dryRun) {
+    const historicalOpenDry = await applyHistoricalOpenStatusOnExistingOrder({
+      orderId: existing.id,
+      nextStatus: status,
+      currentStatus: existing.status,
+      weekCode,
+      orderDate,
+      actor: { userId: me.id, fullName: me.fullName },
+      dryRun: true,
+    });
+    if (historicalOpenDry.action === "blocked") return { ok: false, error: historicalOpenDry.error };
     return { ok: true, orderNumber: existing.orderNumber ?? "" };
   }
 
-  const beforePanel = await getOrderForWorkPanelAction(existing.id);
-  const beforeSnapshot = beforePanel ? snapshotFromWorkPanel(beforePanel) : null;
+  const existingLocationName = await resolveExistingOrderLocationName(existing);
+  const existingRate =
+    existing.usdRateUsed ?? existing.snapshotFinalDollarRate ?? existing.exchangeRate ?? null;
+  const existingOrderStampForSnap = existing.orderDate ?? existing.orderExecutionDate ?? existing.createdAt ?? new Date();
+  const existingIntakeStamp = existing.intakeDateTime ?? existing.createdAt ?? existingOrderStampForSnap;
+  const beforeSnapshot = snapshotFromWorkPanel({
+    customerLabel: customer.displayName,
+    customerCode: customer.customerCode,
+    amountUsd: (existing.amountUsd ?? new Prisma.Decimal(0)).toString(),
+    feeUsd: (existing.commissionUsd ?? new Prisma.Decimal(0)).toString(),
+    commissionPercent: (existing.commissionPercent ?? new Prisma.Decimal(0)).toFixed(2),
+    paymentMethod: existing.paymentMethod ?? "",
+    paymentBreakdown: existing.paymentBreakdown.map((row) => ({
+      paymentMethod: row.paymentMethod,
+      amount: row.amount.toString(),
+      currency: row.currency,
+    })),
+    usdRateUsed: existingRate ? existingRate.toFixed(4) : "",
+    status: existing.status,
+    notes: existing.notes ?? "",
+    sourceCountry: existing.sourceCountry != null ? String(existing.sourceCountry) : null,
+    locationName: existingLocationName,
+    orderExecutionDateYmd: formatLocalYmd(existingOrderStampForSnap),
+    intakeDateYmd: formatLocalYmd(existingIntakeStamp),
+    intakeTimeHm: formatLocalHm(existingIntakeStamp),
+    weekCode:
+      deriveAhWeekCodeFromOrderDateYmd(formatLocalYmd(existingOrderStampForSnap)) ??
+      ((existing.weekCode ?? "").trim() || DEFAULT_WEEK_CODE),
+  });
 
-  if (!isAdminUser(me) && !options?.orderEditRequestId && beforeSnapshot && beforePanel) {
+  if (!isAdminUser(me) && !options?.orderEditRequestId && beforeSnapshot) {
     const afterSnapshot = snapshotFromUpdateForm({
       customerLabel: customer.displayName,
       customerCode: customer.customerCode,
@@ -3006,10 +3116,10 @@ async function updateOrderWorkPanelActionInner(
       status,
       notes: form.notes,
       sourceCountry: sourceCountryUpdate,
-      locationName: form.intakeLocationDraftName?.trim() || beforePanel.locationName,
-      orderExecutionDateYmd: form.orderExecutionDateYmd ?? beforePanel.orderExecutionDateYmd,
-      intakeDateYmd: form.intakeDateYmd ?? beforePanel.intakeDateYmd,
-      intakeTimeHm: form.intakeTimeHm ?? beforePanel.intakeTimeHm,
+      locationName: form.intakeLocationDraftName?.trim() || existingLocationName,
+      orderExecutionDateYmd: form.orderExecutionDateYmd ?? beforeSnapshot.orderExecutionDateYmd,
+      intakeDateYmd: form.intakeDateYmd ?? beforeSnapshot.intakeDateYmd,
+      intakeTimeHm: form.intakeTimeHm ?? beforeSnapshot.intakeTimeHm,
       weekCode,
     });
     if (orderEditDiffRequiresApproval(computeOrderEditDiff(beforeSnapshot, afterSnapshot))) {
@@ -3019,6 +3129,19 @@ async function updateOrderWorkPanelActionInner(
       };
     }
   }
+
+  const historicalOpen = await applyHistoricalOpenStatusOnExistingOrder({
+    orderId: existing.id,
+    nextStatus: status,
+    currentStatus: existing.status,
+    weekCode,
+    orderDate,
+    actor: { userId: me.id, fullName: me.fullName },
+  });
+  if (historicalOpen.action === "deleted") {
+    return { ok: true, notice: historicalOpen.notice, orderNumber: existing.orderNumber ?? "" };
+  }
+  if (historicalOpen.action === "blocked") return { ok: false, error: historicalOpen.error };
 
   capturePerfTimeStart("capture.insertOrder");
   try {
@@ -3164,33 +3287,54 @@ async function updateOrderWorkPanelActionInner(
   }
 
   const auditT0 = Date.now();
-  const afterPanel = await getOrderForWorkPanelAction(existing.id);
-  const afterSnapshot = afterPanel ? snapshotFromWorkPanel(afterPanel) : null;
+  const afterSnapshot = snapshotFromUpdateForm({
+    customerLabel: customer.displayName,
+    customerCode: customer.customerCode,
+    amountUsd: deal.toString(),
+    feeUsd: commissionUsd.toString(),
+    commissionPercent: commissionPercentDec.toFixed(2),
+    paymentMethod: paymentMethodForUpdate,
+    paymentBreakdown: breakdownRows.map((row) => ({
+      paymentMethod: row.paymentMethod,
+      amount: row.amount.toString(),
+      currency: row.currency,
+    })),
+    usdRateUsed: skipRateAndIlsWrite && existingRate ? existingRate.toFixed(4) : final.toFixed(4),
+    status,
+    notes: form.notes,
+    sourceCountry: sourceCountryUpdate,
+    locationName: form.intakeLocationDraftName?.trim() || existingLocationName,
+    orderExecutionDateYmd: formatLocalYmd(orderExecutionDate),
+    intakeDateYmd: formatLocalYmd(intakeDateTime ?? existingIntakeStamp),
+    intakeTimeHm: formatLocalHm(intakeDateTime ?? existingIntakeStamp),
+    weekCode,
+  });
   const updateDiff = computeOrderEditDiff(beforeSnapshot, afterSnapshot);
 
-  let requestedByName: string | null = null;
-  if (options?.orderEditRequestId) {
-    const editReq = await prisma.orderEditRequest.findFirst({
-      where: { id: options.orderEditRequestId },
-      select: { requestedBy: { select: { fullName: true } } },
-    });
-    requestedByName = editReq?.requestedBy.fullName ?? null;
-  }
-
-  try {
-    await writeOrderUpdateAuditLog({
-      orderId: existing.id,
-      orderNumber: existing.orderNumber ?? "",
-      customerId: customer.id,
-      actorUserId: me.id,
-      actorFullName: me.fullName,
-      orderEditRequestId: options?.orderEditRequestId,
-      requestedByName,
-      diff: updateDiff,
-    });
-  } catch (auditErr) {
-    console.error("[order-update-audit] failed", auditErr);
-  }
+  scheduleCaptureAuditInsert(async () => {
+    try {
+      let requestedByName: string | null = null;
+      if (options?.orderEditRequestId) {
+        const editReq = await prisma.orderEditRequest.findFirst({
+          where: { id: options.orderEditRequestId },
+          select: { requestedBy: { select: { fullName: true } } },
+        });
+        requestedByName = editReq?.requestedBy.fullName ?? null;
+      }
+      await writeOrderUpdateAuditLog({
+        orderId: existing.id,
+        orderNumber: existing.orderNumber ?? "",
+        customerId: customer.id,
+        actorUserId: me.id,
+        actorFullName: me.fullName,
+        orderEditRequestId: options?.orderEditRequestId,
+        requestedByName,
+        diff: updateDiff,
+      });
+    } catch (auditErr) {
+      console.error("[order-update-audit] failed", auditErr);
+    }
+  });
   perf.auditMs = Date.now() - auditT0;
   void markApprovedEditRequestUsedAndClearUnlock(existing.id, me.id).catch(() => {});
 

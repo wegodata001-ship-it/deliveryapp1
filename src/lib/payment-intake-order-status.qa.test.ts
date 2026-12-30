@@ -43,6 +43,7 @@ describe("Payment intake automatic order status", () => {
     const txEnd = saveFn.indexOf("} catch (e) {", txStart);
     const txBody = saveFn.slice(txStart, txEnd);
     assert.equal(txBody.includes("completeAllocatedOpenOrdersInTx"), true);
+    assert.equal(txBody.includes("completeFullyPaidOrdersInTx"), true);
     assert.equal(txBody.includes("allocatedOrderIdsFromPaymentEntries(allocationEntries)"), true);
     assert.ok(txBody.indexOf("completeAllocatedOpenOrdersInTx") > txBody.indexOf("allocationEntries = split.allocationEntries"));
 
@@ -50,6 +51,7 @@ describe("Payment intake automatic order status", () => {
     const creditTxStart = creditFn.indexOf("affectedOrderIds.push(ord.orderId);");
     const creditTxEnd = creditFn.indexOf("} catch (e) {", creditTxStart);
     assert.equal(creditFn.slice(creditTxStart, creditTxEnd).includes("completeAllocatedOpenOrdersInTx"), true);
+    assert.equal(creditFn.slice(creditTxStart, creditTxEnd).includes("completeFullyPaidOrdersInTx"), true);
 
     assert.equal(preview.includes("completeAllocatedOpenOrdersInTx"), false);
     assert.equal(preview.includes("status: OS.COMPLETED"), false);

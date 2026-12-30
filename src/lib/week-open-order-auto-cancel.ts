@@ -11,7 +11,7 @@ import { OS } from "@/lib/order-status-slugs";
 import { PAYMENT_RECORD_STATUS_ACTIVE } from "@/lib/payment-record-status-shared";
 import { prisma } from "@/lib/prisma";
 import { WORK_COUNTRY_CODES, isWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
-import { endOfLocalDay, formatLocalYmd, parseLocalDate } from "@/lib/work-week";
+import { formatLocalYmd } from "@/lib/work-week";
 import { ensureWeekOpenOrderAutoCancelTablesOnce } from "@/lib/week-open-order-auto-cancel-bootstrap";
 import {
   WEEK_END_AUTO_CANCEL_ACTOR_NAME,
@@ -20,10 +20,11 @@ import {
   WEEK_END_OPEN_ORDER_DELETE_ACTION,
   WEEK_END_OPEN_ORDER_DELETE_REASON,
   classifyWeekEndOpenOrder,
-  resolveBusinessWeekCode,
+  orderBelongsToClosedWeek,
+  resolveActualCurrentWeek,
   type WeekEndFinancialActivity,
 } from "@/lib/week-open-order-auto-cancel-policy";
-import { getAhWeekRange, normalizeAhWeekCode, parseAhWeekNumber } from "@/lib/weeks/ah-week";
+import { normalizeAhWeekCode, parseAhWeekNumber } from "@/lib/weeks/ah-week";
 
 export type WeekOpenOrderAutoCancelResult = {
   currentWeekCode: string;
@@ -150,11 +151,13 @@ async function resolveSystemActor(): Promise<{ userId: string | null; fullName: 
   return { userId: admin?.id ?? null, fullName: WEEK_END_AUTO_CANCEL_ACTOR_NAME };
 }
 
-async function orderStillHasBlockingFinance(
+async function orderHasBlockingFinanceRows(
   tx: Prisma.TransactionClient,
   orderId: string,
+  fresh: { debtWithdrawalUsd: Prisma.Decimal | null; rateSplitRootOrderId: string | null } | null,
 ): Promise<boolean> {
-  const [paymentCount, paidBreakdown, feeCount, splitChildren, fresh] = await Promise.all([
+  if (!fresh) return true;
+  const [paymentCount, paidBreakdown, feeCount, splitChildren] = await Promise.all([
     tx.payment.count({ where: { orderId } }),
     tx.orderPaymentBreakdown.aggregate({
       where: { orderId },
@@ -162,18 +165,24 @@ async function orderStillHasBlockingFinance(
     }),
     tx.paymentAdjustmentFee.count({ where: { orderId } }),
     tx.order.count({ where: { rateSplitRootOrderId: orderId } }),
-    tx.order.findFirst({
-      where: { id: orderId, deletedAt: null, status: OS.OPEN, isCompleted: false },
-      select: { debtWithdrawalUsd: true, rateSplitRootOrderId: true },
-    }),
   ]);
-  if (!fresh) return true;
   if (fresh.rateSplitRootOrderId) return true;
   if (splitChildren > 0) return true;
   if (paymentCount > 0 || feeCount > 0) return true;
   if (money(paidBreakdown._sum.paidAmount) > 0.02) return true;
   if (money(fresh.debtWithdrawalUsd) > 0.02) return true;
   return false;
+}
+
+async function orderStillHasBlockingFinance(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+): Promise<boolean> {
+  const fresh = await tx.order.findFirst({
+    where: { id: orderId, deletedAt: null, status: OS.OPEN, isCompleted: false },
+    select: { debtWithdrawalUsd: true, rateSplitRootOrderId: true },
+  });
+  return orderHasBlockingFinanceRows(tx, orderId, fresh);
 }
 
 async function hardDeleteOpenOrder(
@@ -368,28 +377,13 @@ async function processCountryWeek(
       }
     }
 
-    const range = getAhWeekRange(closedWeekCode);
-    const orders = await prisma.order.findMany({
+    const openOrders = await prisma.order.findMany({
       where: {
         deletedAt: null,
         status: OS.OPEN,
         isCompleted: false,
         countryCode: scope.workCountry,
         ...(onlyCustomerId ? { customerId: onlyCustomerId } : {}),
-        OR: [
-          { weekCode: closedWeekCode },
-          ...(range
-            ? [
-                {
-                  weekCode: null,
-                  orderDate: {
-                    gte: parseLocalDate(range.from),
-                    lte: endOfLocalDay(range.to),
-                  },
-                },
-              ]
-            : []),
-        ],
       },
       select: {
         id: true,
@@ -408,6 +402,16 @@ async function processCountryWeek(
         customerCodeSnapshot: true,
       },
     });
+    const orders = openOrders.filter((order) =>
+      orderBelongsToClosedWeek(
+        {
+          status: order.status,
+          weekCode: order.weekCode,
+          orderDateYmd: order.orderDate ? formatLocalYmd(order.orderDate) : null,
+        },
+        closedWeekCode,
+      ),
+    );
 
     const activityByOrder = await loadFinancialActivityByOrderId(
       orders.map((o) => o.id),
@@ -506,8 +510,8 @@ async function processCountryWeek(
 }
 
 /**
- * מחיקה מלאה של הזמנות פתוחות לפי מעבר השבוע העסקי בלוח.
- * לא מקבל שבוע מממשק המשתמש.
+ * מחיקה מלאה של הזמנות פתוחות לפי השבוע העסקי האמיתי בלוח.
+ * ActualCurrentWeek בלבד — SelectedWeek מהממשק לא נכנס לחישוב.
  */
 export async function runWeekOpenOrderAutoCancel(opts?: {
   now?: Date;
@@ -515,7 +519,7 @@ export async function runWeekOpenOrderAutoCancel(opts?: {
   onlyCustomerId?: string;
 }): Promise<WeekOpenOrderAutoCancelResult> {
   await ensureWeekOpenOrderAutoCancelTablesOnce();
-  const currentWeekCode = resolveBusinessWeekCode(opts?.now ?? new Date());
+  const currentWeekCode = resolveActualCurrentWeek(opts?.now ?? new Date());
   const currentN = parseAhWeekNumber(currentWeekCode) ?? 1;
   const actor = await resolveSystemActor();
   const onlyCustomerId = opts?.onlyCustomerId?.trim() || undefined;
@@ -543,7 +547,7 @@ export async function runWeekOpenOrderAutoCancel(opts?: {
     const country = order.countryCode;
     const week =
       normalizeAhWeekCode(order.weekCode) ||
-      (order.orderDate ? resolveBusinessWeekCode(order.orderDate) : null);
+      (order.orderDate ? resolveActualCurrentWeek(order.orderDate) : null);
     const weekN = parseAhWeekNumber(week);
     if (!week || !weekN || weekN >= currentN) continue;
     weeksByCountry.get(country)?.add(week);
@@ -586,7 +590,7 @@ export async function previewWeekOpenOrderAutoCancel(opts?: {
   eligible: WeekOpenOrderCleanupPreviewRow[];
   protectedRows: WeekOpenOrderCleanupPreviewRow[];
 }> {
-  const currentWeekCode = resolveBusinessWeekCode(opts?.now ?? new Date());
+  const currentWeekCode = resolveActualCurrentWeek(opts?.now ?? new Date());
   const currentN = parseAhWeekNumber(currentWeekCode) ?? 1;
   const openOrders = await prisma.order.findMany({
     where: {
@@ -614,7 +618,7 @@ export async function previewWeekOpenOrderAutoCancel(opts?: {
     const prior = countryOrders.filter((order) => {
       const week =
         normalizeAhWeekCode(order.weekCode) ||
-        (order.orderDate ? resolveBusinessWeekCode(order.orderDate) : null);
+        (order.orderDate ? resolveActualCurrentWeek(order.orderDate) : null);
       const weekN = parseAhWeekNumber(week);
       return Boolean(week && weekN && weekN < currentN);
     });
@@ -625,7 +629,7 @@ export async function previewWeekOpenOrderAutoCancel(opts?: {
     for (const order of prior) {
       const week =
         normalizeAhWeekCode(order.weekCode) ||
-        (order.orderDate ? resolveBusinessWeekCode(order.orderDate) : null);
+        (order.orderDate ? resolveActualCurrentWeek(order.orderDate) : null);
       const activity = activityByOrder.get(order.id) ?? {
         activePaymentCount: 0,
         paymentCount: 0,
@@ -663,13 +667,138 @@ export async function previewWeekOpenOrderAutoCancel(opts?: {
   return { currentWeekCode, eligible, protectedRows };
 }
 
-let inFlight: Promise<WeekOpenOrderAutoCancelResult> | null = null;
+export const HISTORICAL_WEEK_OPEN_ORDER_DELETE_ACTION = "HISTORICAL_WEEK_OPEN_ORDER_HARD_DELETE";
+export const HISTORICAL_WEEK_OPEN_ORDER_DELETE_REASON =
+  "מחיקה של הזמנה ששונתה לסטטוס פתוחה בשבוע שהסתיים";
 
-/** נקודת כניסה לשרת — בטוחה לקריאה חוזרת */
+/**
+ * מחיקה מלאה כשמשנים הזמנה קיימת לסטטוס פתוחה בשבוע שכבר הסתיים.
+ * לא דורש שהרשומה כבר תהיה פתוחה — הסטטוס הפתוח לא נשמר לפני המחיקה.
+ */
+export async function hardDeleteOrderChangingToOpenInClosedWeek(
+  orderId: string,
+  actor: { userId: string | null; fullName: string },
+): Promise<"deleted" | "blocked" | "skipped"> {
+  const id = orderId.trim();
+  if (!id) return "skipped";
+  try {
+    const outcome = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${id} FOR UPDATE`;
+      const fresh = await tx.order.findFirst({
+        where: { id, deletedAt: null, isCompleted: false },
+        select: {
+          id: true,
+          orderNumber: true,
+          weekCode: true,
+          status: true,
+          customerId: true,
+          amountUsd: true,
+          commissionUsd: true,
+          debtWithdrawalUsd: true,
+          rateSplitRootOrderId: true,
+        },
+      });
+      if (!fresh) return { result: "skipped" as const, paths: [] as string[], customerId: null as string | null };
+      if (await orderHasBlockingFinanceRows(tx, id, fresh)) {
+        return { result: "blocked" as const, paths: [] as string[], customerId: fresh.customerId };
+      }
+      const docs = await tx.document.findMany({
+        where: { entityType: "ORDER", entityId: id },
+        select: { storagePath: true },
+      });
+      await tx.document.deleteMany({
+        where: { entityType: "ORDER", entityId: id },
+      });
+      await tx.order.delete({ where: { id } });
+      await tx.auditLog.create({
+        data: {
+          userId: actor.userId,
+          actionType: HISTORICAL_WEEK_OPEN_ORDER_DELETE_ACTION,
+          entityType: "Order",
+          entityId: id,
+          oldValue: {
+            orderNumber: fresh.orderNumber,
+            weekCode: fresh.weekCode,
+            status: fresh.status,
+            customerId: fresh.customerId,
+            amountUsd: money(fresh.amountUsd),
+            commissionUsd: money(fresh.commissionUsd),
+          },
+          newValue: {
+            deleted: true,
+            reason: HISTORICAL_WEEK_OPEN_ORDER_DELETE_REASON,
+            actor: actor.fullName,
+          },
+        },
+      });
+      return {
+        result: "deleted" as const,
+        paths: docs.map((doc) => doc.storagePath).filter(Boolean),
+        customerId: fresh.customerId,
+      };
+    });
+    if (outcome.result === "deleted") {
+      for (const path of outcome.paths) {
+        const stillUsed = await prisma.document.count({ where: { storagePath: path } });
+        if (stillUsed === 0) await removeObject(path).catch(() => {});
+      }
+      revalidateAllKpiCaches();
+      invalidateFlowWeekPaymentsCache();
+      if (outcome.customerId) invalidateCustomerLedgerCache(outcome.customerId);
+    }
+    return outcome.result;
+  } catch (error) {
+    console.error("[historical-week-open-order-hard-delete] blocked", id, error);
+    return "blocked";
+  }
+}
+
+let inFlight: Promise<WeekOpenOrderAutoCancelResult> | null = null;
+let lastActualCurrentWeek: string | null = null;
+let lastScanCompleted = false;
+let watcherStarted = false;
+
+/** נקודת כניסה לשרת — בטוחה לקריאה חוזרת. סריקה מלאה רק במעבר שבוע אמיתי או אחרי כשל. */
 export async function ensureWeekOpenOrderAutoCancel(): Promise<WeekOpenOrderAutoCancelResult | null> {
+  const currentWeekCode = resolveActualCurrentWeek();
+  if (lastScanCompleted && lastActualCurrentWeek === currentWeekCode) {
+    return null;
+  }
   if (inFlight) return inFlight;
-  inFlight = runWeekOpenOrderAutoCancel().finally(() => {
-    inFlight = null;
-  });
+  inFlight = runWeekOpenOrderAutoCancel()
+    .then((result) => {
+      lastActualCurrentWeek = result.currentWeekCode;
+      lastScanCompleted = true;
+      return result;
+    })
+    .catch((error) => {
+      lastScanCompleted = false;
+      throw error;
+    })
+    .finally(() => {
+      inFlight = null;
+    });
   return inFlight;
+}
+
+/** מפעיל ניקוי מיידי, ואז רק כשהשבוע העסקי האמיתי מתחלף */
+export function startWeekOpenOrderAutoCancelWatcher(): void {
+  if (watcherStarted) return;
+  watcherStarted = true;
+  const tick = () => {
+    if (inFlight) return;
+    const actual = resolveActualCurrentWeek();
+    const weekChanged = lastActualCurrentWeek != null && lastActualCurrentWeek !== actual;
+    if (lastScanCompleted && !weekChanged && lastActualCurrentWeek === actual) return;
+    void ensureWeekOpenOrderAutoCancel().catch((error) => {
+      console.error(
+        weekChanged
+          ? "[week-open-order-auto-cancel] week-change scan failed"
+          : "[week-open-order-auto-cancel] leftover scan failed",
+        error,
+      );
+    });
+  };
+  tick();
+  setInterval(tick, 60_000);
 }

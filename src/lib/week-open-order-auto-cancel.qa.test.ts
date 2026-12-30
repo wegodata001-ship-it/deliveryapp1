@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { prisma } from "@/lib/prisma";
 import { OS } from "@/lib/order-status-slugs";
-import { runWeekOpenOrderAutoCancel } from "@/lib/week-open-order-auto-cancel";
+import {
+  previewWeekOpenOrderAutoCancel,
+  runWeekOpenOrderAutoCancel,
+} from "@/lib/week-open-order-auto-cancel";
 import {
   WEEK_END_AUTO_CANCEL_REVIEW_REASON,
   WEEK_END_OPEN_ORDER_DELETE_ACTION,
@@ -259,5 +262,169 @@ describe("week open order auto cancel — isolated DB", () => {
     });
     assert.equal(leftoverAfter, null);
     assert.equal(leftoverRun.deletedCount >= 1, true);
+  });
+
+  it("ActualCurrentWeek AH-155 hard-deletes leftover unpaid OPEN orders from AH-153 and AH-154", async (t) => {
+    if (!isolatedDb()) {
+      t.skip("isolated DATABASE_URL required");
+      return;
+    }
+
+    const existing = await prisma.customer.findFirst({
+      where: { customerCode: "WKCANNOW" },
+      select: { id: true },
+    });
+    if (existing) {
+      await prisma.orderEditRequest.deleteMany({ where: { order: { customerId: existing.id } } });
+      await prisma.payment.deleteMany({ where: { customerId: existing.id } });
+      await prisma.order.deleteMany({ where: { customerId: existing.id } });
+      await prisma.customer.delete({ where: { id: existing.id } });
+    }
+
+    const customer = await prisma.customer.create({
+      data: {
+        customerCode: "WKCANNOW",
+        displayName: "Week Cancel Now",
+        nameHe: "Week Cancel Now",
+        countryCode: "TR",
+      },
+      select: { id: true },
+    });
+
+    const unpaid153 = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        orderNumber: "WKCAN-153-OPEN",
+        weekCode: "AH-153",
+        countryCode: "TR",
+        sourceCountry: "TURKEY",
+        status: OS.OPEN,
+        orderDate: new Date("2026-12-15T12:00:00"),
+        amountUsd: 10,
+        commissionUsd: 0,
+        totalUsd: 10,
+        customerCodeSnapshot: "WKCANNOW",
+        customerNameSnapshot: "Week Cancel Now",
+      },
+    });
+    const unpaid154BlankWeek = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        orderNumber: "WKCAN-154-BLANK",
+        weekCode: "",
+        countryCode: "TR",
+        sourceCountry: "TURKEY",
+        status: OS.OPEN,
+        orderDate: new Date("2026-12-22T12:00:00"),
+        amountUsd: 11,
+        commissionUsd: 0,
+        totalUsd: 11,
+        customerCodeSnapshot: "WKCANNOW",
+        customerNameSnapshot: "Week Cancel Now",
+      },
+    });
+    const waiting154 = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        orderNumber: "WKCAN-154-WAIT",
+        weekCode: "AH-154",
+        countryCode: "TR",
+        sourceCountry: "TURKEY",
+        status: OS.WAITING_FOR_EXECUTION,
+        orderDate: new Date("2026-12-22T12:00:00"),
+        amountUsd: 12,
+        commissionUsd: 0,
+        totalUsd: 12,
+        customerCodeSnapshot: "WKCANNOW",
+        customerNameSnapshot: "Week Cancel Now",
+      },
+    });
+    const completed154 = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        orderNumber: "WKCAN-154-DONE",
+        weekCode: "AH-154",
+        countryCode: "TR",
+        sourceCountry: "TURKEY",
+        status: OS.COMPLETED,
+        orderDate: new Date("2026-12-22T12:00:00"),
+        amountUsd: 13,
+        commissionUsd: 0,
+        totalUsd: 13,
+        customerCodeSnapshot: "WKCANNOW",
+        customerNameSnapshot: "Week Cancel Now",
+      },
+    });
+    const open155 = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        orderNumber: "WKCAN-155-KEEP",
+        weekCode: "AH-155",
+        countryCode: "TR",
+        sourceCountry: "TURKEY",
+        status: OS.OPEN,
+        orderDate: new Date("2026-12-29T12:00:00"),
+        amountUsd: 14,
+        commissionUsd: 0,
+        totalUsd: 14,
+        customerCodeSnapshot: "WKCANNOW",
+        customerNameSnapshot: "Week Cancel Now",
+      },
+    });
+    const paid154 = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        orderNumber: "WKCAN-154-PAID",
+        weekCode: "AH-154",
+        countryCode: "TR",
+        sourceCountry: "TURKEY",
+        status: OS.OPEN,
+        orderDate: new Date("2026-12-22T12:00:00"),
+        amountUsd: 15,
+        commissionUsd: 0,
+        totalUsd: 15,
+        customerCodeSnapshot: "WKCANNOW",
+        customerNameSnapshot: "Week Cancel Now",
+      },
+    });
+    await prisma.payment.create({
+      data: {
+        customerId: customer.id,
+        orderId: paid154.id,
+        countryCode: "TR",
+        weekCode: "AH-155",
+        paymentDate: new Date("2026-12-29T12:00:00"),
+        amountUsd: 15,
+        currency: "USD",
+        paymentMethod: "CASH",
+        isPaid: true,
+        status: "ACTIVE",
+      },
+    });
+
+    const preview = await previewWeekOpenOrderAutoCancel();
+    assert.equal(preview.currentWeekCode, "AH-155");
+    assert.equal(
+      preview.eligible.some((row) => row.orderId === unpaid153.id),
+      true,
+    );
+    assert.equal(
+      preview.eligible.some((row) => row.orderId === unpaid154BlankWeek.id),
+      true,
+    );
+
+    const run = await runWeekOpenOrderAutoCancel({ onlyCustomerId: customer.id });
+    assert.equal(run.currentWeekCode, "AH-155");
+    assert.equal(await prisma.order.findUnique({ where: { id: unpaid153.id } }), null);
+    assert.equal(await prisma.order.findUnique({ where: { id: unpaid154BlankWeek.id } }), null);
+    assert.equal((await prisma.order.findUnique({ where: { id: waiting154.id } }))?.status, OS.WAITING_FOR_EXECUTION);
+    assert.equal((await prisma.order.findUnique({ where: { id: completed154.id } }))?.status, OS.COMPLETED);
+    assert.equal((await prisma.order.findUnique({ where: { id: open155.id } }))?.status, OS.OPEN);
+    assert.equal((await prisma.order.findUnique({ where: { id: paid154.id } }))?.status, OS.OPEN);
+
+    await prisma.orderEditRequest.deleteMany({ where: { order: { customerId: customer.id } } });
+    await prisma.payment.deleteMany({ where: { customerId: customer.id } });
+    await prisma.order.deleteMany({ where: { customerId: customer.id } });
+    await prisma.customer.delete({ where: { id: customer.id } });
   });
 });

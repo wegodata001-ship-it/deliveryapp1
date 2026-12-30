@@ -300,6 +300,21 @@ export async function executePaymentCancellation(
     : await prisma.$transaction(async (tx) => run(tx));
 
   if (!cancelled.alreadyCancelled) {
+    const affected = await prisma.payment.findMany({
+      where: {
+        customerId: cancelled.customerId,
+        ...(cancelled.paymentNumber != null
+          ? { paymentNumber: cancelled.paymentNumber }
+          : { id: cancelled.paymentId }),
+        orderId: { not: null },
+      },
+      select: { orderId: true },
+    });
+    const { reopenCompletedOrdersIfDebtRemains } = await import("@/lib/order-auto-completion");
+    await reopenCompletedOrdersIfDebtRemains(
+      affected.map((row) => row.orderId).filter((id): id is string => Boolean(id)),
+      { userId: params.actorUserId },
+    );
     recordActivityAudit({
       userId: params.actorUserId,
       actionType: "PaymentCancelled",

@@ -96,6 +96,10 @@ import {
   deriveAhWeekCodeFromOrderDateYmd,
   formatYmdSlash,
 } from "@/lib/weeks/order-week-dates";
+import {
+  HISTORICAL_OPEN_ORDER_NOT_SAVED_MESSAGE,
+  shouldRejectNewOpenOrderInClosedWeek,
+} from "@/lib/historical-week-order-status";
 import { goToNextWeekNumber, goToPrevWeekNumber } from "@/lib/weeks/ah-week-nav";
 import { AhWeekNavNextButton, AhWeekNavPrevButton } from "@/components/admin/AhWeekNavButtons";
 import { useOrderStatusCatalog } from "@/components/admin/OrderStatusCatalogProvider";
@@ -1573,6 +1577,16 @@ export function OrderCreatePanel({
         setErr("יש להזין תאריך הזמנה תקין");
         return;
       }
+      if (
+        !s.isEdit &&
+        shouldRejectNewOpenOrderInClosedWeek({
+          status: s.orderStatus,
+          orderWeekCode: s.displayWeekCode,
+        })
+      ) {
+        setErr(HISTORICAL_OPEN_ORDER_NOT_SAVED_MESSAGE);
+        return;
+      }
       if (!s.intakeDateYmd.trim() || !isValidYmd(s.intakeDateYmd)) {
         setIntakeDateErr("יש להזין תאריך הזנה תקין");
         setErr("יש להזין תאריך הזנה תקין");
@@ -1696,6 +1710,21 @@ export function OrderCreatePanel({
           if (!res.ok) throw new Error(res.error);
           const draftKey = docDraftKeyRef.current;
           const savedOrderId = res.saved?.orderId;
+          if (res.notice) {
+            orderDocsLinkedRef.current = true;
+            setIsSaving(false);
+            onToast(res.notice);
+            onClose();
+            queueMicrotask(() => {
+              window.dispatchEvent(new CustomEvent("wego:balances-refresh"));
+              dispatchOrdersListRefresh({
+                orderId: s.editOrderId ?? undefined,
+                orderNumber: res.orderNumber ?? undefined,
+              });
+              onSaved?.();
+            });
+            return;
+          }
           if (savedOrderId && savedOrderId !== s.editOrderId) {
             throw new Error("השמירה יצרה הזמנה אחרת במקום לעדכן את ההזמנה הקיימת");
           }

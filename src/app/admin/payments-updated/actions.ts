@@ -8,6 +8,11 @@ import {
   allocatedOrderIdsFromPaymentEntries,
   completeAllocatedOpenOrdersInTx,
 } from "@/lib/payment-intake-order-status";
+import {
+  completeFullyPaidOrdersForCustomer,
+  completeFullyPaidOrdersInTx,
+  reopenCompletedOrdersIfDebtRemains,
+} from "@/lib/order-auto-completion";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { revalidateAllKpiCaches } from "@/lib/kpi-cache-revalidate";
@@ -602,6 +607,16 @@ export async function savePaymentUpdatedAction(
         }
         return applied;
       });
+      const resetCountry = normalizeWorkCountryCode(form.workCountry);
+      if (resetCountry) {
+        await completeFullyPaidOrdersForCustomer({
+          customerId: cid,
+          workCountry: resetCountry,
+          orderIds: resetResult.closedOrderIds,
+          actorUserId: me.id,
+          actorName: me.fullName,
+        });
+      }
       const customerBalanceUsd = await getCustomerInternalBalanceUsd(
         cid,
         openDebtScopeForWorkCountry(form.workCountry),
@@ -2242,10 +2257,21 @@ export async function savePaymentUpdatedAction(
         balanceResetAudits = resetResult.auditEntries;
       }
 
+      const allocatedIds = allocatedOrderIdsFromPaymentEntries(allocationEntries);
       await completeAllocatedOpenOrdersInTx(tx, {
-        orderIds: allocatedOrderIdsFromPaymentEntries(allocationEntries),
+        orderIds: allocatedIds,
         customerId: cid,
         workCountry: payWorkCountry,
+      });
+      await completeFullyPaidOrdersInTx(tx, {
+        orderIds: [
+          ...allocatedIds,
+          ...(form.balanceResetOrderIds ?? []),
+        ],
+        customerId: cid,
+        workCountry: payWorkCountry,
+        actorUserId: me.id,
+        actorName: me.fullName,
       });
 
       const auditBatch = [...pendingAudits, ...balanceResetAudits];
@@ -2640,6 +2666,16 @@ export async function resetOrderBalanceAction(input: {
       select: { customerId: true, countryCode: true },
     });
     if (targetAfter?.customerId) {
+      const resetCountry = normalizeWorkCountryCode(targetAfter.countryCode);
+      if (resetCountry) {
+        await completeFullyPaidOrdersForCustomer({
+          customerId: targetAfter.customerId,
+          workCountry: resetCountry,
+          orderIds: [oid],
+          actorUserId: me.id,
+          actorName: me.fullName,
+        });
+      }
       const customerBalanceUsd = await getCustomerInternalBalanceUsd(
         targetAfter.customerId,
         openDebtScopeForWorkCountry(targetAfter.countryCode),
@@ -3686,6 +3722,16 @@ export async function applyPaymentSurplusDispositionAction(input: {
     return { ok: false, error: msg };
   }
 
+  const surplusCountry = normalizeWorkCountryCode(primary.countryCode);
+  if (surplusCountry) {
+    await completeFullyPaidOrdersForCustomer({
+      customerId: cid,
+      workCountry: surplusCountry,
+      orderIds: captureRows.map((row) => row.orderId).filter((id): id is string => Boolean(id)),
+      actorUserId: me.id,
+      actorName: me.fullName,
+    });
+  }
   const customerBalanceUsd = await getCustomerInternalBalanceUsd(
     cid,
     openDebtScopeForWorkCountry(primary.countryCode),
@@ -3779,6 +3825,13 @@ export async function resetCustomerOutstandingBalancesAction(input: {
         commissionBalanceBeforeUsd: input.commissionBalanceBeforeUsd,
       });
       await tx.auditLog.createMany({ data: resetResult.auditEntries });
+      await completeFullyPaidOrdersInTx(tx, {
+        orderIds: resetResult.closedOrderIds,
+        customerId: cid,
+        workCountry: resetCountry,
+        actorUserId: me.id,
+        actorName: me.fullName,
+      });
       return resetResult;
     });
 
@@ -3880,6 +3933,25 @@ export async function restorePaymentAction(input: {
       },
     });
   });
+
+  const restoredOrders = await prisma.payment.findMany({
+    where: {
+      customerId: row.customerId,
+      ...(row.paymentNumber != null ? { paymentNumber: row.paymentNumber } : { id: row.id }),
+      orderId: { not: null },
+    },
+    select: { orderId: true },
+  });
+  const restoreCountry = normalizeWorkCountryCode(row.countryCode);
+  if (restoreCountry) {
+    await completeFullyPaidOrdersForCustomer({
+      customerId: row.customerId,
+      workCountry: restoreCountry,
+      orderIds: restoredOrders.map((item) => item.orderId).filter((id): id is string => Boolean(id)),
+      actorUserId: me.id,
+      actorName: me.fullName,
+    });
+  }
 
   recordActivityAudit({
     userId: me.id,
@@ -4215,6 +4287,13 @@ export async function applyCustomerCreditToOpenOrdersAction(input: {
         orderIds: [...new Set(affectedOrderIds)],
         customerId: cid,
         workCountry: creditCountry,
+      });
+      await completeFullyPaidOrdersInTx(tx, {
+        orderIds: [...new Set(affectedOrderIds)],
+        customerId: cid,
+        workCountry: creditCountry,
+        actorUserId: me.id,
+        actorName: me.fullName,
       });
 
       if (audits.length > 0) {

@@ -36,8 +36,13 @@ export type WeekEndFinancialActivity = {
 
 const MONEY_EPS = 0.02;
 
-export function resolveBusinessWeekCode(now: Date = new Date()): string {
+/** השבוע העסקי האמיתי לפי תאריך היום ולוח AH — לא השבוע שנבחר בממשק */
+export function resolveActualCurrentWeek(now: Date = new Date()): string {
   return getCurrentAhWeek(now).code;
+}
+
+export function resolveBusinessWeekCode(now: Date = new Date()): string {
+  return resolveActualCurrentWeek(now);
 }
 
 /** שבועות שכבר הסתיימו ביחס לשבוע העסקי הנוכחי בלוח */

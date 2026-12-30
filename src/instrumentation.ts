@@ -3,8 +3,11 @@ export async function register() {
     const { warmPrismaConnection } = await import("@/lib/prisma");
     await warmPrismaConnection();
     try {
-      const { ensureWeekOpenOrderAutoCancel } = await import("@/lib/week-open-order-auto-cancel");
+      const { ensureWeekOpenOrderAutoCancel, startWeekOpenOrderAutoCancelWatcher } = await import(
+        "@/lib/week-open-order-auto-cancel"
+      );
       await ensureWeekOpenOrderAutoCancel();
+      startWeekOpenOrderAutoCancelWatcher();
     } catch (err) {
       console.error("[week-open-order-auto-cancel] startup failed", err);
     }
