@@ -71,6 +71,34 @@ describe("automatic order completion after full payment", () => {
     );
   });
 
+  it("fully paid waiting and debt-withdrawal orders complete", () => {
+    assert.equal(canAutoCompleteOrderStatus(OS.WAITING_FOR_EXECUTION), true);
+    assert.equal(
+      shouldAutoCompleteFullyPaidOrder({
+        status: OS.WAITING_FOR_EXECUTION,
+        isCompleted: false,
+        remainingUsd: 0,
+        paidUsd: 151.5,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldAutoCompleteFullyPaidOrder({
+        status: OS.DEBT_WITHDRAWAL,
+        isCompleted: false,
+        remainingUsd: 0,
+        paidUsd: 1515,
+      }),
+      true,
+    );
+  });
+
+  it("orders list repairs fully paid incomplete orders for the active country", () => {
+    const list = readFileSync("src/lib/orders-list-data.ts", "utf8");
+    assert.equal(list.includes("repairFullyPaidIncompleteOrders"), true);
+    assert.equal(list.includes("tryExplicitCountryScope"), true);
+  });
+
   it("TEST 10: a completed order stays fully locked", () => {
     assert.equal(
       orderEditDeniedReason(

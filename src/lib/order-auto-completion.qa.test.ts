@@ -164,6 +164,29 @@ describe("automatic order completion isolated DB", () => {
     assert.equal(done?.isCompleted, true);
   });
 
+  it("fully paid waiting-for-execution order becomes completed", async (t) => {
+    if (!isolatedDb()) {
+      t.skip("isolated DATABASE_URL required");
+      return;
+    }
+    const order = await createOrder(customerId, "WAIT", 151.5, OS.WAITING_FOR_EXECUTION);
+    await pay(customerId, order.id, 151.5, "BANK_TRANSFER");
+    const completed = await prisma.$transaction((tx) =>
+      completeFullyPaidOrdersInTx(tx, {
+        orderIds: [order.id],
+        customerId,
+        workCountry: "TR",
+      }),
+    );
+    assert.equal(completed, 1);
+    const after = await prisma.order.findUnique({
+      where: { id: order.id },
+      select: { isCompleted: true, status: true },
+    });
+    assert.equal(after?.isCompleted, true);
+    assert.equal(after?.status, OS.WAITING_FOR_EXECUTION);
+  });
+
   it("TEST 07: cancelled orders stay incomplete", async (t) => {
     if (!isolatedDb()) {
       t.skip("isolated DATABASE_URL required");

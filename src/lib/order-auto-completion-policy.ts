@@ -10,11 +10,7 @@ export function isFullyPaidRemainingUsd(remainingUsd: number, eps = ORDER_DEBT_E
 
 export function canAutoCompleteOrderStatus(status: string | null | undefined): boolean {
   const value = (status ?? "").trim();
-  return (
-    value === OS.OPEN ||
-    value === OS.COMPLETED ||
-    value === OS.DEBT_WITHDRAWAL
-  );
+  return value.length > 0 && value !== OS.CANCELLED;
 }
 
 export function shouldAutoCompleteFullyPaidOrder(input: {

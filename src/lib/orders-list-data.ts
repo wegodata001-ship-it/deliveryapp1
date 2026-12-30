@@ -29,7 +29,8 @@ import {
   invalidateCollectibleRemainingCache,
   loadCollectibleRemainingUsdByOrderId,
 } from "@/lib/orders-list-collectible-remaining";
-import { resolveCountryScope } from "@/lib/country-data-scope";
+import { resolveCountryScope, tryExplicitCountryScope } from "@/lib/country-data-scope";
+import { repairFullyPaidIncompleteOrders } from "@/lib/order-auto-completion";
 import { orderDisplayUsdSigned, type OrderMoneyUsdFields } from "@/lib/debt-withdrawal-order";
 
 function fmtUsd2(n: unknown): string | null {
@@ -148,6 +149,8 @@ const ordersCommissionFeesStore = new Map<
   string,
   CacheEntry<Array<{ orderId: string | null; amountUsd: unknown; userChoice: string | null }>>
 >();
+const paidCompletionRepairAt = new Map<string, number>();
+const PAID_COMPLETION_REPAIR_TTL_MS = 15_000;
 
 export function invalidateOrdersListDataCache(): void {
   ordersStore.clear();
@@ -161,6 +164,7 @@ export function invalidateOrdersListDataCache(): void {
   ordersResultSummaryLeanStore.clear();
   ordersEditRequestsStore.clear();
   ordersCommissionFeesStore.clear();
+  paidCompletionRepairAt.clear();
   invalidateCollectibleRemainingCache();
 }
 
@@ -317,6 +321,22 @@ export async function fetchOrdersListPageData(
     setCache(store, key, value);
     return value;
   };
+
+  const explicitCountry = tryExplicitCountryScope(
+    typeof sp.country === "string" ? sp.country : Array.isArray(sp.country) ? sp.country[0] : null,
+  );
+  if (explicitCountry) {
+    const repairKey = explicitCountry.workCountry;
+    const lastRepairAt = paidCompletionRepairAt.get(repairKey) ?? 0;
+    if (Date.now() - lastRepairAt >= PAID_COMPLETION_REPAIR_TTL_MS) {
+      const repaired = await repairFullyPaidIncompleteOrders({
+        workCountry: explicitCountry.workCountry,
+        actorUserId: me.id,
+      });
+      paidCompletionRepairAt.set(repairKey, Date.now());
+      if (repaired.repaired > 0) invalidateOrdersListDataCache();
+    }
+  }
 
   const where = buildOrdersListWhereFromSearchParams(sp);
   const paymentStatusValues = readMultiParam(sp, "paymentStatus");
