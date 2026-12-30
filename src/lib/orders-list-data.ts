@@ -30,7 +30,7 @@ import {
   loadCollectibleRemainingUsdByOrderId,
 } from "@/lib/orders-list-collectible-remaining";
 import { resolveCountryScope } from "@/lib/country-data-scope";
-import { orderDisplayUsdSigned } from "@/lib/debt-withdrawal-order";
+import { orderDisplayUsdSigned, type OrderMoneyUsdFields } from "@/lib/debt-withdrawal-order";
 
 function fmtUsd2(n: unknown): string | null {
   if (n == null) return null;
@@ -119,23 +119,12 @@ type StatusGroupRow = { status: string; _count: { _all: number }; _sum: { totalU
 type CompletedGroupRow = { isCompleted: boolean; _count: { _all: number }; _sum: { totalUsd: unknown } };
 type IntakeLocationRow = { id: string; name: string };
 type PaymentSumRow = { orderId: string | null; _sum: { amountUsd: unknown } };
-type ResultSummaryLeanRow = {
+type ResultSummaryLeanRow = OrderMoneyUsdFields & {
   id: string;
   customerId: string | null;
-  status: string;
   isCompleted: boolean;
-  amountUsd: unknown;
-  commissionUsd: unknown;
-  totalUsd: unknown;
-  debtWithdrawalUsd: unknown;
 };
-type DebtWithdrawalKpiRow = {
-  status: string;
-  amountUsd: unknown;
-  commissionUsd: unknown;
-  totalUsd: unknown;
-  debtWithdrawalUsd: unknown;
-};
+type DebtWithdrawalKpiRow = OrderMoneyUsdFields;
 type EditRequestsPayload = {
   pendingRows: { orderId: string; requestedByUserId: string }[];
   recentRequests: { orderId: string; status: OrderEditRequestStatus; requestedByUserId: string }[];

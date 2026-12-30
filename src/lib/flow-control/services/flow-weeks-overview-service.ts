@@ -14,7 +14,7 @@ import { formatAhWeekLabel } from "@/lib/weeks/ah-week";
 import { CASH_WEEK_FLOW_LINE_IDS } from "@/lib/cash-control-week-flow";
 import { groupByActivePayments } from "@/lib/payment-record-status";
 import { computeOrderLedgerView } from "@/lib/order-remaining-debt";
-import { orderActiveNetUsd } from "@/lib/debt-withdrawal-order";
+import { orderActiveNetUsd, type OrderMoneyUsdFields } from "@/lib/debt-withdrawal-order";
 import { loadCollectibleRemainingUsdByOrderId } from "@/lib/orders-list-collectible-remaining";
 import { summarizeCustomerBooks } from "@/lib/flow-control/customer-books-display";
 import { OrderStatus as OS } from "@prisma/client";
@@ -33,14 +33,9 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-type OverviewOrderRow = {
+type OverviewOrderRow = OrderMoneyUsdFields & {
   id: string;
   customerId: string | null;
-  totalUsd: unknown;
-  amountUsd: unknown;
-  commissionUsd: unknown;
-  debtWithdrawalUsd: unknown;
-  status: string;
   weekCode: string | null;
 };
 

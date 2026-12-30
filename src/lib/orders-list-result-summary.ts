@@ -1,4 +1,8 @@
-import { isDebtWithdrawalOrderStatus, orderDisplayUsdSigned } from "@/lib/debt-withdrawal-order";
+import {
+  isDebtWithdrawalOrderStatus,
+  orderDisplayUsdSigned,
+  type OrderMoneyUsdFields,
+} from "@/lib/debt-withdrawal-order";
 import { computeOrderLedgerView, roundOrderMoney2 } from "@/lib/order-remaining-debt";
 import {
   ORDERS_KPI_FILTER_KEYS,
@@ -7,14 +11,9 @@ import {
   type OrdersKpiFilterKey,
 } from "@/lib/orders-status-kpi-filter";
 
-export type OrdersResultSummaryMoneyRow = {
+export type OrdersResultSummaryMoneyRow = OrderMoneyUsdFields & {
   id: string;
-  status: string;
   isCompleted: boolean;
-  amountUsd: unknown;
-  commissionUsd: unknown;
-  totalUsd: unknown;
-  debtWithdrawalUsd?: unknown;
   paidUsd: number;
   /** יתרה לגבייה אחרי משיכת חוב FIFO. אם חסר — total−paid. */
   collectibleRemainingUsd?: number | null;

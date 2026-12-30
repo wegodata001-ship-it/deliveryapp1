@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Prisma } from "@prisma/client";
+import { Prisma, type WorkCountryCode as DbWorkCountryCode } from "@prisma/client";
 import { requireExplicitCountryScope } from "@/lib/country-data-scope";
 import { getCustomerInternalBalanceUsd } from "@/lib/customer-open-debt";
 import { executeOrderCancellation } from "@/lib/order-cancellation";
@@ -8,7 +8,7 @@ import { ensureOrderEditRequestTablesOnce } from "@/lib/order-edit-request-boots
 import { OS } from "@/lib/order-status-slugs";
 import { PAYMENT_RECORD_STATUS_ACTIVE } from "@/lib/payment-record-status-shared";
 import { prisma } from "@/lib/prisma";
-import { WORK_COUNTRY_CODES, type WorkCountryCode } from "@/lib/work-country";
+import { WORK_COUNTRY_CODES, isWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
 import { endOfLocalDay, formatLocalYmd, parseLocalDate } from "@/lib/work-week";
 import { ensureWeekOpenOrderAutoCancelTablesOnce } from "@/lib/week-open-order-auto-cancel-bootstrap";
 import {
@@ -36,7 +36,7 @@ type CandidateOrder = {
   status: string;
   weekCode: string | null;
   orderDate: Date | null;
-  countryCode: WorkCountryCode;
+  countryCode: DbWorkCountryCode;
   sourceCountry: string | null;
   debtWithdrawalUsd: Prisma.Decimal | null;
   amountUsd: Prisma.Decimal | null;
@@ -337,6 +337,10 @@ async function processCountryWeek(
     let incomplete = false;
 
     for (const order of orders) {
+      if (!isWorkCountryCode(order.countryCode) || order.countryCode !== scope.workCountry) {
+        skippedCount += 1;
+        continue;
+      }
       const activity = activityByOrder.get(order.id) ?? {
         activePaymentCount: 0,
         breakdownPaidUsd: 0,
@@ -431,6 +435,7 @@ export async function runWeekOpenOrderAutoCancel(opts?: {
   for (const country of WORK_COUNTRY_CODES) weeksByCountry.set(country, new Set());
 
   for (const order of openOrders) {
+    if (!isWorkCountryCode(order.countryCode)) continue;
     const country = order.countryCode;
     const week =
       normalizeAhWeekCode(order.weekCode) ||
