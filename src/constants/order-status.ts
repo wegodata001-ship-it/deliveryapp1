@@ -193,9 +193,9 @@ export function buildOrderStatusLabelRecord(): Record<string, string> {
   return Object.fromEntries(LEGACY_ORDER_STATUS_SLUGS.map((s) => [s, ORDER_STATUS_META[s].label]));
 }
 
-/** סטטוסים שדורשים אישור מנהל לעריכה */
+/** סטטוס שממשיך לדרוש אישור מנהל לעובד. «בוצע» אינו נכלל. */
 export function isLockedOrderStatus(status: string): boolean {
-  return status === OS.COMPLETED || status === OS.CANCELLED;
+  return status === OS.CANCELLED;
 }
 
 export function isDebtWithdrawalStatus(status: string): boolean {

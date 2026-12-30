@@ -39,6 +39,6 @@ describe("orders table action menu and edit flow", () => {
     assert.match(menu, /createPortal/);
     assert.match(menu, /placeOrderActionsMenu/);
     assert.match(menu, /closeMenu\(\);\s*action\(\);/);
-    assert.match(menu, /isOrderOperationCompleted\(row\)/);
+    assert.match(menu, /canUserEditOrder/);
   });
 });

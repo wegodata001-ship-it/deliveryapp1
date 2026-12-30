@@ -44,7 +44,7 @@ describe("order completion lock", () => {
       "src/app/api/orders/payment-method/route.ts",
     ];
     const capture = readFileSync("src/app/admin/capture/actions.ts", "utf8");
-    assert.match(capture, /orderOperationCompletedLockError/);
+    assert.match(capture, /orderEditDeniedReason/);
     assert.match(capture, /updateOrderWorkPanelActionInner/);
     const uncomplete = readFileSync("src/app/admin/orders/actions.ts", "utf8");
     assert.match(uncomplete, /updateOrderCompletedFlagAction/);

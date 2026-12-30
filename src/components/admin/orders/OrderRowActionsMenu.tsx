@@ -4,12 +4,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CreditCard, Eye, FileText, MoreVertical, Pencil } from "lucide-react";
 import type { OrderListRow } from "@/components/admin/OrdersListShell";
-import { isOrderOperationCompleted } from "@/lib/order-completion-lock";
+import { canUserEditOrder } from "@/lib/order-edit-lock";
 import { placeOrderActionsMenu } from "@/lib/order-row-actions-menu-position";
 
 export type OrderRowActionsMenuProps = {
   row: OrderListRow;
   canEditOrders: boolean;
+  viewerIsAdmin: boolean;
   canReceivePayments: boolean;
   onView: (row: OrderListRow) => void;
   onEdit: (row: OrderListRow) => void;
@@ -23,6 +24,7 @@ const MENU_FALLBACK_WIDTH = 148;
 export function OrderRowActionsMenu({
   row,
   canEditOrders,
+  viewerIsAdmin,
   canReceivePayments,
   onView,
   onEdit,
@@ -109,7 +111,15 @@ export function OrderRowActionsMenu({
               <Eye size={14} aria-hidden />
               צפייה
             </button>
-            {canEditOrders && !isOrderOperationCompleted(row) ? (
+            {canEditOrders &&
+            canUserEditOrder(
+              { id: "ui", role: viewerIsAdmin ? "ADMIN" : "EMPLOYEE" },
+              {
+                status: row.status,
+                isCompleted: row.isCompleted,
+                cancelledEditUnlocked: row.editBadge === "unlock",
+              },
+            ) ? (
               <button type="button" role="menuitem" onClick={() => run(() => onEdit(row))}>
                 <Pencil size={14} aria-hidden />
                 עריכה

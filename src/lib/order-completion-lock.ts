@@ -4,8 +4,7 @@ import { OS } from "@/lib/order-status-slugs";
  * נעילת קריאה בלבד להזמנה שסומנה «הושלם».
  * המקור הוא שדה isCompleted הקיים — לא סטטוס «בוצע».
  */
-export const ORDER_OPERATION_COMPLETED_READONLY_ERROR =
-  "הזמנה מסומנת הושלם — צפייה בלבד. הסרת הסימון פותחת את ההזמנה לעריכה.";
+export const ORDER_OPERATION_COMPLETED_READONLY_ERROR = "ההזמנה הושלמה ונעולה לעריכה";
 
 export const ORDER_OPERATION_COMPLETED_STATUS_ERROR =
   "אפשר לסמן הושלם רק להזמנה בסטטוס בוצע או משיכה מחוב";

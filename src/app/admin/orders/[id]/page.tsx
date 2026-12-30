@@ -3,6 +3,7 @@ import { getOrderEditEntryHintAction, type OrderEditEntryHint } from "@/app/admi
 import { requireRoutePermission } from "@/lib/route-access";
 import { prisma } from "@/lib/prisma";
 import { userHasAnyPermission } from "@/lib/admin-auth";
+import { canUserEditOrder } from "@/lib/order-edit-lock";
 import { formatLocalYmd } from "@/lib/work-week";
 import { orderBusinessStatusDisplay } from "@/lib/order-business-status";
 import { orderCountryBadgeClass, orderCountryLabel } from "@/lib/order-countries";
@@ -35,7 +36,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
     requireRoutePermission(["view_orders"]),
     params,
   ]);
-  const canEdit = userHasAnyPermission(me, ["edit_orders"]);
+  const canEditPermission = userHasAnyPermission(me, ["edit_orders"]);
   const docCanView = userHasAnyPermission(me, ["documents.view"]);
   const docCanUpload = userHasAnyPermission(me, ["documents.upload"]);
   const docCanDelete = userHasAnyPermission(me, ["documents.delete"]);
@@ -66,7 +67,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
         isCompleted: true,
       },
     }),
-    canEdit ? getOrderEditEntryHintAction(orderId) : Promise.resolve({ kind: "direct" } as OrderEditEntryHint),
+    canEditPermission ? getOrderEditEntryHintAction(orderId) : Promise.resolve({ kind: "direct" } as OrderEditEntryHint),
     prisma.payment.aggregate({
       where: { orderId, amountUsd: { not: null }, ...activePaidPaymentWhere },
       _sum: { amountUsd: true },
@@ -100,6 +101,17 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
     }),
   ]);
   if (!order) notFound();
+  const canEdit =
+    canEditPermission &&
+    canUserEditOrder(
+      { id: me.id, role: me.role },
+      {
+        status: order.status,
+        isCompleted: order.isCompleted,
+        editUnlockedForUserId: order.editUnlockedForUserId,
+        editUnlockedUntil: order.editUnlockedUntil,
+      },
+    );
   const paidUsd = Number(paidAgg._sum.amountUsd ?? 0);
 
   const paymentFormDisplay = resolveOrderPaymentFormDisplay({
@@ -148,13 +160,13 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
           <h1 className="adm-page-title adm-page-title--sm">הזמנה {order.orderNumber ?? "—"}</h1>
           <p className="adm-order-detail-sub">
             {order.isCompleted
-              ? "דף הזמנה · צפייה בלבד — הזמנה מסומנת הושלם"
+              ? "דף הזמנה · ההזמנה הושלמה ונעולה לעריכה"
               : "דף הזמנה · תצוגה בלבד"}
           </p>
         </div>
         <OrderDetailActions
           orderId={order.id}
-          canEdit={canEdit && !order.isCompleted}
+          canEdit={canEdit}
           editEntryHint={editEntryHint}
         />
       </div>

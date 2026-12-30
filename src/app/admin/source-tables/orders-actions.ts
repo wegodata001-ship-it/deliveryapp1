@@ -3,8 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { clearExpiredOrderEditUnlockForOrder } from "@/app/admin/order-edit-requests/actions";
 import { requireAuth, userHasAnyPermission, isAdminUser } from "@/lib/admin-auth";
-import { canUserEditCompletedOrder } from "@/lib/order-edit-lock";
-import { orderOperationCompletedLockError } from "@/lib/order-completion-lock";
+import { orderEditDeniedReason } from "@/lib/order-edit-lock";
 import {
   getOrderSourcePreview,
   getOrdersSourceKpisCached,
@@ -83,8 +82,8 @@ export async function updateOrderStatusSourceAction(
     },
   });
   if (!orderRow) return { ok: false, error: "הזמנה לא נמצאה" };
-  const completedLock = orderOperationCompletedLockError(orderRow);
-  if (completedLock) return { ok: false, error: completedLock };
+  const editDenied = orderEditDeniedReason(me, orderRow);
+  if (editDenied) return { ok: false, error: editDenied };
   if (!isAdminUser(me)) {
     return { ok: false, error: "עדכון הזמנה דורש אישור מנהל. פתחו את ההזמנה ושלחו בקשת עדכון." };
   }

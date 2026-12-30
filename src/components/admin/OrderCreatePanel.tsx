@@ -1818,8 +1818,8 @@ export function OrderCreatePanel({
   const onSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
-      if (operationCompletedLocked) {
-        setErr(ORDER_OPERATION_COMPLETED_READONLY_ERROR);
+      if (operationCompletedLocked || editGate?.editAllowed === false) {
+        setErr(editGate?.readOnlyReason ?? ORDER_OPERATION_COMPLETED_READONLY_ERROR);
         return;
       }
       void performSave(false);
@@ -1967,8 +1967,12 @@ export function OrderCreatePanel({
     );
   }
 
-  const formLocked = Boolean(isEdit && (editGate?.hasPendingEditRequest || operationCompletedLocked));
+  const editDenied = Boolean(isEdit && editGate && editGate.editAllowed === false);
+  const formLocked = Boolean(isEdit && (editGate?.hasPendingEditRequest || operationCompletedLocked || editDenied));
   const fieldDisabled = isSaving || formLocked;
+  const readOnlyReason =
+    editGate?.readOnlyReason ??
+    (operationCompletedLocked ? ORDER_OPERATION_COMPLETED_READONLY_ERROR : null);
 
 
   return (
@@ -1983,10 +1987,11 @@ export function OrderCreatePanel({
             <span className="adm-oc-pro-header__icon" aria-hidden>
               <FileText size={18} strokeWidth={2.2} />
             </span>
-            <h2>{isEdit ? (operationCompletedLocked ? "צפייה בהזמנה" : "עריכת הזמנה") : "קליטת הזמנה"}</h2>
-            {isEdit && operationCompletedLocked ? (
+            <h2>{isEdit ? (formLocked ? "צפייה בהזמנה" : "עריכת הזמנה") : "קליטת הזמנה"}</h2>
+            {isEdit && (operationCompletedLocked || editDenied) && readOnlyReason ? (
               <span className="adm-order-update-req-badge adm-order-update-req-badge--pending">
-                {ORDER_OPERATION_COMPLETED_READONLY_ERROR}
+                {operationCompletedLocked ? <Lock size={13} strokeWidth={2.2} aria-hidden /> : null}
+                {readOnlyReason}
               </span>
             ) : null}
             {isEdit && editGate?.latestUpdateRequestStatus === OrderEditRequestStatus.PENDING ? (

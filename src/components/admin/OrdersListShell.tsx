@@ -12,6 +12,7 @@ import {
   isOrderOperationCompleted,
 } from "@/lib/order-completion-lock";
 import { applyPendingOrderCompletion } from "@/lib/order-completion-pending";
+import { canUserEditOrder } from "@/lib/order-edit-lock";
 import { useOrderStatusCatalog } from "@/components/admin/OrderStatusCatalogProvider";
 import { OrderStatusSelect } from "@/components/admin/OrderStatusSelect";
 import {
@@ -700,12 +701,23 @@ export function OrdersListShell({
 
   const openOrderOverlay = useCallback(
     (orderId: string, row?: OrderListRow) => {
-      if (!canEditOrders || (row && isOrderOperationCompleted(row))) {
+      if (
+        !canEditOrders ||
+        (row &&
+          !canUserEditOrder(
+            { id: "ui", role: viewerIsAdmin ? "ADMIN" : "EMPLOYEE" },
+            {
+              status: row.status,
+              isCompleted: row.isCompleted,
+              cancelledEditUnlocked: row.editBadge === "unlock",
+            },
+          ))
+      ) {
         router.push(`/admin/orders/${orderId}`);
         return;
       }
       if (row && !viewerIsAdmin) {
-        const sens = row.status === OS.COMPLETED || row.status === OS.CANCELLED;
+        const sens = row.status === OS.CANCELLED;
         if (sens) {
           if (row.editBadge === "unlock") {
             openWindow({ type: "orderCapture", props: { mode: "edit", orderId } });
@@ -1564,6 +1576,7 @@ export function OrdersListShell({
                       <OrderRowActionsMenu
                         row={o}
                         canEditOrders={canEditOrders}
+                        viewerIsAdmin={viewerIsAdmin}
                         canReceivePayments={canReceivePayments}
                         onView={(row) => openOrderView(row.id)}
                         onEdit={(row) => openOrderOverlay(row.id, row)}
@@ -1655,6 +1668,7 @@ export function OrdersListShell({
                   <OrderRowActionsMenu
                     row={o}
                     canEditOrders={canEditOrders}
+                    viewerIsAdmin={viewerIsAdmin}
                     canReceivePayments={canReceivePayments}
                     onView={(row) => openOrderView(row.id)}
                     onEdit={(row) => openOrderOverlay(row.id, row)}

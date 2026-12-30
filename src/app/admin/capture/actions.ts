@@ -128,8 +128,12 @@ import {
 } from "@/lib/customer-code";
 import { normalizeCustomerPlaceInput } from "@/lib/customer-place";
 import { rememberCustomerPlace } from "@/lib/customer-place-catalog";
-import { canUserEditCompletedOrder } from "@/lib/order-edit-lock";
-import { orderOperationCompletedLockError } from "@/lib/order-completion-lock";
+import {
+  ORDER_CANCELLED_EDIT_DENIED,
+  ORDER_EXECUTED_EMPLOYEE_EDIT_DENIED,
+  orderEditDeniedReason,
+} from "@/lib/order-edit-lock";
+import { ORDER_OPERATION_COMPLETED_READONLY_ERROR } from "@/lib/order-completion-lock";
 import { ensureOrderCompletionColumnOnce } from "@/lib/order-completion";
 import { searchCustomersPrisma } from "@/lib/customer-search-prisma";
 import { writeOrderBreakdownInTx } from "@/lib/order-breakdown-write";
@@ -1883,6 +1887,9 @@ export type OrderWorkPanelPayload = {
   /** נעילת עריכה — עובדים שולחים בקשת עדכון במקום שמירה ישירה */
   editGate: {
     employeeEditBlocked: boolean;
+    /** האם המשתמש הנוכחי רשאי לשמור עריכה לפי סטטוס ההזמנה במסד */
+    editAllowed: boolean;
+    readOnlyReason: string | null;
     hasPendingEditRequest: boolean;
     pendingEditRequestOwnedByMe: boolean;
     /** האם שמירה דורשת אישור מנהל (עובדים בלבד) */
@@ -1988,6 +1995,7 @@ export async function getOrderForWorkPanelAction(orderId: string): Promise<Order
       where: { id: order.id },
       select: {
         status: true,
+        isCompleted: true,
         editUnlockedForUserId: true,
         editUnlockedUntil: true,
       },
@@ -2046,7 +2054,25 @@ export async function getOrderForWorkPanelAction(orderId: string): Promise<Order
       orderTotalUsd: orderTotalUsdVal.toFixed(4),
       sourceCountry: coerceOrderCountryForForm(order.sourceCountry) || null,
       editGate: {
-        employeeEditBlocked: false,
+        employeeEditBlocked: orderEditDeniedReason(me, {
+          status: gateRow?.status ?? order.status,
+          isCompleted: gateRow?.isCompleted ?? order.isCompleted,
+          editUnlockedForUserId: gateRow?.editUnlockedForUserId ?? null,
+          editUnlockedUntil: gateRow?.editUnlockedUntil ?? null,
+        }) != null,
+        editAllowed:
+          orderEditDeniedReason(me, {
+            status: gateRow?.status ?? order.status,
+            isCompleted: gateRow?.isCompleted ?? order.isCompleted,
+            editUnlockedForUserId: gateRow?.editUnlockedForUserId ?? null,
+            editUnlockedUntil: gateRow?.editUnlockedUntil ?? null,
+          }) == null,
+        readOnlyReason: orderEditDeniedReason(me, {
+          status: gateRow?.status ?? order.status,
+          isCompleted: gateRow?.isCompleted ?? order.isCompleted,
+          editUnlockedForUserId: gateRow?.editUnlockedForUserId ?? null,
+          editUnlockedUntil: gateRow?.editUnlockedUntil ?? null,
+        }),
         hasPendingEditRequest: !!pendingReq,
         pendingEditRequestOwnedByMe: pendingReq?.requestedByUserId === me.id,
         requiresApprovalOnSave: false,
@@ -2157,17 +2183,16 @@ export async function updateOrderListStatusAction(
     },
   });
   if (!exists) return { ok: false, error: "הזמנה לא נמצאה" };
-  const completedLock = orderOperationCompletedLockError(exists);
-  if (completedLock) return { ok: false, error: completedLock };
+  const editDenied = orderEditDeniedReason(me, exists);
+  if (editDenied) return { ok: false, error: editDenied };
 
   await clearExpiredOrderEditUnlockForOrder(id);
   const gate = await prisma.order.findFirst({
     where: { id },
-    select: { status: true, editUnlockedForUserId: true, editUnlockedUntil: true },
+    select: { status: true, isCompleted: true, editUnlockedForUserId: true, editUnlockedUntil: true },
   });
-  if (!gate || !canUserEditCompletedOrder(me, gate)) {
-    return { ok: false, error: "הזמנה במצב ״בוצע״ או ״מבוטל״ נעולה — שינוי סטטוס דורש אישור מנהל." };
-  }
+  const gateDenied = gate ? orderEditDeniedReason(me, gate) : "הזמנה לא נמצאה";
+  if (gateDenied) return { ok: false, error: gateDenied };
 
   /**
    * משיכה מהחוב — לוגיקה ייעודית:
@@ -2312,21 +2337,18 @@ export async function updateOrderListStatusActionForApi(
   });
   findOrderMs = Math.round(performance.now() - findT0);
   if (!exists) return { ok: false, error: "הזמנה לא נמצאה" };
-  const completedLock = orderOperationCompletedLockError(exists);
-  if (completedLock) return { ok: false, error: completedLock };
-
   const unlockExpired =
     exists.editUnlockedUntil != null && exists.editUnlockedUntil.getTime() < Date.now();
   const effectiveGate = unlockExpired
-    ? { status: exists.status, editUnlockedForUserId: null, editUnlockedUntil: null }
+    ? { status: exists.status, isCompleted: exists.isCompleted, editUnlockedForUserId: null, editUnlockedUntil: null }
     : {
         status: exists.status,
+        isCompleted: exists.isCompleted,
         editUnlockedForUserId: exists.editUnlockedForUserId,
         editUnlockedUntil: exists.editUnlockedUntil,
       };
-  if (!canUserEditCompletedOrder(me, effectiveGate)) {
-    return { ok: false, error: "הזמנה במצב ״בוצע״ או ״מבוטל״ נעולה — שינוי סטטוס דורש אישור מנהל." };
-  }
+  const editDenied = orderEditDeniedReason(me, effectiveGate);
+  if (editDenied) return { ok: false, error: editDenied };
   if (unlockExpired) {
     void clearExpiredOrderEditUnlockForOrder(id).catch(() => {});
   }
@@ -2452,11 +2474,8 @@ export async function updateOrderListPaymentMethodAction(
     select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true, isCompleted: true },
   });
   if (!existing) return { ok: false, error: "הזמנה לא נמצאה" };
-  const completedLock = orderOperationCompletedLockError(existing);
-  if (completedLock) return { ok: false, error: completedLock };
-  if (!canUserEditCompletedOrder(me, existing)) {
-    return { ok: false, error: "הזמנה במצב ״בוצע״ או ״מבוטל״ נעולה — שינוי דורש אישור מנהל." };
-  }
+  const editDenied = orderEditDeniedReason(me, existing);
+  if (editDenied) return { ok: false, error: editDenied };
 
   await prisma.order.update({ where: { id }, data: { paymentMethod: method } });
   return { ok: true };
@@ -2503,11 +2522,8 @@ export async function applyIntakePaymentMethodSwapAction(params: {
     },
   });
   if (!existing) return { ok: false, error: "הזמנה לא נמצאה" };
-  const completedLock = orderOperationCompletedLockError(existing);
-  if (completedLock) return { ok: false, error: completedLock };
-  if (!canUserEditCompletedOrder(me, existing)) {
-    return { ok: false, error: "הזמנה במצב ״בוצע״ או ״מבוטל״ נעולה — שינוי דורש אישור מנהל." };
-  }
+  const editDenied = orderEditDeniedReason(me, existing);
+  if (editDenied) return { ok: false, error: editDenied };
   if (existing.paymentBreakdown.length !== 1) {
     return { ok: false, error: "עדכון אוטומטי זמין רק להזמנה עם אמצעי תשלום מתוכנן אחד. ערכו ידנית." };
   }
@@ -2580,18 +2596,15 @@ export async function updateOrderListPaymentMethodActionForApi(
     select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true, isCompleted: true },
   });
   if (!existing) return { ok: false, error: "הזמנה לא נמצאה" };
-  const completedLock = orderOperationCompletedLockError(existing);
-  if (completedLock) return { ok: false, error: completedLock };
 
   // Same lock-gate behavior as the server action, but without extra refresh.
   const unlockExpired =
     existing.editUnlockedUntil != null && existing.editUnlockedUntil.getTime() < Date.now();
   const effectiveGate = unlockExpired
-    ? { status: existing.status, editUnlockedForUserId: null, editUnlockedUntil: null }
+    ? { status: existing.status, isCompleted: existing.isCompleted, editUnlockedForUserId: null, editUnlockedUntil: null }
     : existing;
-  if (!canUserEditCompletedOrder(me, effectiveGate)) {
-    return { ok: false, error: "הזמנה במצב ״בוצע״ או ״מבוטל״ נעולה — שינוי דורש אישור מנהל." };
-  }
+  const editDenied = orderEditDeniedReason(me, effectiveGate);
+  if (editDenied) return { ok: false, error: editDenied };
   if (unlockExpired) {
     void clearExpiredOrderEditUnlockForOrder(id).catch(() => {});
   }
@@ -2621,8 +2634,8 @@ export async function updateOrderListPaymentLocationAction(
     select: { id: true, status: true, editUnlockedForUserId: true, editUnlockedUntil: true, isCompleted: true },
   });
   if (!existing) return { ok: false, error: "הזמנה לא נמצאה" };
-  const completedLock = orderOperationCompletedLockError(existing);
-  if (completedLock) return { ok: false, error: completedLock };
+  const editDenied = orderEditDeniedReason(me, existing);
+  if (editDenied) return { ok: false, error: editDenied };
 
   const trimmedLoc = (locationId ?? "").trim() || null;
   if (trimmedLoc) {
@@ -2793,8 +2806,6 @@ async function updateOrderWorkPanelActionInner(
     draftName: form.intakeLocationDraftName,
   });
   if (!existing) return { ok: false, error: "הזמנה לא נמצאה" };
-  const completedLock = orderOperationCompletedLockError(existing);
-  if (completedLock) return { ok: false, error: completedLock };
   if (!customerResolved) return { ok: false, error: "לקוח לא נמצא" };
   const customer = customerResolved.customer;
 
@@ -2803,14 +2814,20 @@ async function updateOrderWorkPanelActionInner(
   const unlockExpired =
     existing.editUnlockedUntil != null && existing.editUnlockedUntil.getTime() < Date.now();
   const effectiveGate = unlockExpired
-    ? { status: existing.status, editUnlockedForUserId: null, editUnlockedUntil: null }
-    : { status: existing.status, editUnlockedForUserId: existing.editUnlockedForUserId, editUnlockedUntil: existing.editUnlockedUntil };
-  if (!canUserEditCompletedOrder(me, effectiveGate)) {
-    return {
-      ok: false,
-      error: "הזמנה במצב ״בוצע״ או ״מבוטל״ נעולה לעריכה. נדרש אישור מנהל — שלחו בקשת עריכה מהמסך.",
-    };
-  }
+    ? {
+        status: existing.status,
+        isCompleted: existing.isCompleted,
+        editUnlockedForUserId: null,
+        editUnlockedUntil: null,
+      }
+    : {
+        status: existing.status,
+        isCompleted: existing.isCompleted,
+        editUnlockedForUserId: existing.editUnlockedForUserId,
+        editUnlockedUntil: existing.editUnlockedUntil,
+      };
+  const editDenied = orderEditDeniedReason(me, effectiveGate);
+  if (editDenied) return { ok: false, error: editDenied };
   if (unlockExpired) {
     // Fire-and-forget; result already incorporated in effectiveGate.
     void clearExpiredOrderEditUnlockForOrder(existing.id).catch(() => {});
@@ -3004,8 +3021,21 @@ async function updateOrderWorkPanelActionInner(
   }
 
   capturePerfTimeStart("capture.insertOrder");
+  try {
   await capturePerfTimed("capture.insertOrderRow", () =>
     prisma.$transaction(async (tx) => {
+      const fresh = await tx.order.findFirst({
+        where: { id: existing.id, deletedAt: null },
+        select: {
+          status: true,
+          isCompleted: true,
+          editUnlockedForUserId: true,
+          editUnlockedUntil: true,
+        },
+      });
+      if (!fresh) throw new Error("הזמנה לא נמצאה");
+      const freshDenied = orderEditDeniedReason(me, fresh);
+      if (freshDenied) throw new Error(freshDenied);
       const tOrder = Date.now();
       await tx.order.update({
         where: { id: existing.id },
@@ -3059,6 +3089,19 @@ async function updateOrderWorkPanelActionInner(
       }
     }),
   );
+  } catch (lockErr) {
+    capturePerfTimeEnd("capture.insertOrder");
+    const message = lockErr instanceof Error ? lockErr.message : "";
+    if (
+      message === "הזמנה לא נמצאה" ||
+      message === ORDER_OPERATION_COMPLETED_READONLY_ERROR ||
+      message === ORDER_EXECUTED_EMPLOYEE_EDIT_DENIED ||
+      message === ORDER_CANCELLED_EDIT_DENIED
+    ) {
+      return { ok: false, error: message };
+    }
+    throw lockErr;
+  }
   capturePerfTimeEnd("capture.insertOrder");
 
   if (isDebtWithdrawalOrderStatus(status)) {
