@@ -1,5 +1,5 @@
 /**
- * שער קליטת התשלום חייב להיות זהה לשער ההזמנה. אי־התאמה חוסמת שמירה.
+ * תשלום בשקלים דורש התאמת שער מול ההזמנה. תשלום בדולרים אינו נחסם בגלל שער שונה.
  * עדכון שער ההזמנה נשאר במסך ההזמנה בלבד.
  */
 import assert from "node:assert/strict";
@@ -65,6 +65,7 @@ describe("order-payment rate match", () => {
       paymentRate: 3.9,
       orders: [orderAtRate("3.50")],
       allocatedOrderIds: ["ord-rate-350"],
+      hasIlsPayment: true,
     });
     assert.equal(gate.ok, false);
     if (gate.ok) return;
@@ -79,6 +80,7 @@ describe("order-payment rate match", () => {
       paymentRate: 3.5,
       orders: [orderAtRate("3.50")],
       allocatedOrderIds: ["ord-rate-350"],
+      hasIlsPayment: true,
     });
     assert.equal(gate.ok, true);
   });

@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import type { CustomerCreditMovementRow } from "@/lib/customer-credit-balance";
 import { fetchCustomerCreditLedgerClient } from "@/lib/payment-intake-client";
 import { formatSignedUsdDisplay } from "@/lib/payment-adjustment-fee";
+import { createPortal } from "react-dom";
+import { AdminFreeWindowFrame } from "@/components/admin/AdminFreeWindowFrame";
+import { commissionDetailsDefaultGeometry } from "@/lib/admin-free-window-geometry";
 
 function fmtUsd(amountUsd: number): string {
   return formatSignedUsdDisplay(amountUsd).replace(/^\+\$/, "+$ ").replace(/^-\$/, "-$ ");
@@ -56,23 +59,19 @@ export function CreditBalancePopover({
       ? previewBalanceUsd
       : savedBalanceUsd;
 
-  return (
-    <div className="adm-oc-edit-request-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="payment-nav-confirm-modal commission-balance-popover credit-balance-popover"
-        role="dialog"
-        aria-modal="true"
-        aria-label="פירוט יתרת זכות"
-        onClick={(e) => e.stopPropagation()}
-        dir="rtl"
+  const windowNode = (
+    <div className="adm-work-window-layer" role="presentation">
+      <AdminFreeWindowFrame
+        title={<h2 className="adm-win-title">פירוט יתרת זכות</h2>}
+        isTop
+        onClose={onClose}
+        storageKey="wego.credit-balance.window"
+        panelClassName="credit-balance-window"
+        bodyClassName="credit-balance-window__body"
+        allowMinimize
+        defaultGeometry={commissionDetailsDefaultGeometry}
       >
-        <div className="commission-balance-popover__head">
-          <h4>פירוט יתרת זכות</h4>
-          <button type="button" className="adm-btn adm-btn--ghost adm-btn--dense" onClick={onClose}>
-            סגור
-          </button>
-        </div>
-
+        <div className="commission-balance-popover credit-balance-popover" dir="rtl">
         {busy ? <p className="payment-modal-hint">טוען…</p> : null}
         {err ? <p className="payment-modal-err">{err}</p> : null}
 
@@ -124,7 +123,11 @@ export function CreditBalancePopover({
             +{fmtUsd(footerBalance).replace(/^\+?\$?\s?/, "$")}
           </strong>
         </footer>
-      </div>
+        </div>
+      </AdminFreeWindowFrame>
     </div>
   );
+
+  if (typeof document === "undefined") return windowNode;
+  return createPortal(windowNode, document.body);
 }

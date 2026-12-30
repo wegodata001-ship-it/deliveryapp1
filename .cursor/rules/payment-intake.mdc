@@ -6,6 +6,13 @@ alwaysApply: true
 # Payment intake
 
 - Overpayment is customer credit. Do not display `$0.00` or מאוזן when the payment exceeds the debt.
+- Detect overpayment from collectible debt before this capture versus the current net USD payment. Do not key detection on method or original currency.
+- OPEN remaining is collectible even when SSOT customer debt is still 0. Use `resolvePaymentPreviewCollectibleDebt` / `collectibleDebtFromIntakeSnapshot`.
+- Live header KPI, bottom customer balance, and overpayment surplus use the same projected `projectCustomerNetBalanceUsd`. Do not show header מאוזן while the preview is credit.
+- Overpayment, planned-method deviation, and ILS rate mismatch are independent. A rate block does not hide surplus. USD-only payments are not blocked by rate mismatch.
+- Save, save-and-new, auto-match confirm, and close-with-payment open `זוהה תשלום יתר` until surplus disposition is approved. Returning from that window goes back to payment editing.
+- A later change to amount, method, currency, VAT, rate, week, customer, or selected orders invalidates a previous surplus approval.
+- Keeping surplus as customer credit stores USD cash credit and keeps the original receipt method. Do not create a second cash movement.
 - Use `projectCustomerNetBalanceUsd` for preview, save, reload, ledger, and balances.
 - Compare amounts in the same currency before conversion.
 - Auto-match must include cash, bank transfer, credit, checks, other methods, and combinations.

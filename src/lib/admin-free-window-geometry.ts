@@ -67,6 +67,60 @@ export function clampAdminFreeWindowGeometry(
   };
 }
 
+export function paymentIntakeDefaultGeometry(viewport: ViewportSize): AdminFreeWindowGeometry {
+  if (viewport.width < 720) return maximizedAdminFreeWindowGeometry(viewport);
+  const maxW = Math.max(320, viewport.width - MARGIN * 2);
+  const maxH = Math.max(280, viewport.height - MARGIN * 2);
+  const w = Math.min(1600, maxW);
+  const h = Math.min(Math.max(560, Math.round(viewport.height * 0.92)), maxH);
+  return clampAdminFreeWindowGeometry(
+    {
+      x: Math.round((viewport.width - w) / 2),
+      y: Math.round((viewport.height - h) / 2),
+      w,
+      h,
+      maximized: false,
+    },
+    viewport,
+  );
+}
+
+export function orderEditDefaultGeometry(viewport: ViewportSize): AdminFreeWindowGeometry {
+  if (viewport.width < 720) return maximizedAdminFreeWindowGeometry(viewport);
+  const maxW = Math.max(320, viewport.width - MARGIN * 2);
+  const maxH = Math.max(280, viewport.height - MARGIN * 2);
+  const w = Math.min(1280, maxW);
+  const h = Math.min(Math.max(520, Math.round(viewport.height * 0.86)), maxH);
+  return clampAdminFreeWindowGeometry(
+    {
+      x: Math.round((viewport.width - w) / 2) + 24,
+      y: Math.round((viewport.height - h) / 2) + 16,
+      w,
+      h,
+      maximized: false,
+    },
+    viewport,
+  );
+}
+
+export function autoAdjustDefaultGeometry(viewport: ViewportSize): AdminFreeWindowGeometry {
+  if (viewport.width < 720) return maximizedAdminFreeWindowGeometry(viewport);
+  const maxW = Math.max(320, viewport.width - MARGIN * 2);
+  const maxH = Math.max(280, viewport.height - MARGIN * 2);
+  const w = Math.min(980, maxW);
+  const h = Math.min(Math.max(520, Math.round(viewport.height * 0.86)), maxH);
+  return clampAdminFreeWindowGeometry(
+    {
+      x: Math.round((viewport.width - w) / 2),
+      y: Math.round((viewport.height - h) / 2),
+      w,
+      h,
+      maximized: false,
+    },
+    viewport,
+  );
+}
+
 export function commissionDetailsDefaultGeometry(viewport: ViewportSize): AdminFreeWindowGeometry {
   if (viewport.width < 720) return maximizedAdminFreeWindowGeometry(viewport);
   const maxW = Math.max(320, viewport.width - MARGIN * 2);

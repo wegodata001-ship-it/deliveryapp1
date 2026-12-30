@@ -50,6 +50,7 @@ export type PaymentsSourceFilters = {
   workCountry?: WorkCountryCode;
   fromYmd?: string;
   toYmd?: string;
+  status?: "ACTIVE" | "CANCELLED" | "ALL" | string;
 };
 
 export type PaymentsSourceListQuery = {
@@ -107,7 +108,18 @@ export type PaymentsSourceKpis = {
   creditIls: string;
   checkIls: string;
   collection: PaymentsCollectionSummary;
+  cancelledCount: number;
 };
+
+export type PaymentsSourceStatusFilter = "ACTIVE" | "CANCELLED" | "ALL";
+
+export function normalizePaymentsSourceStatusFilter(
+  raw: string | null | undefined,
+): PaymentsSourceStatusFilter {
+  const value = (raw ?? "").trim().toUpperCase();
+  if (value === "CANCELLED" || value === "ALL") return value;
+  return "ACTIVE";
+}
 
 const PAYMENT_METHOD_FILTER_ALIASES: Record<string, string[]> = {
   CASH: ["CASH"],
@@ -215,6 +227,13 @@ export function buildPaymentsSourceWhere(filters: PaymentsSourceFilters = {}): P
     },
     { NOT: { businessType: { in: ["CUSTOMER_CREDIT", "CREDIT_APPLICATION", "BALANCE_RESET", "ADJUSTMENT_FEE"] } } },
   ];
+
+  const status = normalizePaymentsSourceStatusFilter(filters.status);
+  if (status === "CANCELLED") {
+    and.push({ status: PAYMENT_RECORD_STATUS_CANCELLED });
+  } else if (status !== "ALL") {
+    and.push({ status: { not: PAYMENT_RECORD_STATUS_CANCELLED } });
+  }
 
   const code = filters.paymentCode?.trim();
   if (code) and.push({ paymentCode: { contains: code, mode: "insensitive" } });
@@ -500,19 +519,29 @@ function breakdownFromPaymentRow(r: PaymentListRow): PaymentsListMethodBreakdown
   });
 }
 
+function collectionFilters(filters: PaymentsSourceFilters): PaymentsSourceFilters {
+  return { ...filters, status: "ACTIVE" };
+}
+
 async function loadPaymentsSourceCollection(filters: PaymentsSourceFilters): Promise<{
   totals: PaymentsListMethodBreakdown;
   collection: PaymentsCollectionSummary;
+  cancelledCount: number;
 }> {
-  const where = buildPaymentsSourceWhere(filters);
-  const rows = await prisma.payment.findMany({
-    where: { AND: [where, paymentsCollectionReceiptWhere] },
-    select: paymentListSelect,
-  });
+  const activeWhere = buildPaymentsSourceWhere(collectionFilters(filters));
+  const cancelledWhere = buildPaymentsSourceWhere({ ...filters, status: "CANCELLED" });
+  const [rows, cancelledCount] = await Promise.all([
+    prisma.payment.findMany({
+      where: { AND: [activeWhere, paymentsCollectionReceiptWhere] },
+      select: paymentListSelect,
+    }),
+    prisma.payment.count({ where: cancelledWhere }),
+  ]);
   const totals = sumPaymentsListMethodBreakdowns(rows.map(breakdownFromPaymentRow));
   return {
     totals,
     collection: paymentsCollectionSummaryFromBreakdown(totals, rows.length),
+    cancelledCount,
   };
 }
 
@@ -618,7 +647,7 @@ export async function getPaymentCaptureAllocations(
 export async function getPaymentsSourceKpis(
   filters: PaymentsSourceFilters = {},
 ): Promise<PaymentsSourceKpis> {
-  const { collection } = await loadPaymentsSourceCollection(filters);
+  const { collection, cancelledCount } = await loadPaymentsSourceCollection(filters);
   const weekCode = normalizeAhWeekCode(filters.weekCode) ?? "";
 
   return {
@@ -634,6 +663,7 @@ export async function getPaymentsSourceKpis(
     creditIls: formatPaymentsCollectionAmount(collection.creditIls, "ILS").slice(1),
     checkIls: formatPaymentsCollectionAmount(collection.checkIls, "ILS").slice(1),
     collection,
+    cancelledCount,
   };
 }
 

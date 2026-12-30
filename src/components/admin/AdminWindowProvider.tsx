@@ -11,6 +11,7 @@ type AdminWindowContextValue = {
   openWindow: (payload: AdminWindowPayload) => string;
   closeWindow: (id: string) => void;
   closeTop: () => void;
+  focusWindow: (id: string) => void;
   /** True if any stacked window matches (for nav highlight). */
   isWindowTypeOpen: (type: AdminWindowType) => boolean;
   /** פותח "לקוח חדש" ומחזיר את הנתונים לקליטת הזמנה אחרי שמירה */
@@ -33,6 +34,7 @@ const SSR_ADMIN_WINDOWS_FALLBACK: AdminWindowContextValue = {
   openWindow: () => "",
   closeWindow: () => {},
   closeTop: () => {},
+  focusWindow: () => {},
   isWindowTypeOpen: () => false,
   openCreateCustomerForOrder: () => "",
   completeCustomerCreate: () => false,
@@ -61,6 +63,18 @@ export function AdminWindowProvider({ children }: { children: ReactNode }) {
 
   const closeTop = useCallback(() => {
     setStack((s) => (s.length ? s.slice(0, -1) : s));
+  }, []);
+
+  const focusWindow = useCallback((id: string) => {
+    setStack((s) => {
+      const index = s.findIndex((w) => w.id === id);
+      if (index < 0 || index === s.length - 1) return s;
+      const next = s.slice();
+      const [entry] = next.splice(index, 1);
+      if (!entry) return s;
+      next.push(entry);
+      return next;
+    });
   }, []);
 
   const isWindowTypeOpen = useCallback(
@@ -107,11 +121,12 @@ export function AdminWindowProvider({ children }: { children: ReactNode }) {
       openWindow,
       closeWindow,
       closeTop,
+      focusWindow,
       isWindowTypeOpen,
       openCreateCustomerForOrder,
       completeCustomerCreate,
     }),
-    [stack, openWindow, closeWindow, closeTop, isWindowTypeOpen, openCreateCustomerForOrder, completeCustomerCreate],
+    [stack, openWindow, closeWindow, closeTop, focusWindow, isWindowTypeOpen, openCreateCustomerForOrder, completeCustomerCreate],
   );
 
   return <AdminWindowContext.Provider value={value}>{children}</AdminWindowContext.Provider>;

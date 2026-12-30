@@ -57,7 +57,7 @@ describe("payment intake manual week scope", () => {
 
   it("manual week change does not rewrite payment execution date or global week", () => {
     const modal = readFileSync(join(process.cwd(), "src/components/admin/PaymentModalUpdated.tsx"), "utf8");
-    const apply = modal.slice(modal.indexOf("const applyIntakeWeekCode"), modal.indexOf("const shiftIntakeWeek"));
+    const apply = modal.slice(modal.indexOf("const commitIntakeWeekCode"), modal.indexOf("const shiftIntakeWeek"));
     assert.equal(apply.includes("setPaymentDateYmd"), false);
     assert.equal(apply.includes("setIntakeDateYmd"), false);
     assert.equal(apply.includes("defaultPaymentIntakeDateYmd"), false);

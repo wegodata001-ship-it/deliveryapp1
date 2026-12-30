@@ -87,6 +87,9 @@ export async function exportPaymentsSourceAction(
       fromYmd: filters.fromYmd,
       toYmd: filters.toYmd,
     });
+    if (filters.status === "CANCELLED" || filters.status === "ALL") {
+      summaryLines.push(["תשלומים מבוטלים מוצגים להיסטוריה ואינם נכללים בתקבולים בפועל"]);
+    }
 
     const headers = [
       "מספר תשלום",
@@ -98,7 +101,7 @@ export async function exportPaymentsSourceAction(
       "העברה שקל",
       "העברה דולר",
       "צ׳קים",
-      "סה״כ תשלום ($)",
+      "סה״כ קיזוז ($)",
       "סטטוס",
     ];
     const { formatPaymentsListMixedMoney, formatPaymentsListMoney } = await import(
@@ -138,14 +141,20 @@ export async function exportPaymentsSourceAction(
     const summaryRows = summaryLines
       .filter((line) => line.length > 0)
       .map((line) => [line[0] ?? "", line[1] ?? "", "", "", "", "", "", "", "", "", ""]);
-    const html = buildAtlasExportHtml({
+    const html = `${buildAtlasExportHtml({
       title: `דוח תשלומים · ${workEnvironmentLabelHe(scopedCountry)} · ${stamp}`,
       headers,
       rows: [...data, ["", "", "", "", "", "", "", "", "", "", ""], ...summaryRows],
       meta: {
-        extraMeta: `${workEnvironmentLabelHe(scopedCountry)} · הופק: ${stamp} · קליטות ${collection.captureCount}`,
+        extraMeta: `${workEnvironmentLabelHe(scopedCountry)} · הופק: ${stamp} · קליטות פעילות ${collection.captureCount}`,
       },
-    });
+    })}<style>
+      @media print {
+        body, table, th, td, h1, h2, p, span, strong { color: #000 !important; background: #fff !important; }
+        th { border-bottom: 1px solid #000 !important; }
+        td { border-bottom: 1px solid #999 !important; }
+      }
+    </style>`;
     return {
       ok: true,
       base64: Buffer.from(html, "utf-8").toString("base64"),

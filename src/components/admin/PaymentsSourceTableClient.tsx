@@ -29,7 +29,18 @@ import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 import { WORK_WEEK_CODES_SORTED } from "@/lib/work-week";
 import { TableEmpty, TableError, TableSkeleton } from "@/components/ui/data-table";
 import { prefetchPaymentEntryClient } from "@/lib/payment-entry-client";
-import { BadgeDollarSign, DollarSign, FileSpreadsheet, FileText, Search } from "lucide-react";
+import {
+  BadgeDollarSign,
+  Banknote,
+  CreditCard,
+  DollarSign,
+  FileSpreadsheet,
+  FileText,
+  Landmark,
+  Receipt,
+  Search,
+  Wallet,
+} from "lucide-react";
 
 const PAGE_LIMIT = 25;
 const SEARCH_DEBOUNCE_MS = 350;
@@ -47,6 +58,7 @@ type AdvancedFilters = {
   fromYmd: string;
   toYmd: string;
   collectionCard: PaymentsCollectionCardId | "";
+  status: "ACTIVE" | "CANCELLED" | "ALL";
 };
 
 function emptyFilters(weekCode: string): AdvancedFilters {
@@ -61,6 +73,7 @@ function emptyFilters(weekCode: string): AdvancedFilters {
     fromYmd: "",
     toYmd: "",
     collectionCard: "",
+    status: "ACTIVE",
   };
 }
 
@@ -94,7 +107,7 @@ const TABLE_COLUMNS = [
   { key: "bankIls", label: "העברה שקל", sortable: false },
   { key: "bankUsd", label: "העברה דולר", sortable: false },
   { key: "checks", label: "צ׳קים", sortable: false },
-  { key: "total", label: "סה״כ תשלום", sortable: true },
+  { key: "total", label: "סה״כ קיזוז ($)", sortable: true },
   { key: "status", label: "סטטוס", sortable: true },
   { key: "actions", label: "פעולות", sortable: false },
 ] as const;
@@ -156,6 +169,7 @@ export function PaymentsSourceTableClient({ initialSearch = "" }: { initialSearc
         weekCode: filters.weekCode || undefined,
         fromYmd: filters.fromYmd || undefined,
         toYmd: filters.toYmd || undefined,
+        status: filters.status,
       },
     }),
     [debouncedSearch, sortKey, sortDir, filters, workCountry],
@@ -183,6 +197,18 @@ export function PaymentsSourceTableClient({ initialSearch = "" }: { initialSearc
 
   useEffect(() => {
     runFetch();
+  }, [runFetch]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      runFetch();
+    };
+    window.addEventListener("wego:payments-refresh", onRefresh);
+    window.addEventListener("wego:balances-refresh", onRefresh);
+    return () => {
+      window.removeEventListener("wego:payments-refresh", onRefresh);
+      window.removeEventListener("wego:balances-refresh", onRefresh);
+    };
   }, [runFetch]);
 
   useEffect(() => {
@@ -304,6 +330,25 @@ export function PaymentsSourceTableClient({ initialSearch = "" }: { initialSearc
   const totals = payload?.totals;
   const hasMore = payload?.hasMore ?? false;
   const methodSummaryRows = collection ? paymentsCollectionMethodRows(collection) : [];
+  const scopeLabel = filters.weekCode
+    ? `שבוע ${filters.weekCode}`
+    : filters.fromYmd || filters.toYmd
+      ? `${filters.fromYmd || "…"} — ${filters.toYmd || "…"}`
+      : "כל השבועות";
+  const activeFilterChips = [
+    debouncedSearch ? { key: "search", label: `חיפוש: ${debouncedSearch}` } : null,
+    filters.paymentCode ? { key: "paymentCode", label: `מספר תשלום: ${filters.paymentCode}` } : null,
+    filters.customerCode ? { key: "customerCode", label: `קוד לקוח: ${filters.customerCode}` } : null,
+    filters.customerName ? { key: "customerName", label: `שם לקוח: ${filters.customerName}` } : null,
+    filters.weekCode ? { key: "weekCode", label: `שבוע: ${filters.weekCode}` } : null,
+    filters.paymentMethod ? { key: "paymentMethod", label: `אמצעי: ${filters.paymentMethod}` } : null,
+    filters.currency ? { key: "currency", label: `מטבע: ${filters.currency === "USD" ? "דולר" : "שקל"}` } : null,
+    filters.fromYmd ? { key: "fromYmd", label: `מ־${filters.fromYmd}` } : null,
+    filters.toYmd ? { key: "toYmd", label: `עד ${filters.toYmd}` } : null,
+    filters.status !== "ACTIVE"
+      ? { key: "status", label: filters.status === "CANCELLED" ? "סטטוס: מבוטלים" : "סטטוס: הכל" }
+      : { key: "status", label: "סטטוס: פעילים" },
+  ].filter(Boolean) as Array<{ key: string; label: string }>;
 
   return (
     <div className="adm-source-pro adm-payments-source">
@@ -314,65 +359,97 @@ export function PaymentsSourceTableClient({ initialSearch = "" }: { initialSearc
               type="button"
               className={[
                 "adm-payments-source-kpi-card",
+                "adm-payments-source-kpi-card--count",
                 filters.collectionCard === "captures" ? "adm-payments-source-kpi-card--active" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
               onClick={() => applyCollectionCard("captures")}
             >
-              <span className="adm-payments-source-kpi-lbl">
-                <BadgeDollarSign size={16} strokeWidth={1.75} aria-hidden /> מספר קליטות תשלום
+              <span className="adm-payments-source-kpi-icon" aria-hidden>
+                <Receipt size={20} strokeWidth={1.75} />
               </span>
+              <span className="adm-payments-source-kpi-lbl">מספר קליטות תשלום</span>
               <strong>{kpis.totalPayments.toLocaleString("he-IL")}</strong>
+              <span className="adm-payments-source-kpi-scope">{scopeLabel}</span>
             </button>
             <button
               type="button"
               className={[
                 "adm-payments-source-kpi-card",
+                "adm-payments-source-kpi-card--ils",
                 filters.collectionCard === "totalIls" ? "adm-payments-source-kpi-card--active" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
               onClick={() => applyCollectionCard("totalIls")}
             >
-              <span className="adm-payments-source-kpi-lbl">₪ סה״כ שקלים שהתקבלו</span>
+              <span className="adm-payments-source-kpi-icon" aria-hidden>
+                <Banknote size={20} strokeWidth={1.75} />
+              </span>
+              <span className="adm-payments-source-kpi-lbl">סה״כ שקלים שהתקבלו</span>
               <strong dir="ltr">{formatPaymentsCollectionAmount(collection.totalIls, "ILS")}</strong>
+              <span className="adm-payments-source-kpi-scope">{scopeLabel}</span>
             </button>
             <button
               type="button"
               className={[
                 "adm-payments-source-kpi-card",
+                "adm-payments-source-kpi-card--usd",
                 filters.collectionCard === "totalUsd" ? "adm-payments-source-kpi-card--active" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
               onClick={() => applyCollectionCard("totalUsd")}
             >
-              <span className="adm-payments-source-kpi-lbl">
-                <DollarSign size={16} strokeWidth={1.75} aria-hidden /> סה״כ דולרים שהתקבלו
+              <span className="adm-payments-source-kpi-icon" aria-hidden>
+                <DollarSign size={20} strokeWidth={1.75} />
               </span>
+              <span className="adm-payments-source-kpi-lbl">סה״כ דולרים שהתקבלו</span>
               <strong dir="ltr">{formatPaymentsCollectionAmount(collection.totalUsd, "USD")}</strong>
+              <span className="adm-payments-source-kpi-scope">{scopeLabel}</span>
             </button>
           </div>
           <div className="adm-payments-source-kpi-row adm-payments-source-kpi-row--detail">
-            {methodSummaryRows.map((row) => (
-              <button
-                key={row.id}
-                type="button"
-                className={[
-                  "adm-payments-source-kpi-card",
-                  "adm-payments-source-kpi-card--detail",
-                  filters.collectionCard === row.id ? "adm-payments-source-kpi-card--active" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                onClick={() => applyCollectionCard(row.id)}
-              >
-                <span className="adm-payments-source-kpi-lbl">{row.label}</span>
-                <strong dir="ltr">{formatPaymentsCollectionAmount(row.amount, row.currency)}</strong>
-              </button>
-            ))}
+            {methodSummaryRows.map((row) => {
+              const tone =
+                row.id.startsWith("cash")
+                  ? "cash"
+                  : row.id.startsWith("bank")
+                    ? "bank"
+                    : row.id.startsWith("credit")
+                      ? "credit"
+                      : "check";
+              const Icon =
+                tone === "cash" ? Wallet : tone === "bank" ? Landmark : tone === "credit" ? CreditCard : BadgeDollarSign;
+              return (
+                <button
+                  key={row.id}
+                  type="button"
+                  className={[
+                    "adm-payments-source-kpi-card",
+                    "adm-payments-source-kpi-card--detail",
+                    `adm-payments-source-kpi-card--${tone}`,
+                    filters.collectionCard === row.id ? "adm-payments-source-kpi-card--active" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  onClick={() => applyCollectionCard(row.id)}
+                >
+                  <span className="adm-payments-source-kpi-icon" aria-hidden>
+                    <Icon size={16} strokeWidth={1.75} />
+                  </span>
+                  <span className="adm-payments-source-kpi-lbl">{row.label}</span>
+                  <strong dir="ltr">{formatPaymentsCollectionAmount(row.amount, row.currency)}</strong>
+                </button>
+              );
+            })}
           </div>
+          {kpis.cancelledCount > 0 ? (
+            <p className="adm-payments-source-cancelled-note">
+              {kpis.cancelledCount.toLocaleString("he-IL")} תשלומים מבוטלים בחתך זה אינם נכללים בתקבולים בפועל.
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -496,6 +573,22 @@ export function PaymentsSourceTableClient({ initialSearch = "" }: { initialSearc
             עד
             <input type="date" value={filters.toYmd} onChange={(e) => setFilters((f) => ({ ...f, toYmd: e.target.value }))} />
           </label>
+          <label>
+            סטטוס
+            <select
+              value={filters.status}
+              onChange={(e) =>
+                setFilters((f) => ({
+                  ...f,
+                  status: e.target.value === "CANCELLED" || e.target.value === "ALL" ? e.target.value : "ACTIVE",
+                }))
+              }
+            >
+              <option value="ACTIVE">פעילים</option>
+              <option value="CANCELLED">מבוטלים</option>
+              <option value="ALL">הכל</option>
+            </select>
+          </label>
           <button
             type="button"
             className="adm-btn adm-btn--ghost adm-btn--xs"
@@ -508,6 +601,25 @@ export function PaymentsSourceTableClient({ initialSearch = "" }: { initialSearc
           </button>
         </div>
       ) : null}
+
+      <div className="adm-payments-source-chips" dir="rtl">
+        {activeFilterChips.map((chip) => (
+          <span key={chip.key} className="adm-payments-source-chip">
+            {chip.label}
+          </span>
+        ))}
+        <button
+          type="button"
+          className="adm-btn adm-btn--ghost adm-btn--xs"
+          onClick={() => {
+            weekTouchedRef.current = false;
+            setSearchInput("");
+            setFilters(emptyFilters(activeWeekCode));
+          }}
+        >
+          נקה סינון
+        </button>
+      </div>
 
       {loadError ? <TableError message={loadError} onRetry={() => runFetch()} /> : null}
 
@@ -522,6 +634,11 @@ export function PaymentsSourceTableClient({ initialSearch = "" }: { initialSearc
                       type="button"
                       className="adm-source-sort-btn"
                       disabled={loading}
+                      title={
+                        col.key === "total"
+                          ? "סכום קיזוז החוב בדולר לפי שער הקליטה השמור. אינו סכום הדולרים שהתקבלו בפועל."
+                          : undefined
+                      }
                       onClick={() => {
                         setSortKey(col.key);
                         setSortDir((d) => (sortKey === col.key && d === "asc" ? "desc" : "asc"));
@@ -682,7 +799,7 @@ export function PaymentsSourceTableClient({ initialSearch = "" }: { initialSearc
                               openPayment(r.id);
                             }}
                           >
-                            פתח
+                            פתח תשלום
                           </button>
                         </td>
                       </tr>
@@ -716,7 +833,7 @@ export function PaymentsSourceTableClient({ initialSearch = "" }: { initialSearc
           {totals && collection ? (
             <tfoot>
               <tr className="adm-payments-source-totals">
-                <td colSpan={3}>סה״כ</td>
+                <td colSpan={3}>סה״כ תקבולים פעילים</td>
                 <td className="adm-payments-td-amt">
                   <span dir="ltr">{formatPaymentsListMoney(totals.cashUsd, "USD")}</span>
                 </td>
@@ -740,29 +857,6 @@ export function PaymentsSourceTableClient({ initialSearch = "" }: { initialSearc
                 </td>
                 <td />
                 <td />
-              </tr>
-              {methodSummaryRows.map((row) => (
-                <tr key={row.id} className="adm-payments-source-method-total">
-                  <td colSpan={3}>{row.label}</td>
-                  <td className="adm-payments-td-amt" colSpan={7}>
-                    <span dir="ltr">{formatPaymentsCollectionAmount(row.amount, row.currency)}</span>
-                  </td>
-                  <td colSpan={2} />
-                </tr>
-              ))}
-              <tr className="adm-payments-source-method-total">
-                <td colSpan={3}>סה״כ שקלים שהתקבלו</td>
-                <td className="adm-payments-td-amt" colSpan={7}>
-                  <span dir="ltr">{formatPaymentsCollectionAmount(collection.totalIls, "ILS")}</span>
-                </td>
-                <td colSpan={2} />
-              </tr>
-              <tr className="adm-payments-source-method-total">
-                <td colSpan={3}>סה״כ דולרים שהתקבלו</td>
-                <td className="adm-payments-td-amt" colSpan={7}>
-                  <span dir="ltr">{formatPaymentsCollectionAmount(collection.totalUsd, "USD")}</span>
-                </td>
-                <td colSpan={2} />
               </tr>
             </tfoot>
           ) : null}

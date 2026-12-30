@@ -2,11 +2,13 @@
 
 import { PaymentMethod, Prisma } from "@prisma/client";
 import { ORDER_OPERATION_COMPLETED_READONLY_ERROR } from "@/lib/order-completion-lock";
+import { assertOrdersNotOperationCompleted } from "@/lib/order-completion";
 import { OS } from "@/lib/order-status-slugs";
 import {
   allocatedOrderIdsFromPaymentEntries,
   completeAllocatedOpenOrdersInTx,
 } from "@/lib/payment-intake-order-status";
+import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { revalidateAllKpiCaches } from "@/lib/kpi-cache-revalidate";
 import { scheduleRevalidateAfterPaymentSave } from "@/lib/revalidate-after-payment-save";
@@ -64,7 +66,12 @@ import {
   restoreIntakeOrdersForExistingCapture,
   type ExistingCaptureForEdit,
 } from "@/lib/payment-capture-edit";
-import { DEFAULT_WORK_COUNTRY, normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
+import {
+  DEFAULT_WORK_COUNTRY,
+  normalizeWorkCountryCode,
+  orderSourceCountryFromWorkCountry,
+  type WorkCountryCode,
+} from "@/lib/work-country";
 import { assertSameCountryAllocation, countryScopeErrorMessage, requireExplicitCountryScope } from "@/lib/country-data-scope";
 import {
   getCustomerInternalBalanceUsd,
@@ -84,7 +91,12 @@ import {
 } from "@/lib/payment-work-week";
 import { formatLocalYmd, parseLocalDate, parseLocalDateTime } from "@/lib/work-week";
 import {
+  paymentIntakeWeekFinancialScope,
+  toCustomerBalanceCalcScope,
+} from "@/lib/customer-financial-scope";
+import {
   calculatePaymentLine,
+  effectiveVatModeForLine,
   paymentIntakeIlsBreakdown,
   paymentLineAppliesVat,
   calculateTotals,
@@ -125,6 +137,7 @@ import {
 import {
   allocatedOrderIdsForRateCheck,
   paymentIntakeOrderRateGate,
+  paymentLinesHaveIlsAmount,
 } from "@/lib/payment-intake-order-rate-match";
 import { orderDollarRate } from "@/lib/payment-fx-difference";
 import { loadPaymentIntakeOrdersForSave } from "@/lib/payment-intake-load";
@@ -496,30 +509,31 @@ export async function savePaymentUpdatedAction(
       return { ok: false, error: "לא נמצאה יתרה פתוחה לאיפוס" };
     }
   }
+  const cid = form.customerId.trim();
+  if (!cid) return { ok: false, error: "חסר לקוח" };
+
+  let fin: Awaited<ReturnType<typeof loadFinanceSettingsSerialized>>;
   try {
-    await assertCreatedByUserExists(me.id);
+    const [, custOk, loadedFin] = await Promise.all([
+      assertCreatedByUserExists(me.id),
+      prisma.customer.findFirst({
+        where: { id: cid, deletedAt: null, isActive: true },
+        select: { id: true, displayName: true },
+      }),
+      loadFinanceSettingsSerialized("payment-capture"),
+      applyPaymentCustomerDraftsIfNeeded({
+        customerId: cid,
+        draftNameAr: form.draftNameAr,
+        draftNameEn: form.draftNameEn,
+        draftPhone: form.draftPhone,
+      }),
+    ]);
+    if (!custOk) return { ok: false, error: "לקוח לא נמצא" };
+    fin = loadedFin;
   } catch (e) {
     if (e instanceof SessionUserInvalidError) return { ok: false, error: "User Session Invalid" };
     throw e;
   }
-
-  const cid = form.customerId.trim();
-  if (!cid) return { ok: false, error: "חסר לקוח" };
-
-  const custOk = await prisma.customer.findFirst({
-    where: { id: cid, deletedAt: null, isActive: true },
-    select: { id: true, displayName: true },
-  });
-  if (!custOk) return { ok: false, error: "לקוח לא נמצא" };
-
-  await applyPaymentCustomerDraftsIfNeeded({
-    customerId: cid,
-    draftNameAr: form.draftNameAr,
-    draftNameEn: form.draftNameEn,
-    draftPhone: form.draftPhone,
-  });
-
-  const fin = await loadFinanceSettingsSerialized("payment-capture");
   const base = new Prisma.Decimal(fin.baseDollarRate);
   const fee = new Prisma.Decimal(fin.dollarFee);
 
@@ -625,14 +639,26 @@ export async function savePaymentUpdatedAction(
     weekCodeForPaymentIntakeOrders(form.weekCode) ?? form.weekCode?.trim() ?? null;
   const payCountryEarly = normalizeWorkCountryCode(form.workCountry);
   if (!payCountryEarly) return { ok: false, error: "יש לבחור מדינה תקינה לפני קליטת תשלום" };
-  const saveDebtScope = openDebtScopeForWorkCountry(form.workCountry);
-  const [allSaveOrdersResult, openDebtResult] = await Promise.all([
+  const saveDebtScope = toCustomerBalanceCalcScope(
+    paymentIntakeWeekFinancialScope({
+      selectedWeekCode: ordersSourceWeek,
+      sourceCountry: orderSourceCountryFromWorkCountry(payCountryEarly),
+    }),
+  );
+  const saveCreditScope = toCustomerBalanceCalcScope(
+    paymentIntakeWeekFinancialScope({
+      selectedWeekCode: resolveSubmittedPaymentWorkWeek(form.weekCode),
+      sourceCountry: orderSourceCountryFromWorkCountry(payCountryEarly),
+    }),
+  );
+  const [allSaveOrdersResult, openDebtResult, prefetchedCreditPoolUsd] = await Promise.all([
     loadPaymentIntakeOrdersForSave({
       customerId: cid,
-      weekCodeForOpenBalances: null,
+      weekCodeForOpenBalances: ordersSourceWeek,
       paymentWorkCountryRaw: form.workCountry,
     }),
     getCustomerOpenDebt(cid, saveDebtScope),
+    getCustomerCreditBalanceUsd(cid, saveCreditScope),
   ]);
   if (!allSaveOrdersResult.ok) return allSaveOrdersResult;
   const weekEnd = paymentIntakeAhWeekEndDate(ordersSourceWeek);
@@ -690,6 +716,14 @@ export async function savePaymentUpdatedAction(
   ];
   const selectedOrderIds =
     form.includedOrderIds == null ? null : new Set(form.includedOrderIds);
+  if (selectedOrderIds) {
+    const allowedIds = new Set(intakeOrdersResult.orders.map((order) => order.id));
+    for (const orderId of selectedOrderIds) {
+      if (!allowedIds.has(orderId)) {
+        return { ok: false, error: "לא ניתן לשייך תשלום להזמנה שאינה בחתך השבוע שנבחר" };
+      }
+    }
+  }
   const selectedIntakeOrders = intakeOrdersResult.orders.filter(
     (order) => selectedOrderIds == null || selectedOrderIds.has(order.id),
   );
@@ -845,7 +879,7 @@ export async function savePaymentUpdatedAction(
   // of "אין יעד להקצאה לסכום הדולר" when the open order's orderDate fell outside the
   // AH-week window even though the UI clearly showed it as having open debt.
   const payCountry = payCountryEarly;
-  const orders = allSaveOrdersResult.orders;
+  const orders = intakeOrdersResult.orders;
   // B: save/preview/reset/apply-credit use effective remaining → collectible.
   const bases = toPaymentIntakeBases(orders);
 
@@ -1252,6 +1286,7 @@ export async function savePaymentUpdatedAction(
       allocatedOrderIds: allocatedOrderIdsForRateCheck(
         allocationEntries.map(([orderId, amountUsd]) => ({ orderId, amountUsd })),
       ),
+      hasIlsPayment: paymentLinesHaveIlsAmount(form.payments ?? []),
     });
     if (!orderRateGate.ok) return { ok: false, error: orderRateGate.error };
 
@@ -1386,7 +1421,7 @@ export async function savePaymentUpdatedAction(
     }
     const noteT = (n.note ?? n.usdNote ?? n.ilsNote ?? "").trim();
     if (noteT) parts.push(`note=${noteT}`);
-    parts.push(`vatMode=${n.vatMode}`);
+    parts.push(`vatMode=${effectiveVatModeForLine(n)}`);
     return parts.join(" | ");
   });
   const structuredMethodAllocations = form.payments.flatMap((raw) => {
@@ -1455,7 +1490,6 @@ export async function savePaymentUpdatedAction(
   const pendingAudits: Prisma.AuditLogCreateManyInput[] = [];
 
   const allocOrderIds = [...new Set(allocationEntries.map(([id]) => id))];
-  const closureBefore = allocOrderIds.length > 0 ? await loadOrderClosureSnapshot(allocOrderIds) : [];
   const allocOrderSelect = {
     id: true,
     orderNumber: true,
@@ -1463,16 +1497,16 @@ export async function savePaymentUpdatedAction(
     countryCode: true,
     paymentBreakdown: { select: { paymentMethod: true } },
   } as const;
-  const allocOrdersById = new Map(
-    (
-      allocOrderIds.length > 0
-        ? await prisma.order.findMany({
-            where: { id: { in: allocOrderIds }, customerId: cid, deletedAt: null, countryCode: payWorkCountry },
-            select: allocOrderSelect,
-          })
-        : []
-    ).map((o) => [o.id, o] as const),
-  );
+  const [closureBefore, allocOrders] = await Promise.all([
+    allocOrderIds.length > 0 ? loadOrderClosureSnapshot(allocOrderIds) : Promise.resolve([]),
+    allocOrderIds.length > 0
+      ? prisma.order.findMany({
+          where: { id: { in: allocOrderIds }, customerId: cid, deletedAt: null, countryCode: payWorkCountry },
+          select: allocOrderSelect,
+        })
+      : Promise.resolve([]),
+  ]);
+  const allocOrdersById = new Map(allocOrders.map((o) => [o.id, o] as const));
   for (const id of allocOrderIds) {
     const order = allocOrdersById.get(id);
     if (!order) return { ok: false, error: "לא ניתן להקצות תשלום להזמנה במדינה אחרת" };
@@ -1538,8 +1572,7 @@ export async function savePaymentUpdatedAction(
 
   let balanceResetAudits: Prisma.AuditLogCreateManyInput[] = [];
 
-  const debtScope = openDebtScopeForWorkCountry(payWorkCountry);
-  const creditPoolUsd = await getCustomerCreditBalanceUsd(cid, debtScope);
+  const creditPoolUsd = prefetchedCreditPoolUsd;
   const creditAvailableUsd = new Prisma.Decimal(Math.max(0, creditPoolUsd).toFixed(2));
 
   if (form.applyCustomerBalanceReset && form.applyCustomerBalanceResetFromCredit) {
@@ -2145,6 +2178,8 @@ export async function savePaymentUpdatedAction(
             paymentCaptureContext: {
               primaryPaymentCode: primaryCode,
               paymentNumber: allocated.paymentNumber,
+              paymentId: primaryPaymentId,
+              skipCompletionCheck: true,
               payWorkCountry,
               weekCode,
               paymentDate,
@@ -2195,6 +2230,8 @@ export async function savePaymentUpdatedAction(
           paymentCaptureContext: {
             primaryPaymentCode: primaryCode,
             paymentNumber: allocated.paymentNumber,
+            paymentId: primaryPaymentId,
+            skipCompletionCheck: true,
             payWorkCountry,
             weekCode,
             paymentDate,
@@ -2222,64 +2259,15 @@ export async function savePaymentUpdatedAction(
   }
 
   // תיעוד Recalculate (Audit) — לפני/אחרי, בלי שינוי נתונים קיימים.
-  // מטרת הרישום: שקיפות מלאה למה קרה למסמכים בעקבות FIFO והסגירה.
-  try {
-    if (allocOrderIds.length > 0) {
-      const closureAfter = await loadOrderClosureSnapshot(allocOrderIds);
-      const beforeById = new Map(closureBefore.map((r) => [r.orderId, r]));
-      const afterById = new Map(closureAfter.map((r) => [r.orderId, r]));
-      const audits: Prisma.AuditLogCreateManyInput[] = [];
-
-      const EPS = 0.009;
-      for (const oid of allocOrderIds) {
-        const b = beforeById.get(oid) ?? null;
-        const a = afterById.get(oid) ?? null;
-        if (!a) continue;
-        if (
-          b &&
-          Math.abs(b.paidUsd - a.paidUsd) <= EPS &&
-          Math.abs(b.remainingUsd - a.remainingUsd) <= EPS &&
-          b.status === a.status
-        ) {
-          continue;
-        }
-        audits.push({
-          userId: me.id,
-          actionType: "PAYMENT_CLOSURE_RECALC",
-          entityType: "Order",
-          entityId: oid,
-          oldValue: b
-            ? ({
-                paidUsd: b.paidUsd.toFixed(2),
-                remainingUsd: b.remainingUsd.toFixed(2),
-                status: b.status,
-              } satisfies Prisma.InputJsonValue)
-            : Prisma.JsonNull,
-          newValue: {
-            paidUsd: a.paidUsd.toFixed(2),
-            remainingUsd: a.remainingUsd.toFixed(2),
-            status: a.status,
-          } satisfies Prisma.InputJsonValue,
-          metadata: {
-            orderNumber: a.orderNumber,
-            totalUsd: a.totalUsd.toFixed(2),
-            customerId: cid,
-            paymentCaptureCode: primaryCode,
-            paymentNumber: allocated.paymentNumber,
-            weekCode: weekCode ?? null,
-            workCountry: payWorkCountry,
-            at: new Date().toISOString(),
-          } satisfies Prisma.InputJsonValue,
-        });
-      }
-
-      if (audits.length > 0) {
-        await prisma.auditLog.createMany({ data: audits });
-      }
-    }
-  } catch {
-    // Audit is best-effort; never block payment save completion.
-  }
+  // רץ אחרי התשובה כדי לא להאריך את שמירת התשלום.
+  const closureAuditOrderIds = [...allocOrderIds];
+  const closureAuditBefore = closureBefore;
+  const closureAuditUserId = me.id;
+  const closureAuditCode = primaryCode;
+  const closureAuditNumber = allocated.paymentNumber;
+  const closureAuditWeek = weekCode ?? null;
+  const closureAuditCountry = payWorkCountry;
+  const closureAuditCustomerId = cid;
 
   invalidateCollectibleRemainingCache();
   const targetOrderIdSet =
@@ -2289,13 +2277,52 @@ export async function savePaymentUpdatedAction(
   const postSaveCollectiblePromise = existingCapture
     ? loadCollectibleRemainingUsdByOrderId([cid], payWorkCountry)
     : null;
-  let customerBalanceUsd: Prisma.Decimal;
+  const customerBalancePromise = getCustomerInternalBalanceUsd(
+    cid,
+    openDebtScopeForWorkCountry(payWorkCountry),
+  );
+  const surplusAppliedPromise =
+    allocated.paymentNumber != null && deferredSurplusUsd > ALLOC_EPS
+      ? prisma.payment.findMany({
+          where: {
+            customerId: cid,
+            paymentNumber: allocated.paymentNumber,
+            status: PAYMENT_RECORD_STATUS_ACTIVE,
+            businessType: { in: ["CUSTOMER_CREDIT", "ADJUSTMENT_FEE"] },
+          },
+          select: { amountUsd: true },
+        })
+      : Promise.resolve([] as Array<{ amountUsd: Prisma.Decimal | null }>);
+
+  let customerBalanceUsd = new Prisma.Decimal(0);
   try {
-    customerBalanceUsd = await getCustomerInternalBalanceUsd(
-      cid,
-      openDebtScopeForWorkCountry(payWorkCountry),
+  let remainingDebtUsd = 0;
+  if (postSaveCollectiblePromise) {
+    const postSaveCollectible = await postSaveCollectiblePromise;
+    for (const [orderId, open] of postSaveCollectible) {
+      if (targetOrderIdSet && !targetOrderIdSet.has(orderId)) continue;
+      if (open > ALLOC_EPS) {
+        remainingDebtUsd = roundMoney2(remainingDebtUsd + open);
+      }
+    }
+  } else {
+    let preSaveRemainingUsd = 0;
+    for (const order of allSaveOrdersResult.orders) {
+      if (targetOrderIdSet && !targetOrderIdSet.has(order.id)) continue;
+      preSaveRemainingUsd = roundMoney2(preSaveRemainingUsd + Math.max(0, Number(order.dbRemainingUsd) || 0));
+    }
+    const allocatedUsd = roundMoney2(
+      allocationEntries.reduce((sum, [, amountUsd]) => sum + amountUsd, 0),
     );
-    await persistCustomerBalanceSnapshot(cid, customerBalanceUsd);
+    remainingDebtUsd = roundMoney2(Math.max(0, preSaveRemainingUsd - allocatedUsd));
+  }
+  if (form.applyCustomerBalanceReset || form.applyCustomerBalanceResetFromCredit) {
+    remainingDebtUsd = 0;
+  }
+  const targetOrderIds = allocationEntries.map(([id]) => id);
+
+  try {
+    customerBalanceUsd = await customerBalancePromise;
   } catch (error) {
     console.error("[payment.save] balance snapshot failed after commit", {
       customerId: cid,
@@ -2317,55 +2344,86 @@ export async function savePaymentUpdatedAction(
       customerBalanceUsd = new Prisma.Decimal(0);
     }
   }
+  const postCommitBalance = customerBalanceUsd;
+  const postCommitPaymentId = primaryPaymentId;
+  const postCommitWeek = weekCode;
+  const postCommitUserId = me.id;
   try {
-    if (weekCode) {
-      await invalidateWeekBalanceIfBalanced({
-        weekCode,
-        userId: me.id,
-        reason: "עריכת תשלום",
-        trigger: primaryPaymentId ?? undefined,
-        workCountry: payWorkCountry,
+    after(() => {
+      void persistCustomerBalanceSnapshot(closureAuditCustomerId, postCommitBalance).catch((error) => {
+        console.error("[payment.save] deferred balance snapshot failed", error);
       });
-    }
-    scheduleRevalidateAfterPaymentSave();
-
-    let remainingDebtUsd = 0;
-    if (postSaveCollectiblePromise) {
-      const postSaveCollectible = await postSaveCollectiblePromise;
-      for (const [orderId, open] of postSaveCollectible) {
-        if (targetOrderIdSet && !targetOrderIdSet.has(orderId)) continue;
-        if (open > ALLOC_EPS) {
-          remainingDebtUsd = roundMoney2(remainingDebtUsd + open);
+      if (postCommitWeek) {
+        void invalidateWeekBalanceIfBalanced({
+          weekCode: postCommitWeek,
+          userId: postCommitUserId,
+          reason: "עריכת תשלום",
+          trigger: postCommitPaymentId ?? undefined,
+          workCountry: closureAuditCountry,
+        }).catch((error) => {
+          console.error("[payment.save] deferred week balance failed", error);
+        });
+      }
+      void (async () => {
+        if (closureAuditOrderIds.length === 0) return;
+        const closureAfter = await loadOrderClosureSnapshot(closureAuditOrderIds);
+        const beforeById = new Map(closureAuditBefore.map((r) => [r.orderId, r]));
+        const afterById = new Map(closureAfter.map((r) => [r.orderId, r]));
+        const audits: Prisma.AuditLogCreateManyInput[] = [];
+        const EPS = 0.009;
+        for (const oid of closureAuditOrderIds) {
+          const b = beforeById.get(oid) ?? null;
+          const a = afterById.get(oid) ?? null;
+          if (!a) continue;
+          if (
+            b &&
+            Math.abs(b.paidUsd - a.paidUsd) <= EPS &&
+            Math.abs(b.remainingUsd - a.remainingUsd) <= EPS &&
+            b.status === a.status
+          ) {
+            continue;
+          }
+          audits.push({
+            userId: closureAuditUserId,
+            actionType: "PAYMENT_CLOSURE_RECALC",
+            entityType: "Order",
+            entityId: oid,
+            oldValue: b
+              ? ({
+                  paidUsd: b.paidUsd.toFixed(2),
+                  remainingUsd: b.remainingUsd.toFixed(2),
+                  status: b.status,
+                } satisfies Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+            newValue: {
+              paidUsd: a.paidUsd.toFixed(2),
+              remainingUsd: a.remainingUsd.toFixed(2),
+              status: a.status,
+            } satisfies Prisma.InputJsonValue,
+            metadata: {
+              orderNumber: a.orderNumber,
+              totalUsd: a.totalUsd.toFixed(2),
+              customerId: closureAuditCustomerId,
+              paymentCaptureCode: closureAuditCode,
+              paymentNumber: closureAuditNumber,
+              weekCode: closureAuditWeek,
+              workCountry: closureAuditCountry,
+              at: new Date().toISOString(),
+            } satisfies Prisma.InputJsonValue,
+          });
         }
-      }
-    } else {
-      let preSaveRemainingUsd = 0;
-      for (const order of allSaveOrdersResult.orders) {
-        if (targetOrderIdSet && !targetOrderIdSet.has(order.id)) continue;
-        preSaveRemainingUsd = roundMoney2(preSaveRemainingUsd + Math.max(0, Number(order.dbRemainingUsd) || 0));
-      }
-      const allocatedUsd = roundMoney2(
-        allocationEntries.reduce((sum, [, amountUsd]) => sum + amountUsd, 0),
-      );
-      remainingDebtUsd = roundMoney2(Math.max(0, preSaveRemainingUsd - allocatedUsd));
-    }
-    const targetOrderIds = allocationEntries.map(([id]) => id);
+        if (audits.length > 0) await prisma.auditLog.createMany({ data: audits });
+      })().catch(() => {});
+    });
+  } catch {
+    void persistCustomerBalanceSnapshot(closureAuditCustomerId, postCommitBalance).catch(() => {});
+  }
+  scheduleRevalidateAfterPaymentSave();
 
-    let surplusAlreadyAppliedUsd = 0;
-    if (allocated.paymentNumber != null && deferredSurplusUsd > ALLOC_EPS) {
-      const appliedRows = await prisma.payment.findMany({
-        where: {
-          customerId: cid,
-          paymentNumber: allocated.paymentNumber,
-          status: PAYMENT_RECORD_STATUS_ACTIVE,
-          businessType: { in: ["CUSTOMER_CREDIT", "ADJUSTMENT_FEE"] },
-        },
-        select: { amountUsd: true },
-      });
-      surplusAlreadyAppliedUsd = roundMoney2(
-        appliedRows.reduce((s, r) => s + Number(r.amountUsd ?? 0), 0),
-      );
-    }
+    const appliedRows = await surplusAppliedPromise;
+    const surplusAlreadyAppliedUsd = roundMoney2(
+      appliedRows.reduce((s, r) => s + Number(r.amountUsd ?? 0), 0),
+    );
 
     const postSaveOutcome = computePaymentIntakePostSaveOutcome({
       remainingDebtUsd,
@@ -2919,6 +2977,8 @@ async function applyCustomerOutstandingBalanceResetInTx(
     paymentCaptureContext?: {
       primaryPaymentCode: string;
       paymentNumber: number;
+      paymentId?: string | null;
+      skipCompletionCheck?: boolean;
       payWorkCountry?: string | null;
       weekCode?: string | null;
       paymentDate?: Date;
@@ -3098,6 +3158,8 @@ async function applyCustomerOutstandingBalanceResetInTx(
       ? {
           primaryPaymentCode: captureCtx.primaryPaymentCode,
           paymentNumber: captureCtx.paymentNumber,
+          paymentId: captureCtx.paymentId,
+          skipCompletionCheck: true,
           payWorkCountry: captureCtx.payWorkCountry,
           weekCode: captureCtx.weekCode ?? weekCode,
           paymentDate: captureCtx.paymentDate,
@@ -3126,6 +3188,8 @@ async function applyCustomerOutstandingBalanceResetInTx(
       poolClosureCtx = {
         primaryPaymentCode: captureCtx.primaryPaymentCode,
         paymentNumber: captureCtx.paymentNumber,
+        paymentId: captureCtx.paymentId,
+        skipCompletionCheck: true,
         payWorkCountry: normalizeWorkCountryCode(capPay.countryCode) ?? undefined,
         weekCode: capPay.weekCode ?? weekCode,
         paymentDate: capPay.paymentDate,
@@ -3142,6 +3206,11 @@ async function applyCustomerOutstandingBalanceResetInTx(
 
   const performedAt = new Date().toISOString();
   const auditEntries: Prisma.AuditLogCreateManyInput[] = [];
+
+  await assertOrdersNotOperationCompleted(
+    orderResets.map((row) => row.orderId),
+    tx,
+  );
 
   for (const row of orderResets) {
     if (
@@ -3166,8 +3235,8 @@ async function applyCustomerOutstandingBalanceResetInTx(
       row.calc.differenceUsd > BALANCE_RESET_TOLERANCE_USD
     ) {
       const overUsd = new Prisma.Decimal(row.calc.differenceUsd.toFixed(4));
-      let capturePaymentId: string | null = null;
-      if (captureCtx?.paymentNumber) {
+      let capturePaymentId: string | null = captureCtx?.paymentId?.trim() || null;
+      if (!capturePaymentId && captureCtx?.paymentNumber) {
         const cap = await tx.payment.findFirst({
           where: {
             customerId: cid,
@@ -3224,11 +3293,6 @@ async function applyCustomerOutstandingBalanceResetInTx(
       });
     }
 
-    const lockedOrder = await tx.order.findFirst({
-      where: { id: row.orderId, isCompleted: true },
-      select: { id: true },
-    });
-    if (lockedOrder) throw new Error(ORDER_OPERATION_COMPLETED_READONLY_ERROR);
     await tx.order.update({
       where: { id: row.orderId },
       data: { status: OS.COMPLETED },
@@ -4026,6 +4090,7 @@ export async function applyCustomerCreditToOpenOrdersAction(input: {
               },
             ],
             allocatedOrderIds: [ord.orderId],
+            hasIlsPayment: false,
           });
           if (!creditRateGate.ok) throw new Error(creditRateGate.error);
 

@@ -22,6 +22,7 @@ export type CommissionPoolClosureInput = {
     primaryPaymentCode: string;
     paymentNumber: number;
     paymentId?: string | null;
+    skipCompletionCheck?: boolean;
     payWorkCountry?: string | null;
     weekCode?: string | null;
     paymentDate?: Date;
@@ -44,7 +45,9 @@ export async function applyCommissionPoolDebtClosureInTx(
   if (resetUsd.lte(new Prisma.Decimal("0.01"))) {
     throw new Error("סכום איפוס מעמלה לא תקין");
   }
-  await assertOrdersNotOperationCompleted([input.orderId]);
+  if (!input.paymentCaptureContext?.skipCompletionCheck) {
+    await assertOrdersNotOperationCompleted([input.orderId], tx);
+  }
 
   const ctx = input.paymentCaptureContext;
   let capturePaymentId = ctx?.paymentId?.trim() || null;

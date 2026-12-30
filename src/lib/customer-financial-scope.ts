@@ -19,6 +19,8 @@ export type CustomerFinancialCalcScope = {
   from?: Date | null;
   to?: Date | null;
   sourceCountry?: OrderSourceCountry | null;
+  /** כשמוגדר — רשומות עם weekCode מאוחר מהשבוע הזה לא נכללות */
+  weekCode?: string | null;
   orderStatuses?: string[] | null;
   metrics?: {
     onQuery?: (kind: "orders" | "payments", ms: number) => void;
@@ -34,6 +36,8 @@ export type CustomerFinancialScope = {
   cutoffYmd?: string | null;
   fromYmd?: string | null;
   sourceCountry?: OrderSourceCountry | null;
+  /** שבוע קליטה — מונע יתרות משבוע עתידי גם כשתאריך התשלום נופל בשבת החתך */
+  weekCode?: string | null;
   orderStatuses?: string[] | null;
   metrics?: CustomerFinancialCalcScope["metrics"];
 };
@@ -70,6 +74,7 @@ export function paymentIntakeWeekFinancialScope(input: {
   return historicalCustomerFinancialScope({
     cutoffYmd,
     sourceCountry: input.sourceCountry ?? null,
+    weekCode,
   });
 }
 
@@ -77,6 +82,7 @@ export function historicalCustomerFinancialScope(input: {
   cutoffYmd: string;
   fromYmd?: string | null;
   sourceCountry?: OrderSourceCountry | null;
+  weekCode?: string | null;
   orderStatuses?: string[] | null;
   metrics?: CustomerFinancialCalcScope["metrics"];
 }): CustomerFinancialScope {
@@ -85,6 +91,7 @@ export function historicalCustomerFinancialScope(input: {
     cutoffYmd: input.cutoffYmd.trim(),
     fromYmd: input.fromYmd?.trim() || null,
     sourceCountry: input.sourceCountry ?? null,
+    weekCode: input.weekCode?.trim() || null,
     orderStatuses: input.orderStatuses ?? null,
     metrics: input.metrics,
   };
@@ -151,6 +158,7 @@ export function toCustomerBalanceCalcScope(scope: CustomerFinancialScope): Custo
   if (scope.kind === "CURRENT") {
     return {
       sourceCountry: scope.sourceCountry ?? null,
+      weekCode: scope.weekCode ?? null,
       orderStatuses: scope.orderStatuses ?? null,
       metrics: scope.metrics,
     };
@@ -161,6 +169,7 @@ export function toCustomerBalanceCalcScope(scope: CustomerFinancialScope): Custo
     from: from ? parseLocalDate(from) : null,
     to: cutoff ? endOfLocalDay(cutoff) : null,
     sourceCountry: scope.sourceCountry ?? null,
+    weekCode: scope.weekCode ?? null,
     orderStatuses: scope.orderStatuses ?? null,
     metrics: scope.metrics,
   };
@@ -189,12 +198,14 @@ export function normalizeCustomerAccountBalanceQuery(
           cutoffYmd: toYmd,
           fromYmd: fromYmd || null,
           sourceCountry: scope.sourceCountry ?? null,
+          weekCode: scope.weekCode ?? null,
           orderStatuses: scope.orderStatuses ?? null,
           metrics: scope.metrics,
         })
       : {
           kind: "CURRENT",
           sourceCountry: scope.sourceCountry ?? null,
+          weekCode: scope.weekCode ?? null,
           orderStatuses: scope.orderStatuses ?? null,
           metrics: scope.metrics,
         };

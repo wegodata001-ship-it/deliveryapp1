@@ -2,7 +2,6 @@ import type { PaymentBalanceCurrency } from "@/lib/payment-method-captured-balan
 import { paymentMethodBucketKey } from "@/lib/payment-breakdown-shared";
 import {
   paymentMethodAllowsVatMode,
-  paymentMethodUsesCommissionCloaking,
   type PaymentLineVatMode,
 } from "@/lib/payment-updated";
 
@@ -25,19 +24,19 @@ export type PaymentIntentDeduction = {
   amountUsd: number | null;
 };
 
-/** מצב מע״מ האפקטיבי להתאמה: מזומן/אחר פטורים; אשראי/צ׳ק/העברה לפי בחירת השורה. */
+/** מצב מע״מ האפקטיבי להתאמה: מזומן/אחר פטורים; אשראי/צ׳ק/העברה לפי בחירת השורה, ובלי בחירה — כולל מע״מ. */
 export function effectivePaymentIntentVatMode(
   method: string | null | undefined,
   vatMode?: PaymentLineVatMode | null,
 ): PaymentLineVatMode {
   const key = paymentMethodBucketKey(String(method ?? "").trim());
-  if (!paymentMethodAllowsVatMode(key) && !paymentMethodUsesCommissionCloaking(key)) {
+  if (!paymentMethodAllowsVatMode(key)) {
     return "EXEMPT";
   }
   if (vatMode === "BEFORE_VAT" || vatMode === "INCLUDING_VAT" || vatMode === "EXEMPT") {
     return vatMode;
   }
-  return paymentMethodUsesCommissionCloaking(key) ? "INCLUDING_VAT" : "EXEMPT";
+  return "INCLUDING_VAT";
 }
 
 /** מוציא 18% מע"מ מתוך מחיר ILS הכולל מע"מ: gross / 1.18. */
@@ -54,8 +53,8 @@ export function extractIncludedVatIls(grossIlsRaw: number): {
 
 /**
  * SSOT לחישוב הסכום לקיזוז בהתאמה אוטומטית — אותם כללי המרה כמו קליטת תשלום.
- * העברה בנקאית ב-ILS: נטרול מע"מ ואז חלוקה בשער.
- * שאר האמצעים ב-ILS: הסכום שהוקלד חלקי השער, בלי נטרול מע"מ.
+ * העברה בנקאית, אשראי וצ׳ק ב-ILS: נטרול מע"מ כשהמצב כולל מע״מ, ואז חלוקה בשער.
+ * מזומן ואחר ב-ILS: הסכום שהוקלד חלקי השער, בלי נטרול מע"מ.
  * USD: ללא נטרול מע"מ.
  * בלי method נשמרת התנהגות העברה בנקאית לתאימות בדיקות ישנות.
  */
@@ -85,7 +84,7 @@ export function calculatePaymentIntentDeduction(params: {
       ? false
       : params.vatMode === "INCLUDING_VAT"
         ? true
-        : paymentMethodUsesCommissionCloaking(paymentMethodBucketKey(method));
+        : paymentMethodAllowsVatMode(paymentMethodBucketKey(method));
   const rate = Number(params.exchangeRate);
   if (!cloakVat) {
     return {

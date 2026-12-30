@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { FileText, Loader2, X } from "lucide-react";
+import { FileText, Loader2 } from "lucide-react";
 import type { CustomerDebtBreakdownDto, DebtBreakdownOpenOrder } from "@/lib/customer-debt-breakdown-types";
 import type { PaymentIntakeOrderRow } from "@/lib/payment-intake";
 import { formatUsdDisplay } from "@/lib/money-format";
@@ -11,6 +11,9 @@ import { DebtPaymentHistoryTable } from "@/components/admin/debt-breakdown/DebtP
 import { DebtAdjustmentsTable } from "@/components/admin/debt-breakdown/DebtAdjustmentsTable";
 import { DebtMismatchAlert } from "@/components/admin/debt-breakdown/DebtMismatchAlert";
 import { DebtOrderDetailPanel } from "@/components/admin/debt-breakdown/DebtOrderDetailPanel";
+import { createPortal } from "react-dom";
+import { AdminFreeWindowFrame } from "@/components/admin/AdminFreeWindowFrame";
+import { commissionDetailsDefaultGeometry } from "@/lib/admin-free-window-geometry";
 
 type TabId = "orders" | "payments" | "adjustments" | "sources";
 
@@ -180,25 +183,23 @@ export function DebtBreakdownModal({
     onClose();
   }
 
-  return (
-    <div className="adm-cash-modal-backdrop debt-breakdown-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="adm-cash-modal debt-breakdown-modal"
-        dir="rtl"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="debt-breakdown-title"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="adm-cash-modal__head debt-breakdown-modal__head">
-          <h3 id="debt-breakdown-title">
+  const windowNode = (
+    <div className="adm-work-window-layer debt-breakdown-backdrop" role="presentation">
+      <AdminFreeWindowFrame
+        title={
+          <h2 className="adm-win-title" id="debt-breakdown-title">
             <FileText size={18} aria-hidden /> פירוט החוב הפתוח
-          </h3>
-          <button type="button" className="adm-modal__close" onClick={onClose} aria-label="סגור">
-            <X size={18} />
-          </button>
-        </header>
-
+          </h2>
+        }
+        isTop
+        onClose={onClose}
+        storageKey="wego.debt-breakdown.window"
+        panelClassName="debt-breakdown-window"
+        bodyClassName="debt-breakdown-window__body"
+        allowMinimize
+        defaultGeometry={commissionDetailsDefaultGeometry}
+      >
+        <div className="adm-cash-modal debt-breakdown-modal" dir="rtl">
         <div className="adm-cash-modal__body debt-breakdown-modal__body">
           {loading ? (
             <p className="debt-breakdown-loading">
@@ -288,9 +289,13 @@ export function DebtBreakdownModal({
             </>
           ) : null}
         </div>
-      </div>
+        </div>
+      </AdminFreeWindowFrame>
     </div>
   );
+
+  if (typeof document === "undefined") return windowNode;
+  return createPortal(windowNode, document.body);
 }
 
 export default DebtBreakdownModal;

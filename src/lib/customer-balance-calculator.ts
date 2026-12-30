@@ -8,6 +8,7 @@ import { findActiveCustomerPayments } from "@/lib/payment-record-status";
 import { paymentRecordUsdEquivalent as paymentUsd } from "@/lib/payment-usd-equivalent";
 import { workCountryFromOrderSourceCountry } from "@/lib/work-country";
 import { CountryScopeError } from "@/lib/country-data-scope";
+import { recordWeekOnOrBeforeSelected } from "@/lib/ah-week-slice";
 import {
   customerDebtPaymentsWhere,
 } from "@/lib/payment-adjustment-fee";
@@ -20,6 +21,8 @@ export type CustomerBalanceScope = {
   from?: Date | null;
   to?: Date | null;
   sourceCountry?: OrderSourceCountry | null;
+  /** כשמוגדר — רשומות עם weekCode מאוחר מהשבוע הזה לא נכללות */
+  weekCode?: string | null;
   /** כשמוגדר — רק הזמנות בסטטוסים אלה נספרות בחיוב/משיכה */
   orderStatuses?: string[] | null;
   metrics?: {
@@ -122,6 +125,7 @@ export async function calculateCustomerBalances(
           select: {
             customerId: true,
             status: true,
+            weekCode: true,
             totalUsd: true,
             amountUsd: true,
             commissionUsd: true,
@@ -142,6 +146,7 @@ export async function calculateCustomerBalances(
             amountUsd: true,
             amountIls: true,
             exchangeRate: true,
+            weekCode: true,
             orderId: true,
             order: { select: { status: true, deletedAt: true } },
           },
@@ -155,6 +160,7 @@ export async function calculateCustomerBalances(
   const ordersTransformT0 = Date.now();
   for (const o of orders) {
     if (!o.customerId) continue;
+    if (!recordWeekOnOrBeforeSelected(o.weekCode, scope.weekCode)) continue;
     const row = out.get(o.customerId);
     if (!row) continue;
     if (isDebtWithdrawalOrderStatus(o.status)) {
@@ -172,6 +178,7 @@ export async function calculateCustomerBalances(
   const paymentsTransformT0 = Date.now();
   for (const p of payments) {
     if (!p.customerId) continue;
+    if (!recordWeekOnOrBeforeSelected(p.weekCode, scope.weekCode)) continue;
     const row = out.get(p.customerId);
     if (!row) continue;
     if (

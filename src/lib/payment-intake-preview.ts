@@ -133,6 +133,23 @@ export function computePendingCreditApplyUsd(input: {
  * יתרת הזמנות לגבייה, כולל הזמנה פתוחה שעדיין אינה בחוב הלקוח.
  * חוב SSOT נשאר לתצוגת יתרת הלקוח.
  */
+/** חוב לגבייה מתוך snapshot של שבוע הקליטה — אותו כלל כמו מסך הקליטה. */
+export function collectibleDebtFromIntakeSnapshot(
+  orders: readonly PaymentPreviewOrderSource[],
+  customerOpenDebtUsd: number | null,
+): number {
+  const previewOrders = toPaymentPreviewOrders(orders);
+  const hasOperationalStatus = previewOrders.some((order) => Boolean((order.orderStatus ?? "").trim()));
+  return resolvePaymentPreviewCollectibleDebt({
+    customerOpenDebtUsd,
+    selectedOrdersRemainingUsd: sumOpenOrderRemainingUsd(previewOrders),
+    nonDebtOrdersRemainingUsd: hasOperationalStatus
+      ? sumNonDebtOrderRemainingUsd(previewOrders)
+      : undefined,
+    ssotLoaded: customerOpenDebtUsd != null,
+  });
+}
+
 export function resolvePaymentPreviewCollectibleDebt(input: {
   customerOpenDebtUsd: number | null;
   selectedOrdersRemainingUsd: number;

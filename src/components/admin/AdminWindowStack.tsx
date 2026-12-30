@@ -49,6 +49,7 @@ import type { AdminToastFn } from "@/components/admin/AdminNavShell";
 import { AdminFreeWindowFrame } from "@/components/admin/AdminFreeWindowFrame";
 import { OrderCaptureWindowFrame } from "@/components/admin/OrderCaptureWindowFrame";
 import { CUSTOMER_LEDGER_WINDOW_STORAGE_KEY } from "@/lib/customer-ledger-window-geometry";
+import { paymentIntakeDefaultGeometry } from "@/lib/admin-free-window-geometry";
 import type { SerializedFinancial } from "@/lib/financial-settings.shared";
 import type { AdminWindowEntry } from "@/lib/admin-windows";
 
@@ -95,7 +96,7 @@ export function AdminWindowStack({
   canCreateCustomer,
   viewerIsAdmin,
 }: Props) {
-  const { stack, closeWindow, closeTop } = useAdminWindows();
+  const { stack, closeWindow, closeTop, focusWindow } = useAdminWindows();
   const { globalWeek, globalCountry } = useAdminGlobal();
   const topBodyRef = useRef<HTMLDivElement | null>(null);
   const topId = stack[stack.length - 1]?.id ?? null;
@@ -185,38 +186,87 @@ export function AdminWindowStack({
             key={w.id}
             className={[
               "adm-win-layer",
+              "adm-win-layer--work",
               isTop ? "adm-win-layer--top" : "",
               w.type === "orderCapture" ? "adm-win-layer--order-capture" : "",
+              w.type === "payments" || w.type === "paymentsUpdated" ? "adm-win-layer--payment-capture" : "",
             ]
               .filter(Boolean)
               .join(" ")}
             style={{ zIndex: z }}
             role="presentation"
-            aria-hidden={!isTop}
           >
-            <button
-              type="button"
-              className="adm-win-layer-backdrop"
-              aria-label="סגירת חלון"
-              tabIndex={isTop ? 0 : -1}
-              onClick={() => closeWindow(w.id)}
-            />
+            <div className="adm-win-layer-backdrop adm-win-layer-backdrop--work" aria-hidden />
             {w.type === "orderCapture" ? (
-              <OrderCaptureWindowFrame title={orderTitle} isTop={isTop} onClose={() => closeWindow(w.id)}>
+              <OrderCaptureWindowFrame
+                title={orderTitle}
+                isTop={isTop}
+                onClose={() => closeWindow(w.id)}
+                onFocus={() => focusWindow(w.id)}
+              >
                 <div tabIndex={-1} ref={isTop ? topBodyRef : undefined} className="adm-win-order-focus">
                   {orderBody}
                 </div>
               </OrderCaptureWindowFrame>
-            ) : isCustomerListWindow(w) ? (
+            ) : (
               <AdminFreeWindowFrame
                 title={<h2 className="adm-win-title">{windowTitle(w)}</h2>}
                 isTop={isTop}
                 onClose={() => closeWindow(w.id)}
-                storageKey={CUSTOMER_LEDGER_WINDOW_STORAGE_KEY}
-                panelClassName="adm-win-panel--customer-card adm-win-panel--customer-list adm-win-panel--customer-list-free"
-                bodyClassName="adm-win-body--customer-list"
+                onFocus={() => focusWindow(w.id)}
+                storageKey={
+                  w.type === "customerCard"
+                    ? CUSTOMER_LEDGER_WINDOW_STORAGE_KEY
+                    : w.type === "createCustomer"
+                      ? "wego-create-customer-window"
+                      : "wego-payment-intake-window"
+                }
+                defaultGeometry={
+                  w.type === "payments" || w.type === "paymentsUpdated" ? paymentIntakeDefaultGeometry : undefined
+                }
+                panelClassName={[
+                  w.type === "payments" ? "adm-win-panel--payment-capture" : "",
+                  w.type === "paymentsUpdated" ? "adm-win-panel--payment-capture-updated" : "",
+                  w.type === "customerCard" ? "adm-win-panel--customer-card" : "",
+                  isCustomerListWindow(w) ? "adm-win-panel--customer-list adm-win-panel--customer-list-free" : "",
+                  w.type === "createCustomer" ? "adm-win-panel--create-customer" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                bodyClassName={[
+                  w.type === "payments" || w.type === "paymentsUpdated" ? "adm-win-body--payment-capture" : "",
+                  w.type === "createCustomer" ? "adm-win-body--create-customer" : "",
+                  w.type === "customerCard" ? "adm-win-body--customer-card" : "",
+                  isCustomerListWindow(w) ? "adm-win-body--customer-list" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                allowMinimize
               >
-                <div tabIndex={-1} ref={isTop ? topBodyRef : undefined} className="adm-win-customer-list-focus">
+                <div
+                  tabIndex={-1}
+                  ref={isTop ? topBodyRef : undefined}
+                  className={[
+                    isCustomerListWindow(w) ? "adm-win-customer-list-focus" : "",
+                    w.type === "payments" || w.type === "paymentsUpdated" ? "adm-win-payment-focus" : "",
+                    w.type === "customerCard" && !isCustomerListWindow(w) ? "adm-win-customer-card-focus" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined}
+                >
+                  {(w.type === "payments" || w.type === "paymentsUpdated") && canReceivePayments ? (
+                    <PaymentModalUpdated
+                      key={w.id}
+                      financial={financial}
+                      initialPayment={w.props}
+                      onToast={onToast}
+                      canViewCustomerCard={canViewCustomerCard}
+                      canEditOrders={canEditOrders}
+                      canCreateOrders={canCreateOrders}
+                      viewerIsAdmin={viewerIsAdmin}
+                      onClose={() => closeWindow(w.id)}
+                    />
+                  ) : null}
                   {w.type === "customerCard" && canViewCustomerCard ? (
                     <CustomerCardWindowBody
                       customerId={w.props.customerId}
@@ -229,71 +279,11 @@ export function AdminWindowStack({
                       ledgerCutoffWeekCode={w.props.ledgerCutoffWeekCode}
                     />
                   ) : null}
+                  {w.type === "createCustomer" && canCreateCustomer ? (
+                    <CreateCustomerWindowBody initialCustomerCode={w.props?.initialCustomerCode} />
+                  ) : null}
                 </div>
               </AdminFreeWindowFrame>
-            ) : (
-            <div
-              className={[
-                "adm-win-panel",
-                w.type === "payments" ? "adm-win-panel--payment-capture" : "",
-                w.type === "paymentsUpdated" ? "adm-win-panel--payment-capture-updated" : "",
-                w.type === "customerCard" ? "adm-win-panel--customer-card" : "",
-                w.type === "createCustomer" ? "adm-win-panel--create-customer" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              role="dialog"
-              aria-modal="true"
-              dir="rtl"
-            >
-              <div className="adm-win-header">
-                <h2 className="adm-win-title">{windowTitle(w)}</h2>
-                <button type="button" className="ui-close" onClick={() => closeWindow(w.id)} aria-label="סגירה">
-                  ×
-                </button>
-              </div>
-              <div
-                className={[
-                  "adm-win-body",
-                  w.type === "payments" ? "adm-win-body--payment-capture" : "",
-                  w.type === "paymentsUpdated" ? "adm-win-body--payment-capture" : "",
-                  w.type === "createCustomer" ? "adm-win-body--create-customer" : "",
-                  w.type === "customerCard" ? "adm-win-body--customer-card" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                tabIndex={-1}
-                ref={isTop ? topBodyRef : undefined}
-              >
-                {(w.type === "payments" || w.type === "paymentsUpdated") && canReceivePayments ? (
-                  <PaymentModalUpdated
-                    key={w.id}
-                    financial={financial}
-                    initialPayment={w.props}
-                    onToast={onToast}
-                    canViewCustomerCard={canViewCustomerCard}
-                    canEditOrders={canEditOrders}
-                    canCreateOrders={canCreateOrders}
-                    viewerIsAdmin={viewerIsAdmin}
-                  />
-                ) : null}
-                {w.type === "customerCard" && canViewCustomerCard ? (
-                  <CustomerCardWindowBody
-                    customerId={w.props.customerId}
-                    customerName={w.props.customerName}
-                    initialTab={w.props.initialTab}
-                    ledgerFromYmd={w.props.ledgerFromYmd}
-                    ledgerToYmd={w.props.ledgerToYmd}
-                    ledgerSourceCountry={w.props.ledgerSourceCountry}
-                    ledgerSelectedWeekCode={w.props.ledgerSelectedWeekCode}
-                    ledgerCutoffWeekCode={w.props.ledgerCutoffWeekCode}
-                  />
-                ) : null}
-                {w.type === "createCustomer" && canCreateCustomer ? (
-                  <CreateCustomerWindowBody initialCustomerCode={w.props?.initialCustomerCode} />
-                ) : null}
-              </div>
-            </div>
             )}
           </div>
         );

@@ -399,6 +399,7 @@ describe("multi-payment overpayment approval gate", () => {
       paymentRate: 3.7,
       orders: [{ id: "ord-350", orderNumber: "TR-154-0008", rate: "3.5000" }],
       allocatedOrderIds: ["ord-350"],
+      hasIlsPayment: true,
     });
     assert.equal(gate.ok, false);
   });

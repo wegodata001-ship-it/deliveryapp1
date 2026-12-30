@@ -1,6 +1,6 @@
 /**
- * שער קליטת התשלום חייב להיות זהה לשער כל הזמנה שמקבלת את התשלום.
- * אי־התאמה חוסמת שמירה. המודול אינו מעדכן שער הזמנה ואינו יוצר הפרש שער.
+ * חסימת אי־התאמת שער חלה רק כשיש רכיב תשלום ממשי בשקלים.
+ * תשלום בדולרים בלבד אינו דורש התאמת שער. המודול אינו מעדכן שער הזמנה ואינו יוצר הפרש שער.
  */
 
 import { formatPaymentIntakeDollarRate, parsePaymentIntakeDollarRate } from "@/lib/payment-intake-dollar-rate";
@@ -8,7 +8,7 @@ import { fxRatesDiffer } from "@/lib/payment-fx-difference";
 
 export const PAYMENT_ORDER_RATE_BLOCK_TITLE = "לא ניתן לבצע קליטת תשלום";
 export const PAYMENT_ORDER_RATE_BLOCK_BODY =
-  "קיימת אי־התאמה בין שער הדולר בהזמנה לשער הדולר בקליטת התשלום.";
+  "לא ניתן לבצע תשלום בשקלים מכיוון ששער הדולר בהזמנה אינו תואם לשער הדולר בקליטת התשלום.";
 export const PAYMENT_ORDER_RATE_BLOCK_ACTION =
   "יש להיכנס להזמנה ולעדכן את השער לפני ביצוע התשלום.";
 
@@ -31,9 +31,42 @@ export type PaymentOrderRateGate =
   | { ok: true; mismatches: [] }
   | { ok: false; error: string; mismatches: PaymentOrderRateMismatch[] };
 
+export type PaymentRateCurrencyLine = {
+  usdAmount?: unknown;
+  ilsAmount?: unknown;
+  amount?: unknown;
+  currency?: unknown;
+  ilsChecks?: Array<{ amount?: unknown }> | null;
+};
+
 function rateLabel(raw: string | number | null | undefined): string {
   const parsed = parsePaymentIntakeDollarRate(raw);
   return parsed == null ? "—" : formatPaymentIntakeDollarRate(parsed);
+}
+
+function amountIsPositive(raw: unknown): boolean {
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0;
+  if (typeof raw !== "string") return false;
+  const n = Number(raw.replace(/,/g, "").trim());
+  return Number.isFinite(n) && n > 0;
+}
+
+/** רכיב תשלום ממשי בשקלים לפי הסכומים שהוזנו בפועל. */
+export function paymentLinesHaveIlsAmount(
+  lines: PaymentRateCurrencyLine[] | null | undefined,
+): boolean {
+  if (!lines?.length) return false;
+  for (const line of lines) {
+    if (amountIsPositive(line.ilsAmount)) return true;
+    if (Array.isArray(line.ilsChecks) && line.ilsChecks.some((check) => amountIsPositive(check?.amount))) {
+      return true;
+    }
+    const currency = String(line.currency ?? "").trim().toUpperCase();
+    if (currency === "ILS" && amountIsPositive(line.amount) && !amountIsPositive(line.usdAmount)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function allocatedOrderIdsForRateCheck(
@@ -103,7 +136,9 @@ export function paymentIntakeOrderRateGate(params: {
   paymentRate: string | number | null | undefined;
   orders: PaymentOrderRateSubject[];
   allocatedOrderIds: string[];
+  hasIlsPayment: boolean;
 }): PaymentOrderRateGate {
+  if (!params.hasIlsPayment) return { ok: true, mismatches: [] };
   const mismatches = findPaymentOrderRateMismatches(params);
   if (mismatches.length === 0) return { ok: true, mismatches: [] };
   return {

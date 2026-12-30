@@ -49,3 +49,16 @@ The payment-intake card is **יתרת לקוח**. It shows the customer's real n
 - After save, the form is the saved capture. Set the saved baseline to the saved total so preview does not apply that amount again on refreshed books.
 - Ledger running balance counts each capture once. A no-order receipt already includes the credit amount; do not add the matching `CUSTOMER_CREDIT` row again. Overpayment after order allocation still adds the separate credit surplus.
 - Balances payment totals count a no-order STANDARD receipt once. Do not add the same amount again from available credit.
+
+## Overpayment detection
+
+- One SSOT: `computePaymentOverpayment(collectibleDebtUsd, currentNetPaymentUsd)`.
+- Collectible debt includes OPEN remaining through `resolvePaymentPreviewCollectibleDebt`. SSOT debt 0 does not mean the intake debt is 0.
+- Detection does not depend on payment method or original currency. ILS bank, credit, and check still compare in ILS, then convert the surplus with the existing intake FX rules.
+- Three states: remaining debt, exact balanced payment, or overpayment. Do not show מאוזן while untreated surplus exists.
+- Live header KPI and the bottom customer-balance card use the same projected `projectCustomerNetBalanceUsd`.
+- Overpayment, planned-method deviation, and ILS rate mismatch stay independent. Show surplus and the ILS rate block together. USD-only payments are not blocked by a rate mismatch.
+- Save, save-and-new, auto-match confirm, and close-with-payment open `זוהה תשלום יתר` until the user chooses credit or commission. Cancel writes nothing.
+- Changing amount, method, currency, VAT, rate, week, customer, or selected orders requires a fresh surplus calculation and approval.
+- Keeping surplus as credit records USD cash credit and keeps the original receipt method.
+- Permanent regression: `src/lib/payment-overpayment-method-matrix.qa.test.ts`. A failure blocks the change.

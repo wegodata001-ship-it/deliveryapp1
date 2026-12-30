@@ -59,7 +59,9 @@ describe("customer financial scope contract", () => {
     });
     assert.equal(scope.kind, "HISTORICAL");
     assert.equal(scope.cutoffYmd, "2027-01-02");
+    assert.equal(scope.weekCode, "AH-155");
     const calc = toCustomerBalanceCalcScope(scope);
+    assert.equal(calc.weekCode, "AH-155");
     assert.ok(calc.to);
     assert.equal(calc.to?.getFullYear(), 2027);
     assert.equal(calc.to?.getMonth(), 0);

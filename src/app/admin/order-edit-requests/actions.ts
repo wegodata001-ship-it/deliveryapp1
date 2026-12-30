@@ -270,23 +270,15 @@ export async function approveOrderEditRequestAction(
     return { ok: false, error: "בקשה ישנה ללא נתוני עדכון — דחו ובקשו מהעובד לשלוח מחדש" };
   }
 
-  const { isWeekEndAutoCancelReviewPayload, WEEK_END_AUTO_CANCEL_REASON } = await import(
+  const { isWeekEndAutoCancelReviewPayload } = await import(
     "@/lib/week-open-order-auto-cancel-policy"
   );
   if (isWeekEndAutoCancelReviewPayload(snapshots.proposedPayload)) {
-    const { executeOrderCancellation } = await import("@/lib/order-cancellation");
-    try {
-      await executeOrderCancellation({
-        orderId: snapshots.proposedPayload.orderId,
-        actorUserId: me.id,
-        actorFullName: me.fullName,
-        reason: WEEK_END_AUTO_CANCEL_REASON,
-        orderEditRequestId: req.id,
-        directByAdmin: true,
-      });
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : "ביטול הזמנה נכשל" };
-    }
+    return {
+      ok: false,
+      error:
+        "לא ניתן לאשר מחיקה. ההזמנה נשמרת כי קיימת פעילות פיננסית. ביטול ידני נשאר במסך ההזמנה.",
+    };
   } else {
     const { updateOrderWorkPanelAction } = await import("@/app/admin/capture/actions");
     const applyResult = await updateOrderWorkPanelAction(

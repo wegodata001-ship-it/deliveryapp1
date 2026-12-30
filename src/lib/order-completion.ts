@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { ensureOnce } from "@/lib/ensure-tables-once";
 import { ORDER_OPERATION_COMPLETED_READONLY_ERROR } from "@/lib/order-completion-lock";
 import { prisma } from "@/lib/prisma";
@@ -26,10 +27,13 @@ export async function ensureOrderCompletionColumnOnce(): Promise<void> {
 }
 
 /** חוסם עדכון אוטומטי או ידני של הזמנות שכבר סומנו הושלם. */
-export async function assertOrdersNotOperationCompleted(orderIds: readonly string[]): Promise<void> {
+export async function assertOrdersNotOperationCompleted(
+  orderIds: readonly string[],
+  db: Pick<Prisma.TransactionClient, "order"> = prisma,
+): Promise<void> {
   const ids = [...new Set(orderIds.map((id) => id.trim()).filter(Boolean))];
   if (ids.length === 0) return;
-  const locked = await prisma.order.findFirst({
+  const locked = await db.order.findFirst({
     where: { id: { in: ids }, deletedAt: null, isCompleted: true },
     select: { orderNumber: true },
   });

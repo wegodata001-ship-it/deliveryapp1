@@ -9,6 +9,7 @@ import { roundMoney2 } from "@/lib/payment-updated";
 import { openDebtScopeForWorkCountry } from "@/lib/customer-open-debt";
 import { normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
 import { formatLocalYmd } from "@/lib/work-week";
+import { recordWeekOnOrBeforeSelected } from "@/lib/ah-week-slice";
 import { CUSTOMER_CREDIT_SURPLUS_NOTE_PREFIX } from "@/lib/cash-control-internal-payments";
 
 export type CustomerCreditMovementType =
@@ -93,11 +94,12 @@ export async function getCustomerCreditBalancesUsdMany(
       ...workCountryWhere(scope),
       ...(paymentDate ? { paymentDate } : {}),
     },
-    select: { customerId: true, amountUsd: true },
+    select: { customerId: true, amountUsd: true, weekCode: true },
   });
   for (const row of rows) {
     const cid = row.customerId?.trim();
     if (!cid) continue;
+    if (!recordWeekOnOrBeforeSelected(row.weekCode, scope.weekCode)) continue;
     const n = Number(row.amountUsd ?? 0);
     if (!Number.isFinite(n) || n <= 0) continue;
     out.set(cid, roundMoney2((out.get(cid) ?? 0) + n));

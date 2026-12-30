@@ -1,11 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { History, X } from "lucide-react";
+import { History } from "lucide-react";
 import type { OrderCommissionDetailView } from "@/lib/order-commission-ssot";
 import { formatUsdDisplay } from "@/lib/money-format";
 import { formatCommissionSignedCompact } from "@/lib/commission-lineage-view";
 import { CommissionLineageTable } from "@/components/admin/CommissionLineageTable";
+import { createPortal } from "react-dom";
+import { AdminFreeWindowFrame } from "@/components/admin/AdminFreeWindowFrame";
+import { commissionDetailsDefaultGeometry } from "@/lib/admin-free-window-geometry";
 
 type Props = {
   open: boolean;
@@ -73,26 +76,23 @@ export function OrderCommissionDetailModal({
   const current = view?.currentCommissionUsd ?? preview?.currentCommissionUsd ?? base;
   const titleNumber = view?.orderNumber ?? orderNumber ?? "—";
 
-  return (
-    <div className="adm-mini-modal-layer adm-mini-modal-layer--payment-overage" role="presentation" onClick={onClose}>
-      <div
-        className="adm-mini-modal order-commission-detail-modal order-commission-detail-modal--wide"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="order-commission-detail-title"
-        onClick={(e) => e.stopPropagation()}
-        dir="rtl"
+  const windowNode = (
+    <div className="adm-work-window-layer" role="presentation">
+      <AdminFreeWindowFrame
+        title={
+          <h2 className="adm-win-title" id="order-commission-detail-title">
+            פירוט עמלות {titleNumber}
+          </h2>
+        }
+        isTop
+        onClose={onClose}
+        storageKey="wego.order-commission-detail.window"
+        panelClassName="order-commission-detail-window"
+        bodyClassName="order-commission-detail-window__body"
+        allowMinimize
+        defaultGeometry={commissionDetailsDefaultGeometry}
       >
-        <div className="order-commission-detail-modal__head">
-          <div>
-            <h3 id="order-commission-detail-title">פירוט עמלות</h3>
-            <p dir="ltr">{titleNumber}</p>
-          </div>
-          <button type="button" className="payment-method-adjust-modal__close" aria-label="סגור" onClick={onClose}>
-            <X size={16} />
-          </button>
-        </div>
-
+        <div className="order-commission-detail-modal order-commission-detail-modal--wide" dir="rtl">
         {busy ? <p className="payment-modal-hint">טוען…</p> : null}
         {err ? <p className="payment-modal-err">{err}</p> : null}
 
@@ -128,12 +128,11 @@ export function OrderCommissionDetailModal({
           />
         ) : null}
 
-        <div className="adm-mini-modal-actions">
-          <button type="button" className="adm-btn" onClick={onClose}>
-            סגור
-          </button>
         </div>
-      </div>
+      </AdminFreeWindowFrame>
     </div>
   );
+
+  if (typeof document === "undefined") return windowNode;
+  return createPortal(windowNode, document.body);
 }

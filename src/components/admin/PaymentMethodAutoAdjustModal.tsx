@@ -31,6 +31,11 @@ import {
   projectCustomerNetBalanceUsd,
 } from "@/lib/customer-account-balances-shared";
 import { parsePaymentIntakeDollarRate } from "@/lib/payment-intake-dollar-rate";
+import { autoAdjustDefaultGeometry } from "@/lib/admin-free-window-geometry";
+import { resolvePaymentAutoAdjustWeek } from "@/lib/payment-intake-week-context";
+import { normalizeAhWeekCode } from "@/lib/work-week";
+import { fetchPaymentIntakeSnapshotClient } from "@/lib/payment-intake-client";
+import { collectibleDebtFromIntakeSnapshot } from "@/lib/payment-intake-preview";
 
 const METHOD_TITLES: Record<AutoAdjustMethodKey, string> = {
   CASH: "מזומן",
@@ -130,6 +135,9 @@ type Props = {
   orders: PaymentIntakeOrderRow[];
   customerPayments: PaymentIntakeCustomerPaymentRow[];
   weekCode: string;
+  globalWeek: string;
+  defaultWeekCode: string;
+  paymentDateYmd: string;
   workCountry: string;
   exchangeRate?: string | null;
   draftPaymentLines?: AutoAdjustDraftSeed[];
@@ -162,6 +170,9 @@ export function PaymentMethodAutoAdjustModal({
   orders,
   customerPayments,
   weekCode,
+  globalWeek,
+  defaultWeekCode,
+  paymentDateYmd,
   workCountry,
   exchangeRate,
   draftPaymentLines,
@@ -172,6 +183,10 @@ export function PaymentMethodAutoAdjustModal({
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [bootstrapDebt, setBootstrapDebt] = useState(openDebtUsd);
   const [bootstrapCredit, setBootstrapCredit] = useState(creditUsd);
+  const [scopeOrders, setScopeOrders] = useState(orders);
+  const [scopeDebt, setScopeDebt] = useState(openDebtUsd);
+  const [scopeCredit, setScopeCredit] = useState(creditUsd);
+  const [scopeCommission, setScopeCommission] = useState(commissionUsd);
   const [busy, setBusy] = useState<"bootstrap" | "preview" | "apply" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [excessDestination, setExcessDestination] = useState<ExcessDestination | null>(null);
@@ -179,6 +194,11 @@ export function PaymentMethodAutoAdjustModal({
   const [expanded, setExpanded] = useState<Partial<Record<AutoAdjustMethodKey, boolean>>>({});
   const applyingRef = useRef(false);
   const autoPreviewRef = useRef(false);
+  const openedWeekRef = useRef(weekCode);
+  const activeWeek = resolvePaymentAutoAdjustWeek(weekCode) ?? weekCode;
+  const weekChangedManually =
+    Boolean(normalizeAhWeekCode(activeWeek)) &&
+    normalizeAhWeekCode(activeWeek) !== normalizeAhWeekCode(defaultWeekCode);
 
   const rateN = useMemo(() => parsePaymentIntakeDollarRate(exchangeRate), [exchangeRate]);
   const methodTable = useMemo(
@@ -214,6 +234,8 @@ export function PaymentMethodAutoAdjustModal({
 
   const draftLinesRef = useRef(draftPaymentLines);
   draftLinesRef.current = draftPaymentLines;
+  const parentScopeRef = useRef({ orders, customerPayments, openDebtUsd, creditUsd, commissionUsd });
+  parentScopeRef.current = { orders, customerPayments, openDebtUsd, creditUsd, commissionUsd };
 
   useEffect(() => {
     if (!open) {
@@ -228,22 +250,48 @@ export function PaymentMethodAutoAdjustModal({
       return;
     }
 
+    openedWeekRef.current = activeWeek;
     setDrafts(seedAutoAdjustDraftsFromPaymentLines(draftLinesRef.current, rateN));
     setPreview(null);
     setErr(null);
     setExcessDestination(null);
     setExcessConfirmed(false);
     autoPreviewRef.current = true;
-    const bootstrap = buildPaymentMethodAdjustmentBootstrap({
-      orders,
-      customerPayments,
-      exchangeRate: rateN,
+    const parent = parentScopeRef.current;
+    setScopeOrders(parent.orders);
+    setScopeDebt(parent.openDebtUsd);
+    setScopeCredit(parent.creditUsd);
+    setScopeCommission(parent.commissionUsd);
+    setBootstrapDebt(parent.openDebtUsd);
+    setBootstrapCredit(parent.creditUsd);
+    setBusy("bootstrap");
+
+    let cancelled = false;
+    void fetchPaymentIntakeSnapshotClient(customerId, activeWeek, workCountry, { forceNetwork: true }).then((res) => {
+      if (cancelled) return;
+      if (!res.ok) {
+        setBusy(null);
+        if (res.error !== "aborted") setErr(res.error);
+        return;
+      }
+      const collectible = collectibleDebtFromIntakeSnapshot(res.orders, res.openDebtSignedUsd);
+      setScopeOrders(res.orders);
+      setScopeDebt(collectible);
+      setScopeCredit(res.creditBalanceUsd);
+      setScopeCommission(res.commissionBalanceUsd);
+      setBootstrapDebt(collectible);
+      setBootstrapCredit(res.creditBalanceUsd);
+      setBusy(null);
+      void buildPaymentMethodAdjustmentBootstrap({
+        orders: res.orders,
+        customerPayments: res.customerPayments,
+        exchangeRate: rateN,
+      });
     });
-    setBootstrapDebt(openDebtUsd);
-    setBootstrapCredit(creditUsd);
-    setBusy(null);
-    void bootstrap;
-  }, [open, customerId, weekCode, workCountry, rateN, orders, customerPayments, openDebtUsd, creditUsd]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, customerId, activeWeek, workCountry, rateN]);
 
   function updateDraft(key: AutoAdjustMethodKey, patch: Partial<AutoAdjustMethodDraft>) {
     setDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
@@ -269,10 +317,10 @@ export function PaymentMethodAutoAdjustModal({
     setErr(null);
     const intents = autoAdjustDraftsToIntents(drafts, draftPaymentLines);
     const plan = planPaymentIntentAdjustments({
-      orders,
+      orders: scopeOrders,
       intents,
       exchangeRate: rateN,
-      customerOpenDebtUsd: openDebtUsd,
+      customerOpenDebtUsd: scopeDebt,
     });
     setBusy(null);
     if (!plan.ok) {
@@ -286,10 +334,10 @@ export function PaymentMethodAutoAdjustModal({
       closesDebtUsd: plan.closesDebtUsd,
       overpaymentUsd: plan.overpaymentUsd,
       hasOverpayment: plan.hasOverpayment,
-      existingCreditUsd: creditUsd,
-      resultingCreditUsd: resultingCustomerCreditUsd(creditUsd, plan.overpaymentUsd),
-      existingCommissionUsd: commissionUsd,
-      resultingCommissionUsd: resultingCustomerFeeUsd(commissionUsd, plan.overpaymentUsd),
+      existingCreditUsd: scopeCredit,
+      resultingCreditUsd: resultingCustomerCreditUsd(scopeCredit, plan.overpaymentUsd),
+      existingCommissionUsd: scopeCommission,
+      resultingCommissionUsd: resultingCustomerFeeUsd(scopeCommission, plan.overpaymentUsd),
       methodAllocation: plan.methodAllocation,
       intents: plan.intents,
       moves: plan.moves,
@@ -346,6 +394,11 @@ export function PaymentMethodAutoAdjustModal({
 
   async function applyAll() {
     if (!preview || applyingRef.current || busy === "apply") return;
+    if (openedWeekRef.current !== activeWeek) {
+      setPreview(null);
+      setErr("שבוע הקליטה השתנה. יש לחשב את ההתאמה מחדש.");
+      return;
+    }
     if (preview.hasOverpayment && !excessDestination) {
       setErr("יש לבחור לאן להעביר את העודף");
       return;
@@ -383,7 +436,7 @@ export function PaymentMethodAutoAdjustModal({
 
     const res = await applyPaymentIntentPlanAction({
       customerId,
-      weekCode,
+      weekCode: activeWeek,
       workCountry,
       exchangeRate: rateN,
       intents: preview.intents.map((intent) => ({
@@ -407,8 +460,8 @@ export function PaymentMethodAutoAdjustModal({
 
   if (!open) return null;
 
-  const debt = preview?.openDebtUsd ?? bootstrapDebt ?? openDebtUsd;
-  const credit = preview?.existingCreditUsd ?? bootstrapCredit ?? creditUsd;
+  const debt = preview?.openDebtUsd ?? bootstrapDebt ?? scopeDebt;
+  const credit = preview?.existingCreditUsd ?? bootstrapCredit ?? scopeCredit;
   const applyUsd = preview?.totalPayUsd ?? liveTotalUsd ?? 0;
   const netAfter = projectCustomerNetBalanceUsd({
     openDebtUsd: debt,
@@ -419,37 +472,68 @@ export function PaymentMethodAutoAdjustModal({
   const customerLabel = customerCode
     ? `${customerName || "—"} #${customerCode}`
     : customerName || "—";
+  const remainingDebtUsd = Math.max(0, Math.round((debt - Math.min(applyUsd, debt)) * 100) / 100);
+  const creditAfterUsd = netAfter > 0.01 ? netAfter : 0;
+  const overpaymentUsd = preview?.overpaymentUsd ?? Math.max(0, applyUsd - debt);
 
   return (
-    <div className="adm-cash-modal-backdrop pm-adjust-backdrop pm-adjust-backdrop--free" role="presentation" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()}>
+    <div className="adm-cash-modal-backdrop pm-adjust-backdrop pm-adjust-backdrop--free" role="presentation">
+      <div>
         <AdminFreeWindowFrame
-          title="התאמה אוטומטית של אמצעי תשלום"
+          title={
+            <div className="pm-adjust-window-title">
+              <strong>התאמה אוטומטית של אמצעי תשלום</strong>
+              <div className="pm-adjust-window-meta">
+                <span>{customerLabel}</span>
+                <span className="pm-adjust-week-badge" dir="ltr">
+                  שבוע התאמה פעיל: {activeWeek}
+                </span>
+                {weekChangedManually ? <span className="pm-adjust-week-manual">שבוע שנבחר ידנית</span> : null}
+                <span dir="ltr">שבוע גלובלי במערכת: {normalizeAhWeekCode(globalWeek) ?? globalWeek}</span>
+                {rateN ? <span dir="ltr">שער דולר: {rateN.toFixed(4)}</span> : null}
+                <span dir="ltr">תאריך קליטה: {paymentDateYmd || "—"}</span>
+              </div>
+            </div>
+          }
           isTop
           onClose={onClose}
           storageKey="wego.payment-auto-adjust.window"
           panelClassName="payment-method-adjust-window"
           bodyClassName="payment-method-adjust-window__body"
+          allowMinimize
+          defaultGeometry={autoAdjustDefaultGeometry}
         >
-          <div className="payment-method-adjust-modal payment-method-adjust-modal--paynow" dir="rtl">
+          <div
+            className="payment-method-adjust-modal payment-method-adjust-modal--paynow"
+            dir="rtl"
+            data-auto-adjust-week={activeWeek}
+            data-auto-adjust-debt={debt.toFixed(2)}
+          >
             <div className="payment-method-adjust-modal__body">
-              <div className="pm-paynow-topbar">
-                <div className="pm-paynow-stat">
-                  <span>לקוח</span>
-                  <strong>{customerLabel}</strong>
-                </div>
-                <div className={debt <= 0.01 ? "pm-paynow-stat pm-paynow-stat--ok" : "pm-paynow-stat"}>
-                  <span>חוב פתוח</span>
+              {busy === "bootstrap" ? (
+                <p className="pm-adjust-loading">טוען נתוני התאמה לשבוע {activeWeek}...</p>
+              ) : null}
+              <div className="pm-adjust-kpi-grid">
+                <div className={`pm-adjust-kpi-card ${debt > 0.02 ? "pm-adjust-kpi-card--debt" : "pm-adjust-kpi-card--muted"}`}>
+                  <span>חוב לפני התשלום</span>
                   <strong dir="ltr">{fmtUsd(debt)}</strong>
                 </div>
-                <div className={credit > 0.01 ? "pm-paynow-stat pm-paynow-stat--ok" : "pm-paynow-stat"}>
-                  <span>יתרת זכות</span>
-                  <strong dir="ltr">{credit > 0.01 ? `+${fmtUsd(credit)}` : fmtUsd(0)}</strong>
+                <div className="pm-adjust-kpi-card pm-adjust-kpi-card--pay">
+                  <span>תשלום נוכחי</span>
+                  <strong dir="ltr">{fmtUsd(applyUsd)}</strong>
                 </div>
-                {rateN ? (
-                  <div className="pm-paynow-stat">
-                    <span>שער דולר</span>
-                    <strong dir="ltr">{rateN.toFixed(4)}</strong>
+                <div className={`pm-adjust-kpi-card ${remainingDebtUsd > 0.02 ? "pm-adjust-kpi-card--debt" : "pm-adjust-kpi-card--muted"}`}>
+                  <span>יתרת חוב לאחר התשלום</span>
+                  <strong dir="ltr">{fmtUsd(remainingDebtUsd)}</strong>
+                </div>
+                <div className={`pm-adjust-kpi-card ${creditAfterUsd > 0.01 || credit > 0.01 ? "pm-adjust-kpi-card--credit" : "pm-adjust-kpi-card--muted"}`}>
+                  <span>יתרת זכות</span>
+                  <strong dir="ltr">{creditAfterUsd > 0.01 ? `+${fmtUsd(creditAfterUsd)}` : fmtUsd(credit)}</strong>
+                </div>
+                {overpaymentUsd > 0.02 ? (
+                  <div className="pm-adjust-kpi-card pm-adjust-kpi-card--warn">
+                    <span>תשלום יתר</span>
+                    <strong dir="ltr">{fmtUsd(overpaymentUsd)}</strong>
                   </div>
                 ) : null}
               </div>
@@ -461,9 +545,10 @@ export function PaymentMethodAutoAdjustModal({
                     <thead>
                       <tr>
                         <th>אמצעי תשלום</th>
-                        <th>דולר</th>
-                        <th>שקל</th>
-                        <th>מע״מ</th>
+                        <th>סכום דולר</th>
+                        <th>סכום שקל</th>
+                        <th>הגדרת מע״מ</th>
+                        <th>רכיב מע״מ</th>
                         <th>נטו בדולר</th>
                       </tr>
                     </thead>
@@ -478,8 +563,8 @@ export function PaymentMethodAutoAdjustModal({
                         const canExpand = details.length > 1 || details.some((item) => item.checks.length > 0 || item.usdNote || item.ilsNote);
                         return (
                           <Fragment key={method}>
-                            <tr>
-                              <td>
+                            <tr className={`pm-adjust-method-row pm-adjust-method-row--${method.toLowerCase()}`}>
+                              <td data-label="אמצעי תשלום">
                                 <div className="pm-adjust-method-cell">
                                   <strong>{METHOD_TITLES[method]}</strong>
                                   {canExpand ? (
@@ -493,7 +578,7 @@ export function PaymentMethodAutoAdjustModal({
                                   ) : null}
                                 </div>
                               </td>
-                              <td>
+                              <td data-label="סכום דולר">
                                 {paymentMethodRequiresIlsOnly(method) ? (
                                   <span className="pm-adjust-muted">—</span>
                                 ) : (
@@ -513,7 +598,7 @@ export function PaymentMethodAutoAdjustModal({
                                   </label>
                                 )}
                               </td>
-                              <td>
+                              <td data-label="סכום שקל">
                                 <label className="pm-paynow-amount">
                                   <span className="sr-only">סכום שקל {METHOD_TITLES[method]}</span>
                                   <span className="pm-paynow-amount__prefix" aria-hidden>
@@ -529,22 +614,14 @@ export function PaymentMethodAutoAdjustModal({
                                   />
                                 </label>
                               </td>
-                              <td>
-                                {row ? (
-                                  <>
-                                    <div>{row.vatLabel}</div>
-                                    {row.vatIls > 0.005 ? <small dir="ltr">-{fmtMoney("ILS", row.vatIls)}</small> : null}
-                                  </>
-                                ) : (
-                                  <span className="pm-adjust-muted">—</span>
-                                )}
-                              </td>
-                              <td dir="ltr">{row?.netUsd != null ? fmtUsd(row.netUsd) : "—"}</td>
+                              <td data-label="הגדרת מע״מ">{row ? row.vatLabel : <span className="pm-adjust-muted">—</span>}</td>
+                              <td data-label="רכיב מע״מ"><span dir="ltr">{row && row.vatIls > 0.005 ? fmtMoney("ILS", row.vatIls) : "—"}</span></td>
+                              <td data-label="נטו בדולר" className="pm-adjust-net-usd"><span dir="ltr">{row?.netUsd != null ? fmtUsd(row.netUsd) : "—"}</span></td>
                             </tr>
                             {expanded[method]
                               ? details.map((detail) => (
                                   <tr key={detail.id} className="pm-adjust-detail-row">
-                                    <td colSpan={5}>
+                                    <td colSpan={6}>
                                       <div className="pm-adjust-detail">
                                         <span>
                                           {detail.usd > 0 ? fmtUsd(detail.usd) : null}
@@ -578,12 +655,14 @@ export function PaymentMethodAutoAdjustModal({
               {preview ? (
                 <section className="pm-paynow-panel pm-paynow-panel--preview">
                   {preview.hasOverpayment ? (
-                    <div className="pm-adjust-status pm-adjust-status--overpay">
-                      <strong>תשלום יתר: {fmtUsd(preview.overpaymentUsd)}</strong>
-                      <p>
-                        זוהה תשלום עודף לאחר השוואה באותו מטבע. {fmtUsd(preview.closesDebtUsd)} יוקצו
-                        לסגירת החוב, והעודף יישמר כיתרת זכות או כעמלה לפי הבחירה. השמירה אינה נחסמת.
-                      </p>
+                    <div className="pm-adjust-result pm-adjust-result--credit">
+                      <strong>יתרת זכות לאחר התשלום</strong>
+                      <span dir="ltr">{fmtUsd(preview.overpaymentUsd)}</span>
+                    </div>
+                  ) : remainingDebtUsd > 0.02 ? (
+                    <div className="pm-adjust-result pm-adjust-result--debt">
+                      <strong>יתרת חוב לאחר התשלום</strong>
+                      <span dir="ltr">{fmtUsd(remainingDebtUsd)}</span>
                     </div>
                   ) : (
                     <div className="pm-adjust-status pm-adjust-status--info">
@@ -591,6 +670,12 @@ export function PaymentMethodAutoAdjustModal({
                       <p>המערכת חישבה לפי FIFO אילו הזמנות לעדכן. עדיין לא נשמר שינוי — רק לאחר אישור.</p>
                     </div>
                   )}
+                  {preview.moves.length > 0 ? (
+                    <div className="pm-adjust-status pm-adjust-status--overpay">
+                      <strong>חריגה באמצעי תשלום</strong>
+                      <p>יש לאשר את ההתאמה כדי לעדכן את האמצעים המתוכננים לפי התשלום שהוזן.</p>
+                    </div>
+                  ) : null}
 
                   {preview.moves.length > 0 ? (
                     <div className="pm-paynow-table-wrap">
@@ -605,10 +690,10 @@ export function PaymentMethodAutoAdjustModal({
                         <tbody>
                           {preview.moves.map((row) => (
                             <tr key={`${row.fromMethod}-${row.toMethod}-${row.currency}`}>
-                              <td>{row.fromLabel}</td>
-                              <td>{row.toLabel}</td>
-                              <td dir="ltr" className="pm-paynow-table__move">
-                                {fmtUsd(row.amountUsd)}
+                              <td data-label="אמצעי נוכחי">{row.fromLabel}</td>
+                              <td data-label="אמצעי חדש">{row.toLabel}</td>
+                              <td data-label="סכום להתאמה" className="pm-paynow-table__move">
+                                <span dir="ltr">{fmtUsd(row.amountUsd)}</span>
                               </td>
                             </tr>
                           ))}
@@ -632,14 +717,14 @@ export function PaymentMethodAutoAdjustModal({
                         <tbody>
                           {preview.orderChanges.map((row) => (
                             <tr key={row.orderId}>
-                              <td className="pm-paynow-table__order" dir="ltr">
-                                {row.orderNumber}
+                              <td data-label="הזמנה" className="pm-paynow-table__order">
+                                <span dir="ltr">{row.orderNumber}</span>
                               </td>
-                              <td dir="ltr">{fmtUsd(row.availableUsd)}</td>
-                              <td>{row.fromLabel}</td>
-                              <td>{row.toLabel}</td>
-                              <td dir="ltr" className="pm-paynow-table__move">
-                                {fmtUsd(row.moveUsd)}
+                              <td data-label="סכום פתוח"><span dir="ltr">{fmtUsd(row.availableUsd)}</span></td>
+                              <td data-label="אמצעי נוכחי">{row.fromLabel}</td>
+                              <td data-label="אמצעי חדש">{row.toLabel}</td>
+                              <td data-label="סכום להתאמה" className="pm-paynow-table__move">
+                                <span dir="ltr">{fmtUsd(row.moveUsd)}</span>
                                 {row.partial ? <small>מתוך {fmtUsd(row.availableUsd)}</small> : null}
                               </td>
                             </tr>

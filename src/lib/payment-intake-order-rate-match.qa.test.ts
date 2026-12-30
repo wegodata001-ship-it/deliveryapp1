@@ -5,6 +5,7 @@ import {
   allocatedOrderIdsForRateCheck,
   formatPaymentOrderRateMismatchMessage,
   paymentIntakeOrderRateGate,
+  paymentLinesHaveIlsAmount,
 } from "@/lib/payment-intake-order-rate-match";
 
 const order350 = { id: "ord-350", orderNumber: "TR-154-0008", rate: "3.5000" };
@@ -16,6 +17,7 @@ describe("payment intake order rate match", () => {
       paymentRate: 3.7,
       orders: [order350],
       allocatedOrderIds: ["ord-350"],
+      hasIlsPayment: true,
     });
     assert.equal(gate.ok, false);
     if (gate.ok) return;
@@ -23,7 +25,7 @@ describe("payment intake order rate match", () => {
       gate.error,
       [
         "לא ניתן לבצע קליטת תשלום",
-        "קיימת אי־התאמה בין שער הדולר בהזמנה לשער הדולר בקליטת התשלום.",
+        "לא ניתן לבצע תשלום בשקלים מכיוון ששער הדולר בהזמנה אינו תואם לשער הדולר בקליטת התשלום.",
         "שער ההזמנה 3.5000",
         "שער התשלום 3.7000",
         "יש להיכנס להזמנה ולעדכן את השער לפני ביצוע התשלום.",
@@ -37,6 +39,7 @@ describe("payment intake order rate match", () => {
       paymentRate: "3.5000",
       orders: [order350],
       allocatedOrderIds: ["ord-350"],
+      hasIlsPayment: true,
     });
     assert.equal(gate.ok, true);
   });
@@ -46,6 +49,7 @@ describe("payment intake order rate match", () => {
       paymentRate: 3.7,
       orders: [order350],
       allocatedOrderIds: [],
+      hasIlsPayment: true,
     });
     assert.equal(gate.ok, true);
   });
@@ -55,6 +59,7 @@ describe("payment intake order rate match", () => {
       paymentRate: 3.7,
       orders: [order350, order370],
       allocatedOrderIds: ["ord-350", "ord-370"],
+      hasIlsPayment: true,
     });
     assert.equal(gate.ok, false);
     if (gate.ok) return;
@@ -75,6 +80,7 @@ describe("payment intake order rate match", () => {
       paymentRate: 3.7,
       orders: [order350, order370],
       allocatedOrderIds: allocated,
+      hasIlsPayment: true,
     });
     assert.deepEqual(allocated, ["ord-370"]);
     assert.equal(gate.ok, true);
@@ -85,6 +91,7 @@ describe("payment intake order rate match", () => {
       paymentRate: 3.5,
       orders: [{ id: "ord-missing", orderNumber: "TR-1", rate: "—" }],
       allocatedOrderIds: ["ord-missing"],
+      hasIlsPayment: true,
     });
     assert.equal(gate.ok, false);
     if (gate.ok) return;
@@ -108,13 +115,37 @@ describe("payment intake order rate match", () => {
     const saveFn = save.slice(save.indexOf("export async function savePaymentUpdatedAction"));
     const creditFn = save.slice(save.indexOf("export async function applyCustomerCreditToOpenOrdersAction"));
     assert.equal(saveFn.includes("paymentIntakeOrderRateGate"), true);
+    assert.equal(saveFn.includes("paymentLinesHaveIlsAmount"), true);
     assert.equal(creditFn.includes("paymentIntakeOrderRateGate"), true);
     assert.equal(modal.includes("paymentIntakeOrderRateGate"), true);
+    assert.equal(modal.includes("paymentLinesHaveIlsAmount"), true);
     assert.equal(modal.includes("PaymentIntakeOrderRateMismatchNotice"), true);
     assert.equal(modal.includes("openOrderForEdit"), true);
     assert.equal(route.includes("savePaymentUpdatedAction"), true);
     assert.equal(saveFn.includes("applyOrderRateSplitPlanInTx"), false);
     assert.equal(saveFn.includes("usdRateUsed: rateN"), false);
     assert.equal(saveFn.includes("data: { usdRateUsed"), false);
+  });
+
+  it("does not block a USD-only payment when the rates differ", () => {
+    assert.equal(paymentLinesHaveIlsAmount([{ usdAmount: 100, ilsAmount: 0 }]), false);
+    const gate = paymentIntakeOrderRateGate({
+      paymentRate: 3.6,
+      orders: [{ id: "ord-154-0009", orderNumber: "TR-154-0009", rate: "3.5000" }],
+      allocatedOrderIds: ["ord-154-0009"],
+      hasIlsPayment: false,
+    });
+    assert.equal(gate.ok, true);
+  });
+
+  it("blocks an ILS payment when the rates differ", () => {
+    assert.equal(paymentLinesHaveIlsAmount([{ usdAmount: 0, ilsAmount: 100 }]), true);
+    const gate = paymentIntakeOrderRateGate({
+      paymentRate: 3.6,
+      orders: [{ id: "ord-154-0009", orderNumber: "TR-154-0009", rate: "3.5000" }],
+      allocatedOrderIds: ["ord-154-0009"],
+      hasIlsPayment: true,
+    });
+    assert.equal(gate.ok, false);
   });
 });

@@ -11,6 +11,7 @@ import { computeOrderOpenDebtUsd, roundOrderMoney2 } from "@/lib/order-remaining
 import { computeCommissionResetPreviewNumbers } from "@/lib/customer-commission-reset-preview";
 import { isLegacyCommissionOrderMutationFee } from "@/lib/customer-commission-balance-shared";
 import { OrderStatus as OS } from "@prisma/client";
+import { recordWeekOnOrBeforeSelected } from "@/lib/ah-week-slice";
 import {
   commissionCountryScope,
   commissionFeeBusinessDateWhere,
@@ -70,18 +71,30 @@ export async function getCustomerCommissionBalancesUsdMany(
   if (!scope.sourceCountry) throw new Error("חישוב יתרת עמלות דורש מדינה");
   const commissionCountry = commissionCountryScope(scope.sourceCountry).workCountry;
   const dateFilter = commissionDateFilter(scope);
+  const weekCode = scope.weekCode?.trim() || null;
   const [orderAggs, feeRows] = await Promise.all([
-    prisma.order.groupBy({
-      by: ["customerId"],
-      where: {
-        customerId: { in: ids },
-        deletedAt: null,
-        status: { not: "CANCELLED" },
-        countryCode: commissionCountry,
-        ...(dateFilter ? { orderDate: dateFilter } : {}),
-      },
-      _sum: { commissionUsd: true },
-    }),
+    weekCode
+      ? prisma.order.findMany({
+          where: {
+            customerId: { in: ids },
+            deletedAt: null,
+            status: { not: "CANCELLED" },
+            countryCode: commissionCountry,
+            ...(dateFilter ? { orderDate: dateFilter } : {}),
+          },
+          select: { customerId: true, commissionUsd: true, weekCode: true },
+        })
+      : prisma.order.groupBy({
+          by: ["customerId"],
+          where: {
+            customerId: { in: ids },
+            deletedAt: null,
+            status: { not: "CANCELLED" },
+            countryCode: commissionCountry,
+            ...(dateFilter ? { orderDate: dateFilter } : {}),
+          },
+          _sum: { commissionUsd: true },
+        }),
     prisma.paymentAdjustmentFee.findMany({
       where: {
         customerId: { in: ids },
@@ -96,19 +109,30 @@ export async function getCustomerCommissionBalancesUsdMany(
         amountUsd: true,
         userChoice: true,
         orderId: true,
-        order: { select: { status: true } },
+        order: { select: { status: true, weekCode: true } },
+        payment: { select: { weekCode: true } },
       },
     }),
   ]);
 
-  for (const row of orderAggs) {
-    const cid = row.customerId?.trim();
-    if (!cid) continue;
-    out.set(cid, Number(row._sum.commissionUsd ?? 0));
+  if (weekCode) {
+    for (const row of orderAggs as Array<{ customerId: string | null; commissionUsd: unknown; weekCode: string | null }>) {
+      if (!recordWeekOnOrBeforeSelected(row.weekCode, weekCode)) continue;
+      const cid = row.customerId?.trim();
+      if (!cid) continue;
+      out.set(cid, (out.get(cid) ?? 0) + Number(row.commissionUsd ?? 0));
+    }
+  } else {
+    for (const row of orderAggs as Array<{ customerId: string | null; _sum: { commissionUsd: unknown } }>) {
+      const cid = row.customerId?.trim();
+      if (!cid) continue;
+      out.set(cid, Number(row._sum.commissionUsd ?? 0));
+    }
   }
   for (const row of feeRows) {
     if (isLegacyCommissionOrderMutationFee(row.userChoice)) continue;
     if (feeBelongsToCancelledOrder(row.order?.status)) continue;
+    if (!recordWeekOnOrBeforeSelected(row.payment?.weekCode ?? row.order?.weekCode, weekCode)) continue;
     const cid = row.customerId?.trim();
     if (!cid) continue;
     out.set(cid, (out.get(cid) ?? 0) + Number(row.amountUsd ?? 0));

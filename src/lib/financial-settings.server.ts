@@ -61,6 +61,14 @@ export async function loadLatestFinancialSettingsRow(): Promise<FinancialSetting
   });
 }
 
+const FINANCE_SETTINGS_CACHE_MS = 15_000;
+let financeSettingsCache: { at: number; row: FinancialSettingsDbRow | null; settings: SerializedFinancial } | null =
+  null;
+
+export function invalidateFinanceSettingsCache(): void {
+  financeSettingsCache = null;
+}
+
 /**
  * מקור אמת יחיד — טעינה מ-FinancialSettings בלבד (ללא Order / Payment / cache layout).
  * @param consumer מזהה מסך/action ללוג ([finance] loaded values)
@@ -68,8 +76,21 @@ export async function loadLatestFinancialSettingsRow(): Promise<FinancialSetting
 export async function loadFinanceSettingsSerialized(consumer: string): Promise<SerializedFinancial> {
   logFinanceSourceTable(consumer);
   const t0 = Date.now();
+  const now = Date.now();
+  if (financeSettingsCache && now - financeSettingsCache.at < FINANCE_SETTINGS_CACHE_MS) {
+    logFinanceLoadedValues(consumer, {
+      id: financeSettingsCache.row?.id ?? null,
+      ms: Date.now() - t0,
+      baseDollarRate: financeSettingsCache.settings.baseDollarRate,
+      dollarFee: financeSettingsCache.settings.dollarFee,
+      finalDollarRate: financeSettingsCache.settings.finalDollarRate,
+      defaultCommissionPercent: financeSettingsCache.settings.defaultCommissionPercent,
+    });
+    return financeSettingsCache.settings;
+  }
   const row = await loadLatestFinancialSettingsRow();
   const settings = serializeFinancialRowFromDb(row);
+  financeSettingsCache = { at: now, row, settings };
   logFinanceLoadedValues(consumer, {
     id: row?.id ?? null,
     ms: Date.now() - t0,
@@ -111,6 +132,12 @@ export async function persistFinanceSettingsRow(input: PersistFinanceSettingsInp
   });
   const { invalidateOrdersListDataCache } = await import("@/lib/orders-list-data");
   invalidateOrdersListDataCache();
+  invalidateFinanceSettingsCache();
+  financeSettingsCache = {
+    at: Date.now(),
+    row: saved,
+    settings: serializeFinancialRowFromDb(saved),
+  };
   return saved;
 }
 

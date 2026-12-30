@@ -31,6 +31,7 @@ export type PaymentIntakeClientSnapshot = {
   totalOrdersUsd: number;
   totalPaymentsUsd: number;
   totalWithdrawalsUsd: number;
+  weekCode?: string | null;
 };
 
 type SnapshotResult = PaymentIntakeClientSnapshot | { ok: false; error: string };
@@ -95,6 +96,11 @@ export async function fetchPaymentIntakeSnapshotClient(
       const body = await readJson<PaymentIntakeClientSnapshot>(res, "טעינת נתוני לקוח נכשלה");
       if ("ok" in body && body.ok === false) return body;
       const snap = body as PaymentIntakeClientSnapshot;
+      const requestedWeek = weekCode?.trim() || "";
+      const responseWeek = snap.weekCode?.trim() || "";
+      if (requestedWeek && responseWeek && requestedWeek !== responseWeek) {
+        return { ok: false, error: "תשובת יתרות אינה שייכת לשבוע שנבחר" };
+      }
       const restored = { ...snap, orders: restorePaymentIntakeOrders(snap.orders) };
       snapshotCache.set(key, { at: Date.now(), value: restored });
       return restored;

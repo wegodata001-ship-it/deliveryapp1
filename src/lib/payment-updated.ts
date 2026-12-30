@@ -55,7 +55,7 @@ export type PaymentLineCalc = {
   finalUsd: number;
   /** סכום סופי בשקל (רק ממדד ILS) */
   finalIls: number;
-  /** הסכום השקלי שמשמש להמרה לדולר: ברוטו במזומן/אשראי, נטו בהעברה בנקאית */
+  /** הסכום השקלי שמשמש להמרה לדולר: ברוטו בפטור, נטו כשהתשלום כולל מע״מ */
   ilsUsdBaseAmount: number;
   /** רכיב שקלי שהומר לדולר לצורך הקצאה/יתרה */
   convertedIlsUsd: number;
@@ -231,7 +231,7 @@ export function linePaymentMethod(line: PaymentLine): PaymentLineMethod {
   return p.paymentMethod ?? p.usdPaymentMethod ?? "CASH";
 }
 
-/** גילום עמלה — רק העברה בנקאית: פירוק «כולל מע״מ». שאר הצורות: הסכום שהוקלד = סופי. */
+/** גילום עמלה — רק העברה בנקאית. ברירת מע״מ של אשראי וצ׳ק נפרדת מכלל זה. */
 export function paymentMethodUsesCommissionCloaking(method: PaymentLineMethod): boolean {
   return method === "BANK_TRANSFER";
 }
@@ -241,20 +241,25 @@ export function paymentMethodAllowsVatMode(method: PaymentLineMethod): boolean {
   return id === PM.BANK_TRANSFER || id === PM.CREDIT || id === PM.CHECK || method === "BANK_TRANSFER" || method === "CREDIT" || method === "CHECK";
 }
 
+/** העברה בנקאית, אשראי וצ׳ק נפתחים כברירת מחדל על «כולל מע״מ». */
+export function paymentMethodDefaultsToIncludingVat(method: PaymentLineMethod): boolean {
+  return paymentMethodAllowsVatMode(method);
+}
+
 export function effectiveVatModeForPaymentMethod(method: PaymentLineMethod): PaymentLineVatMode {
-  return paymentMethodUsesCommissionCloaking(method) ? "INCLUDING_VAT" : "EXEMPT";
+  return paymentMethodDefaultsToIncludingVat(method) ? "INCLUDING_VAT" : "EXEMPT";
 }
 
 export function effectiveVatModeForLine(line: PaymentLine): PaymentLineVatMode {
   const p = normalizePaymentLine(line);
   const method = linePaymentMethod(p);
-  if (!paymentMethodAllowsVatMode(method) && !paymentMethodUsesCommissionCloaking(method)) {
+  if (!paymentMethodAllowsVatMode(method)) {
     return "EXEMPT";
   }
   if (p.vatMode === "BEFORE_VAT" || p.vatMode === "INCLUDING_VAT" || p.vatMode === "EXEMPT") {
     return p.vatMode;
   }
-  return paymentMethodUsesCommissionCloaking(method) ? "INCLUDING_VAT" : "EXEMPT";
+  return "INCLUDING_VAT";
 }
 
 export function vatModeForPaymentMethodChange(method: PaymentLineMethod): PaymentLineVatMode {

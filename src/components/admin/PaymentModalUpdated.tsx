@@ -150,6 +150,10 @@ import type { PaymentWindowProps } from "@/lib/admin-windows";
 import { useAdminWindows } from "@/components/admin/AdminWindowProvider";
 import { useAdminGlobal } from "@/components/admin/AdminGlobalContext";
 import { OrderEditModal } from "@/components/admin/OrderEditModal";
+import { createPortal } from "react-dom";
+import { useRouter } from "next/navigation";
+import { AdminFreeWindowFrame } from "@/components/admin/AdminFreeWindowFrame";
+import { commissionDetailsDefaultGeometry } from "@/lib/admin-free-window-geometry";
 import { Button } from "@/components/ui/Button";
 import { BarChart3, CreditCard, DollarSign, FileText, Home, Scale, Search, TrendingDown, Wallet } from "lucide-react";
 import { normalizeOrderSourceCountry, type OrderCountryCode } from "@/lib/order-countries";
@@ -182,6 +186,10 @@ import {
   resolveOrderSourceWeekCode,
   weekCodeForPaymentIntakeOrders,
 } from "@/lib/payment-intake-week-context";
+import {
+  paymentIntakeDraftStashKey,
+  paymentLinesHaveDraftAmount,
+} from "@/lib/payment-intake-week-draft";
 import {
   calculateTotalBaseIls,
   calculateTotals,
@@ -248,6 +256,7 @@ import { PaymentIntakeFxDetailControl } from "@/components/admin/PaymentIntakeFx
 import {
   allocatedOrderIdsForRateCheck,
   paymentIntakeOrderRateGate,
+  paymentLinesHaveIlsAmount,
 } from "@/lib/payment-intake-order-rate-match";
 import { PaymentIntakeOrderRateMismatchNotice } from "@/components/admin/PaymentIntakeOrderRateMismatchNotice";
 import { AnimatedMoneyValue } from "@/components/ui/AnimatedMoneyValue";
@@ -471,6 +480,7 @@ type Props = {
   canCreateOrders?: boolean;
   /** רק מנהל יכול לאפס יתרה ולמחוק חוב כנגד עמלות */
   viewerIsAdmin?: boolean;
+  onClose?: () => void;
 };
 
 type PaymentEntryResponse = {
@@ -685,7 +695,9 @@ export function PaymentModalUpdated({
   canEditOrders = true,
   canCreateOrders = true,
   viewerIsAdmin = false,
+  onClose,
 }: Props) {
+  const router = useRouter();
   const { globalWeek, globalCountry } = useAdminGlobal();
   const [financeLive, setFinanceLive] = useState<SerializedFinancial | null>(null);
   const financeEffective = financeLive ?? financial;
@@ -701,7 +713,7 @@ export function PaymentModalUpdated({
   }, []);
 
   const defaultRate = useMemo(() => parseFinalRate(financeEffective), [financeEffective]);
-  const { openWindow } = useAdminWindows();
+  const { openWindow, closeTop, isWindowTypeOpen } = useAdminWindows();
 
   /**
    * פוקוס מהיר: קוד לקוח → Enter (חיפוש + בחירה) → סכום → Enter → שמור וחדש → Enter
@@ -786,6 +798,12 @@ export function PaymentModalUpdated({
   const [paymentTimeHm, setPaymentTimeHm] = useState(() => formatLocalHm(new Date()));
   const [weekDraft, setWeekDraft] = useState(() => defaultPaymentIntakeWeekCode(globalWeek));
   const [weekInputErr, setWeekInputErr] = useState<string | null>(null);
+  const [draftOwnerWeek, setDraftOwnerWeek] = useState(() => defaultPaymentIntakeWeekCode(globalWeek));
+  const [pendingWeekSwitch, setPendingWeekSwitch] = useState<{
+    next: string;
+    reloadOrders?: boolean;
+  } | null>(null);
+  const draftStashRef = useRef<Map<string, PaymentLine[]>>(new Map());
 
   const dollarRateTouchedRef = useRef(false);
   const commissionPercentTouchedRef = useRef(false);
@@ -841,6 +859,7 @@ export function PaymentModalUpdated({
   /** חזרה לחלון אמצעי מתוכננים אחרי עריכת הזמנה שנפתחה ממנו */
   const reopenMethodControlAfterOrderEditRef = useRef(false);
   const saveAfterOverageRef = useRef<"new" | "close" | null>(null);
+  const saveIntentRef = useRef<"new" | "close">("close");
   const saveSurplusPendingRef = useRef(false);
   const performSaveRef = useRef<
     ((
@@ -1079,6 +1098,10 @@ export function PaymentModalUpdated({
   const intakeWeekCode = useMemo(() => {
     return normalizeAhWeekCode(weekDraft.trim()) ?? DEFAULT_WEEK_CODE;
   }, [weekDraft]);
+
+  useEffect(() => {
+    setAutoAdjustOpen(false);
+  }, [intakeWeekCode]);
 
   /** שבוע מקור ההזמנות — אותו שבוע קליטה שנבחר, או לפי תאריך מקור ידני */
   const orderSourceWeekCode = useMemo(() => {
@@ -1369,6 +1392,9 @@ export function PaymentModalUpdated({
     [customerOpenDebtDisplayUsd, displayCreditBalanceUsd, displayCommissionBalanceUsd],
   );
 
+  const draftAppliesToSelectedWeek =
+    isExistingPayment || isHistoricalPaymentView || draftOwnerWeek === intakeWeekCode;
+
   const creditAvailableForResetUsd = useMemo(
     () => (displayCreditBalanceUsd > 0.01 ? roundMoney2(displayCreditBalanceUsd) : 0),
     [displayCreditBalanceUsd],
@@ -1486,8 +1512,10 @@ export function PaymentModalUpdated({
     ],
   );
 
+  const hasIlsPayment = useMemo(() => paymentLinesHaveIlsAmount(payments), [payments]);
+
   const orderRateMismatches = useMemo(() => {
-    if (!customer || !(totals.totalUsd > 0.02) || !(rateN > 0)) return [];
+    if (!customer || !hasIlsPayment || !(totals.totalUsd > 0.02) || !(rateN > 0)) return [];
     const rateOrders =
       isExistingPayment && (loadedPayment.orderAllocations?.length ?? 0) > 0
         ? restoreIntakeOrdersForExistingCapture(orders, loadedPayment.orderAllocations ?? [])
@@ -1511,10 +1539,12 @@ export function PaymentModalUpdated({
       paymentRate: rateN,
       orders: rateOrders,
       allocatedOrderIds,
+      hasIlsPayment,
     });
     return gate.ok ? [] : gate.mismatches;
   }, [
     customer,
+    hasIlsPayment,
     orders,
     includedIds,
     isExistingPayment,
@@ -1569,20 +1599,26 @@ export function PaymentModalUpdated({
 
   const paymentBalanceSignedUsd = useMemo(() => {
     if (customerBalanceResetPending) return 0;
-    const applyUsd = isExistingPayment
-      ? computePaymentIntakeApplyUsd({
-          isExistingPayment: true,
-          formTotalUsd: totals.totalUsd,
-          savedBaselineTotalUsd: savedBaselinePaymentTotalUsd,
-        })
-      : Math.max(0, totals.totalUsd);
+    const applyUsd = isHistoricalPaymentView
+      ? 0
+      : isExistingPayment
+        ? computePaymentIntakeApplyUsd({
+            isExistingPayment: true,
+            formTotalUsd: totals.totalUsd,
+            savedBaselineTotalUsd: savedBaselinePaymentTotalUsd,
+          })
+        : draftAppliesToSelectedWeek
+          ? Math.max(0, totals.totalUsd)
+          : 0;
     return roundMoney2(intakeCollectibleDebtUsd - applyUsd);
   }, [
     customerBalanceResetPending,
     intakeCollectibleDebtUsd,
     totals.totalUsd,
     isExistingPayment,
+    isHistoricalPaymentView,
     savedBaselinePaymentTotalUsd,
+    draftAppliesToSelectedWeek,
   ]);
 
   const paymentBalanceDisplay = useMemo((): PaymentBalanceDisplay => {
@@ -1601,7 +1637,9 @@ export function PaymentModalUpdated({
           ? 0
           : isExistingPayment
             ? Math.max(0, paymentApplyUsd)
-            : Math.max(0, totals.totalUsd),
+            : draftAppliesToSelectedWeek
+              ? Math.max(0, totals.totalUsd)
+              : 0,
         selectedOrders: customerBalanceResetPending ? [] : toPaymentPreviewOrders(orders),
         selectedOrdersRemainingUsd: customerBalanceResetPending ? 0 : undefined,
         useExistingCredit: pendingCreditApplyUsd > 0.01,
@@ -1615,6 +1653,7 @@ export function PaymentModalUpdated({
       isExistingPayment,
       paymentApplyUsd,
       totals.totalUsd,
+      draftAppliesToSelectedWeek,
       orders,
       pendingCreditApplyUsd,
     ],
@@ -1626,7 +1665,9 @@ export function PaymentModalUpdated({
       ? 0
       : isExistingPayment
         ? paymentApplyUsd
-        : totals.totalUsd;
+        : draftAppliesToSelectedWeek
+          ? totals.totalUsd
+          : 0;
     return projectCustomerNetBalanceUsd({
       openDebtUsd: customerBalanceResetPending ? 0 : paymentPreview.collectibleDebtUsd,
       availableCreditUsd: displayCreditBalanceUsd,
@@ -1640,6 +1681,7 @@ export function PaymentModalUpdated({
     customerBalanceResetPending,
     displayCreditBalanceUsd,
     paymentPreview.collectibleDebtUsd,
+    draftAppliesToSelectedWeek,
   ]);
 
   const customerNetBalanceToneValue = customerNetBalanceTone(customerNetBalanceUsd);
@@ -1657,7 +1699,9 @@ export function PaymentModalUpdated({
       ? 0
       : isExistingPayment
         ? roundMoney2(paymentApplyUsd)
-        : roundMoney2(totals.totalUsd);
+        : draftAppliesToSelectedWeek
+          ? roundMoney2(totals.totalUsd)
+          : 0;
     const remainingAfterPayment = paymentBalanceSignedUsd;
     let openCommissionUsd = 0;
     for (const o of orders) {
@@ -1688,6 +1732,7 @@ export function PaymentModalUpdated({
     paymentBalanceSignedUsd,
     customerNetBalanceUsd,
     orders,
+    draftAppliesToSelectedWeek,
   ]);
 
   const intakeStripOpenDebtUsd = isHistoricalPaymentView
@@ -1811,7 +1856,9 @@ export function PaymentModalUpdated({
           ? 0
           : isExistingPayment
             ? paymentApplyUsd
-            : totals.totalUsd,
+            : draftAppliesToSelectedWeek
+              ? totals.totalUsd
+              : 0,
       ).hasOverpayment
     );
   }, [
@@ -1824,6 +1871,7 @@ export function PaymentModalUpdated({
     isExistingPayment,
     paymentApplyUsd,
     totals.totalUsd,
+    draftAppliesToSelectedWeek,
   ]);
 
   const paymentCaptureIsDirty = useCallback(
@@ -1967,6 +2015,10 @@ export function PaymentModalUpdated({
         forceNetwork: opts?.perfLabel === "postSaveSilentRefresh" || opts?.perfLabel === "postSaveSurplusRefresh",
       }).then((res) => {
         if (!ticket.isCurrent()) return;
+        const responseWeek = res.ok ? res.weekCode?.trim() || "" : "";
+        if (res.ok && weekForFetch?.trim() && responseWeek && responseWeek !== weekForFetch.trim()) {
+          return;
+        }
         setOrdersLoading(false);
         setBalancesLoading(false);
         setPaymentsLoading(false);
@@ -2058,6 +2110,10 @@ export function PaymentModalUpdated({
       });
 
       if (!ticket.isCurrent()) return false;
+      const responseWeek = snapshot.ok ? snapshot.weekCode?.trim() || "" : "";
+      if (snapshot.ok && weekForFetch?.trim() && responseWeek && responseWeek !== weekForFetch.trim()) {
+        return false;
+      }
 
       setLoadingCustomer(false);
       setOrdersLoading(false);
@@ -2505,6 +2561,48 @@ export function PaymentModalUpdated({
     [intakeDocumentWorkCountry, onToast],
   );
 
+  const clearIntakeWeekWorkspace = useCallback(() => {
+    setOrders([]);
+    setCustomerPayments([]);
+    setCustomerOpenDebtSignedUsd(null);
+    setCustomerLedgerChargesUsd(null);
+    setCustomerLedgerPaymentsUsd(null);
+    setCustomerLedgerWithdrawalsUsd(null);
+    setServerCreditBalanceUsd(0);
+    setServerCommissionBalanceUsd(0);
+    setIncludedIds(null);
+    setOrdersLoading(true);
+    setBalancesLoading(true);
+    setPaymentsLoading(true);
+  }, []);
+
+  const commitIntakeWeekCode = useCallback(
+    (norm: string, opts?: { reloadOrders?: boolean; restoreDraft?: boolean }) => {
+      setWeekDraft(norm);
+      setWeekInputErr(null);
+      setOrderSourceDateYmd(defaultOrderSourceDateYmdForIntakeWeek(norm));
+      const cid = customer?.id?.trim() ?? "";
+      if (opts?.restoreDraft && cid) {
+        const stashed = draftStashRef.current.get(paymentIntakeDraftStashKey(cid, norm));
+        if (stashed) {
+          setPayments(stashed);
+          draftStashRef.current.delete(paymentIntakeDraftStashKey(cid, norm));
+        } else {
+          setPayments([createDefaultLine()]);
+        }
+      } else if (opts?.restoreDraft) {
+        setPayments([createDefaultLine()]);
+      }
+      setDraftOwnerWeek(norm);
+      if (opts?.reloadOrders && cid) {
+        clearIntakeWeekWorkspace();
+        const srcWeek = weekCodeForPaymentIntakeOrders(norm) ?? resolveOrderSourceWeekCode(norm);
+        void loadCustomerOrders(cid, { silent: true, weekCode: srcWeek ?? undefined });
+      }
+    },
+    [customer?.id, loadCustomerOrders, clearIntakeWeekWorkspace],
+  );
+
   const applyIntakeWeekCode = useCallback(
     (code: string, opts?: { reloadOrders?: boolean }) => {
       const raw = code.trim().toUpperCase();
@@ -2513,16 +2611,46 @@ export function PaymentModalUpdated({
         setWeekDraft(raw);
         return;
       }
-      setWeekDraft(norm);
-      setWeekInputErr(null);
-      setOrderSourceDateYmd(defaultOrderSourceDateYmdForIntakeWeek(norm));
-      if (opts?.reloadOrders && customer?.id) {
-        const srcWeek = weekCodeForPaymentIntakeOrders(norm) ?? resolveOrderSourceWeekCode(norm);
-        void loadCustomerOrders(customer.id, { silent: true, weekCode: srcWeek ?? undefined });
+      if (
+        norm !== intakeWeekCode &&
+        !isExistingPayment &&
+        customer?.id &&
+        paymentLinesHaveDraftAmount(payments)
+      ) {
+        setWeekDraft(intakeWeekCode);
+        setPendingWeekSwitch({ next: norm, reloadOrders: opts?.reloadOrders ?? true });
+        return;
       }
+      commitIntakeWeekCode(norm, {
+        reloadOrders: opts?.reloadOrders ?? Boolean(customer?.id),
+        restoreDraft: true,
+      });
     },
-    [customer?.id, loadCustomerOrders],
+    [customer?.id, intakeWeekCode, isExistingPayment, payments, commitIntakeWeekCode],
   );
+
+  const keepDraftAndStayOnWeek = useCallback(() => {
+    setPendingWeekSwitch(null);
+  }, []);
+
+  const stashDraftAndSwitchWeek = useCallback(() => {
+    const pending = pendingWeekSwitch;
+    const cid = customer?.id?.trim() ?? "";
+    if (pending && cid) {
+      draftStashRef.current.set(paymentIntakeDraftStashKey(cid, intakeWeekCode), payments);
+    }
+    setPendingWeekSwitch(null);
+    if (pending) commitIntakeWeekCode(pending.next, { reloadOrders: pending.reloadOrders, restoreDraft: true });
+  }, [pendingWeekSwitch, customer?.id, intakeWeekCode, payments, commitIntakeWeekCode]);
+
+  const discardDraftAndSwitchWeek = useCallback(() => {
+    const pending = pendingWeekSwitch;
+    const cid = customer?.id?.trim() ?? "";
+    if (cid) draftStashRef.current.delete(paymentIntakeDraftStashKey(cid, intakeWeekCode));
+    setPayments([createDefaultLine()]);
+    setPendingWeekSwitch(null);
+    if (pending) commitIntakeWeekCode(pending.next, { reloadOrders: pending.reloadOrders, restoreDraft: true });
+  }, [pendingWeekSwitch, customer?.id, intakeWeekCode, commitIntakeWeekCode]);
 
   const shiftIntakeWeek = useCallback(
     (delta: -1 | 1) => {
@@ -2563,6 +2691,14 @@ export function PaymentModalUpdated({
       setCustomerLedgerChargesUsd(null);
       setCustomerLedgerPaymentsUsd(null);
       setCustomerLedgerWithdrawalsUsd(null);
+      setServerCreditBalanceUsd(0);
+      setServerCommissionBalanceUsd(0);
+      draftStashRef.current.clear();
+      setPendingWeekSwitch(null);
+      if (!isExistingPayment) {
+        setPayments([createDefaultLine()]);
+        setDraftOwnerWeek(intakeWeekCode);
+      }
       setCustomer({
         id: row.id,
         displayName: row.label,
@@ -2599,7 +2735,7 @@ export function PaymentModalUpdated({
       });
       loadCustomerWorkspaceInBackground(row.id, weekForLoad);
     },
-    [focusFirstAmountInput, intakeWeekCode, orderSourceDateYmd, orderSourceWeekCode, loadCustomerWorkspaceInBackground],
+    [focusFirstAmountInput, intakeWeekCode, orderSourceDateYmd, orderSourceWeekCode, loadCustomerWorkspaceInBackground, isExistingPayment],
   );
 
   const pickCustHit = useCallback(
@@ -3332,6 +3468,13 @@ export function PaymentModalUpdated({
     setSaveErr(null);
     setHighlightInvalidCheckFields(false);
     if (saveBusy || saveLockRef.current) return { ok: false };
+    saveLockRef.current = true;
+    setSaveBusy(true);
+    try {
+    if (orderEditId) {
+      setSaveErr("יש לסיים את עריכת ההזמנה לפני שמירת התשלום");
+      return { ok: false };
+    }
     if (loadedPayment?.status === "CANCELLED") {
       setSaveErr("תשלום מבוטל — קריאה בלבד");
       return { ok: false };
@@ -3482,6 +3625,7 @@ export function PaymentModalUpdated({
         paymentRate: rateN,
         orders: rateCheckOrders,
         allocatedOrderIds,
+        hasIlsPayment: paymentLinesHaveIlsAmount(saveLines),
       });
       if (!orderRateGate.ok) {
         setSaveErr(orderRateGate.error);
@@ -3507,8 +3651,6 @@ export function PaymentModalUpdated({
       setSaveErr("לא נמצאו הזמנות עם יתרת חוב פתוחה — ייתכן שהמסמך כבר שולם במלואו");
       return { ok: false };
     }
-    saveLockRef.current = true;
-    setSaveBusy(true);
     const hm = (paymentTimeHm || "").trim() || formatLocalHm(new Date());
     const weekForSave = intakeWeekCode;
     const saveStart = performance.now();
@@ -3547,28 +3689,20 @@ export function PaymentModalUpdated({
       existingPaymentId: isExistingPayment ? savedCapturePaymentId : null,
     });
     } catch (error) {
-      saveLockRef.current = false;
-      setSaveBusy(false);
       setSaveErr(paymentIntakeUserErrorMessage(error));
       return { ok: false };
     }
     const savePaymentMs = Math.round(performance.now() - saveStart);
     if (!res.ok) {
-      saveLockRef.current = false;
-      setSaveBusy(false);
       setSaveErr(paymentIntakeUserErrorMessage(res.error));
       return { ok: false };
     }
     const primaryPaymentCode = res.saved.primaryPaymentCode?.trim() ?? "";
     if (!primaryPaymentCode) {
-      saveLockRef.current = false;
-      setSaveBusy(false);
       setSaveErr("שמירה הצליחה אך חסר קוד תשלום");
       return { ok: false };
     }
 
-    saveLockRef.current = false;
-    setSaveBusy(false);
     if (saveJustSavedTimerRef.current != null) {
       window.clearTimeout(saveJustSavedTimerRef.current);
     }
@@ -3672,14 +3806,16 @@ export function PaymentModalUpdated({
     onToast(buildPostSaveRemainingSummary(updatedOrdersForSummary, null));
     setMethodControlOpen(false);
     invalidatePaymentIntakeSnapshotCache(customer.id);
-    void loadCustomerWorkspaceInBackground(
-      customer.id,
-      orderSourceWeekForIntakeWeek(weekForSave, orderSourceDateYmd),
-      {
-        perfLabel: "postSaveSilentRefresh",
-        cacheSnapshotPaymentId: savedPaymentId || undefined,
-      },
-    );
+    if (saveIntentRef.current === "new") {
+      void loadCustomerWorkspaceInBackground(
+        customer.id,
+        orderSourceWeekForIntakeWeek(weekForSave, orderSourceDateYmd),
+        {
+          perfLabel: "postSaveSilentRefresh",
+          cacheSnapshotPaymentId: savedPaymentId || undefined,
+        },
+      );
+    }
     setCommissionResetIds([]);
     setCustomerBalanceResetPending(false);
     setBalanceResetFromCredit(false);
@@ -3690,7 +3826,7 @@ export function PaymentModalUpdated({
       // קישור מסמכים שהועלו תחת מפתח טיוטה ל-paymentId האמיתי (לפני remount של הפאנל).
       const draftKey = docDraftKeyRef.current;
       if (draftKey && draftKey !== savedPaymentId) {
-        await attachDraftDocumentsAction(draftKey, savedPaymentId, "PAYMENT").catch(() => {});
+        void attachDraftDocumentsAction(draftKey, savedPaymentId, "PAYMENT").catch(() => {});
       }
       setLoadedPayment((cur) => ({
         ...cur,
@@ -3721,30 +3857,77 @@ export function PaymentModalUpdated({
       summary: postSavePaymentSummary,
       postSave: res.saved.postSave ?? null,
     };
+    } finally {
+      saveLockRef.current = false;
+      setSaveBusy(false);
+    }
   }
 
-  function finishSaveAndNewOptimistic(savedCode: string) {
-    const cid = customer?.id;
-    if (!cid) return;
+  function finishSaveAndNewOptimistic(_savedCode: string) {
+    const keptWeek = intakeWeekCode;
+    custSearchGenRef.current += 1;
+    customerWorkspaceGenRef.current += 1;
+    customerWorkspaceGuardRef.current.abort();
+    paymentLoadGuardRef.current.abort();
+    setCustomer(null);
+    setCustomerPayments([]);
+    setOrders([]);
+    setDraftCustomer({ ...EMPTY_CUSTOMER_DRAFT });
+    setCustomerHits([]);
+    setCustDdOpen(false);
+    setCustSearchNoHits(false);
     setPayments([createDefaultLine()]);
     setPaymentTimeHm(formatLocalHm(new Date()));
     setIncludedIds(null);
     setCustomerBalanceResetPending(false);
     setCommissionResetIds([]);
     setSaveErr(null);
-    setLoadedPayment(createNewCaptureLoadedPayment(savedCode, intakeWeekCode));
+    setLoadedPayment(createNewCaptureLoadedPayment("", keptWeek));
     setSavedBaselinePaymentTotalUsd(0);
     setDocDraftKey(makeDocDraftKey());
     setPreviewPaymentCode(null);
     setPaymentCodePreviewPending(true);
     setPaymentCodeSearch("");
+    setCustomerOpenDebtSignedUsd(null);
+    setCustomerLedgerChargesUsd(null);
+    setCustomerLedgerPaymentsUsd(null);
+    setCustomerLedgerWithdrawalsUsd(null);
     syncBaselineSoon();
-    focusFirstAmountInput();
-    refreshPaymentCodePreview();
+    const ticket = paymentCodePreviewGuardRef.current.next();
+    setPaymentCodePreviewPending(true);
+    void previewPaymentCodeForCaptureAction({
+      workCountry: captureWorkCountry,
+    }).then((pr) => {
+      if (!ticket.isCurrent()) return;
+      setPaymentCodePreviewPending(false);
+      if (pr.ok) {
+        setPreviewPaymentCode(pr.code);
+        setSaveErr(null);
+      } else {
+        setPreviewPaymentCode(null);
+        setSaveErr(pr.error);
+      }
+    });
+    window.setTimeout(() => focusCustomerCodeInput(), 0);
   }
 
   async function finishSaveAndNew(savedCode: string) {
     finishSaveAndNewOptimistic(savedCode);
+  }
+
+  function finishSaveAndClose() {
+    dispatchOrdersListRefresh();
+    window.dispatchEvent(new CustomEvent("wego:balances-refresh"));
+    window.dispatchEvent(new CustomEvent("wego:payments-refresh"));
+    if (onClose) {
+      onClose();
+      return;
+    }
+    if (isWindowTypeOpen("paymentsUpdated") || isWindowTypeOpen("payments")) {
+      closeTop();
+      return;
+    }
+    router.push("/admin");
   }
 
   async function finishAfterSuccessfulSave(
@@ -3752,6 +3935,7 @@ export function PaymentModalUpdated({
     result: Extract<Awaited<ReturnType<typeof performSave>>, { ok: true }>,
   ) {
     dispatchOrdersListRefresh();
+    window.dispatchEvent(new CustomEvent("wego:payments-refresh"));
     setPostSaveMode(mode);
     setPostSavePaymentCode(result.primaryPaymentCode);
     setPostSavePaymentNumber(result.paymentNumber);
@@ -3779,7 +3963,11 @@ export function PaymentModalUpdated({
       return;
     }
 
-    await finishSaveAndNew(result.primaryPaymentCode);
+    if (mode === "new") {
+      await finishSaveAndNew(result.primaryPaymentCode);
+      return;
+    }
+    finishSaveAndClose();
   }
 
   performSaveRef.current = performSave;
@@ -3814,7 +4002,8 @@ export function PaymentModalUpdated({
       const mode = postSaveMode;
       setPostSaveMode(null);
       setPostSavePrimaryPaymentId("");
-      if (mode === "new" || mode === "close") await finishSaveAndNew(postSavePaymentCode);
+      if (mode === "new") await finishSaveAndNew(postSavePaymentCode);
+      else if (mode === "close") finishSaveAndClose();
     } finally {
       setSaveBusy(false);
     }
@@ -3916,6 +4105,7 @@ export function PaymentModalUpdated({
       }
       setPostSaveBusyAction("reset_commission");
       setPostSaveError(null);
+      saveIntentRef.current = "close";
       const saveResult = await performSave(null, {
         applyCustomerBalanceReset: true,
         balanceResetOrderIds: targetOrderIds,
@@ -3927,10 +4117,9 @@ export function PaymentModalUpdated({
       }
       onToast("התשלום נשמר והיתרה אופסה בהצלחה דרך העמלות");
       window.dispatchEvent(new CustomEvent("wego:balances-refresh"));
-      const saveMode = shortfallModalSaveMode ?? "close";
       setPostSaveBusyAction(null);
       clearShortfallFlowState();
-      await finishSaveAndNew(saveResult.primaryPaymentCode);
+      finishSaveAndClose();
       return;
     }
 
@@ -3941,7 +4130,8 @@ export function PaymentModalUpdated({
       const mode = postSaveMode;
       const code = postSavePaymentCode;
       clearShortfallFlowState();
-      if ((mode === "new" || mode === "close") && code) await finishSaveAndNew(code);
+      if (mode === "new" && code) await finishSaveAndNew(code);
+      else if (mode === "close" && code) finishSaveAndClose();
       setPostSaveBusyAction(null);
       return;
     }
@@ -3975,10 +4165,12 @@ export function PaymentModalUpdated({
     const code = postSavePaymentCode;
     clearShortfallFlowState();
     setPostSaveBusyAction(null);
-    if ((mode === "new" || mode === "close") && code) await finishSaveAndNew(code);
+    if (mode === "new" && code) await finishSaveAndNew(code);
+    else if (mode === "close" && code) finishSaveAndClose();
   }
 
   async function onSaveAndNew() {
+    saveIntentRef.current = "new";
     if ((intakeCollectibleDebtUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
       saveAfterOverageRef.current = "new";
       const creditSave = await performSave("credit");
@@ -4002,9 +4194,10 @@ export function PaymentModalUpdated({
   }
 
   /**
-   * "שמור תשלום" — שומר את התשלום ומיד פותח קליטה חדשה.
+   * "שמור תשלום" — שומר את התשלום וסוגר את מסך הקליטה.
    */
   async function onSaveAndClose() {
+    saveIntentRef.current = "close";
     if ((intakeCollectibleDebtUsd ?? 0) <= 0.02 && totals.totalUsd > 0.02) {
       saveAfterOverageRef.current = "close";
       const creditSave = await performSave("credit");
@@ -4065,16 +4258,8 @@ export function PaymentModalUpdated({
     setPostSaveOverageMode(false);
     saveAfterOverageRef.current = null;
     setOveragePreview(null);
-    const idSet = includedIds ? new Set(includedIds) : null;
-    const target =
-      matched.find((row) => (!idSet || idSet.has(row.id)) && row.allocationUsd > 0.01)
-      ?? orders.find((o) => (!idSet || idSet.has(o.id)) && Number(o.dbRemainingUsd) > 0.01)
-      ?? orders[0];
-    if (target?.id) {
-      openOrderForEdit(target.id);
-      return;
-    }
-    onToast("לא נמצאה הזמנה לעריכה");
+    setPostSaveMode(null);
+    setPostSavePrimaryPaymentId("");
   }
 
   function onIntakeDevEditOrder() {
@@ -4353,7 +4538,7 @@ export function PaymentModalUpdated({
                     type="button"
                     className="payment-upd-auto-adjust-btn payment-upd-auto-adjust-btn--top"
                     onClick={() => setAutoAdjustOpen(true)}
-                    disabled={!customer || captureReadOnly}
+                    disabled={!customer || captureReadOnly || ordersLoading}
                     title={!customer ? "יש לבחור לקוח לפני ביצוע התאמה" : "התאמה אוטומטית"}
                   >
                     ⚙ התאמה אוטומטית
@@ -4754,9 +4939,9 @@ export function PaymentModalUpdated({
                           <span className="payment-modal-cust-summary__total-k">מצב:</span>
                           <strong className="payment-modal-cust-summary__total-v" dir="ltr">
                             {headerProjectedTone === "credit"
-                              ? `יתרת זכות ${formatCustomerNetBalanceUsd(Math.max(0, customerNetBalanceUsd))}`
+                              ? `יתרת זכות ${formatCustomerNetBalanceUsd(Math.max(0, isHistoricalPaymentView ? displayCreditBalanceUsd : customerNetBalanceUsd))}`
                               : headerProjectedTone === "debt"
-                                ? `חוב ${formatCustomerNetBalanceUsd(customerNetBalanceUsd).replace("-", "")}`
+                                ? `חוב ${formatCustomerNetBalanceUsd(isHistoricalPaymentView ? -Math.abs(customerOpenDebtDisplayUsd) : customerNetBalanceUsd).replace("-", "")}`
                                 : "מאוזן"}
                           </strong>
                         </div>
@@ -5274,8 +5459,8 @@ export function PaymentModalUpdated({
                       e.preventDefault();
                       if (!saveBusy && customer) void onSaveAndNew();
                     }}
-                    disabled={saveBusy || !customer || paymentIsCancelled || orderRateMismatches.length > 0}
-                    title="שומר את התשלום ומיד פותח טופס ריק לתשלום הבא — בלי לסגור את החלון"
+                    disabled={saveBusy || !customer || paymentIsCancelled || orderRateMismatches.length > 0 || Boolean(orderEditId)}
+                    title="שומר את התשלום ופותח טופס קליטה חדש ונקי"
                   >
                     {saveBusy ? (
                       <>
@@ -5335,12 +5520,15 @@ export function PaymentModalUpdated({
                     customerId={customer.id}
                     customerName={customer.displayName}
                     customerCode={customer.customerCode ?? null}
-                    openDebtUsd={customerOpenDebtDisplayUsd}
+                    openDebtUsd={totalDebtBeforePaymentUsd}
                     creditUsd={displayCreditBalanceUsd}
                     commissionUsd={displayCommissionBalanceUsd}
                     orders={orders}
                     customerPayments={customerPayments}
                     weekCode={intakeWeekCode}
+                    globalWeek={globalWeek}
+                    defaultWeekCode={defaultPaymentIntakeWeekCode(globalWeek)}
+                    paymentDateYmd={paymentDateYmd}
                     workCountry={intakeDocumentWorkCountry}
                     exchangeRate={dollarRate}
                     draftPaymentLines={payments}
@@ -5366,7 +5554,7 @@ export function PaymentModalUpdated({
                           result.surplusDisposition === "commission" ? "עמלות" : "יתרת זכות";
                         onToast(`תשלום יתר: $${result.overpaymentUsd.toFixed(2)} הועבר ל${destLabel}`);
                         const finish = finishAfterSuccessfulSaveRef.current;
-                        if (finish) await finish("new", saved);
+                        if (finish) await finish(saveIntentRef.current, saved);
                         return true;
                       }
                       const nextOrders = resolveIntakeOrdersAfterAutoAdjustIntents({
@@ -5516,7 +5704,7 @@ export function PaymentModalUpdated({
                   type="button"
                   ref={savePrimaryButtonRef}
                   className={`btn btn-primary btn-save payment-modal-save payment-modal-save--v2${saveBusy ? " loading" : ""}`}
-                  disabled={saveBusy || !customer || paymentIsCancelled || orderRateMismatches.length > 0}
+                  disabled={saveBusy || !customer || paymentIsCancelled || orderRateMismatches.length > 0 || Boolean(orderEditId)}
                   onClick={() => void onSaveAndClose()}
                   onKeyDown={(e) => {
                     if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
@@ -5754,58 +5942,55 @@ export function PaymentModalUpdated({
           </div>
         </div>
       ) : null}
-      {paymentHistoryOrderId ? (
-        <div
-          className="adm-oc-edit-request-backdrop"
-          role="presentation"
-          onClick={closePaymentHistory}
-        >
-          <div
-            className="payment-nav-confirm-modal pm-order-payments-popover"
-            role="dialog"
-            aria-modal="true"
-            aria-label="היסטוריית תשלומים"
-            onClick={(e) => e.stopPropagation()}
-            dir="rtl"
-          >
-            <div className="pm-order-payments-popover-head">
-              <h4>היסטוריית תשלומים</h4>
-              <button type="button" className="adm-btn adm-btn--ghost adm-btn--dense" onClick={closePaymentHistory}>
-                סגור
-              </button>
-            </div>
-            {paymentHistoryBusy ? <p className="payment-modal-hint">טוען…</p> : null}
-            {paymentHistoryErr ? <p className="payment-modal-err">{paymentHistoryErr}</p> : null}
-            {!paymentHistoryBusy && !paymentHistoryErr && paymentHistoryRows.length === 0 ? (
-              <p className="payment-modal-hint">אין תשלומים רשומים להזמנה זו</p>
-            ) : null}
-            {paymentHistoryRows.length > 0 ? (
-              <table className="pm-order-payments-table" dir="rtl">
-                <thead>
-                  <tr>
-                    <th>קוד תשלום</th>
-                    <th>תאריך</th>
-                    <th className="pm-num">סכום ($)</th>
-                    <th className="pm-num">סכום (₪)</th>
-                    <th>בוצע על ידי</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paymentHistoryRows.map((p) => (
-                    <tr key={p.id}>
-                      <td dir="ltr" className="pm-mono">{p.paymentCode ?? "—"}</td>
-                      <td dir="ltr">{p.paymentDateYmd}</td>
-                      <td dir="ltr" className="pm-num">{fmtUsdDisplay(Number(p.amountUsd))}</td>
-                      <td dir="ltr" className="pm-num">{p.amountIls ? fmtIlsDisplay(Number(p.amountIls)) : "—"}</td>
-                      <td>{p.createdByName ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      {paymentHistoryOrderId && typeof document !== "undefined"
+        ? createPortal(
+            <div className="adm-work-window-layer" role="presentation">
+              <AdminFreeWindowFrame
+                title={<h2 className="adm-win-title">היסטוריית תשלומים</h2>}
+                isTop
+                onClose={closePaymentHistory}
+                storageKey="wego.payment-history.window"
+                panelClassName="pm-order-payments-window"
+                bodyClassName="pm-order-payments-window__body"
+                allowMinimize
+                defaultGeometry={commissionDetailsDefaultGeometry}
+              >
+                <div className="pm-order-payments-popover" dir="rtl">
+                  {paymentHistoryBusy ? <p className="payment-modal-hint">טוען…</p> : null}
+                  {paymentHistoryErr ? <p className="payment-modal-err">{paymentHistoryErr}</p> : null}
+                  {!paymentHistoryBusy && !paymentHistoryErr && paymentHistoryRows.length === 0 ? (
+                    <p className="payment-modal-hint">אין תשלומים רשומים להזמנה זו</p>
+                  ) : null}
+                  {paymentHistoryRows.length > 0 ? (
+                    <table className="pm-order-payments-table" dir="rtl">
+                      <thead>
+                        <tr>
+                          <th>קוד תשלום</th>
+                          <th>תאריך</th>
+                          <th className="pm-num">סכום ($)</th>
+                          <th className="pm-num">סכום (₪)</th>
+                          <th>בוצע על ידי</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paymentHistoryRows.map((p) => (
+                          <tr key={p.id}>
+                            <td dir="ltr" className="pm-mono">{p.paymentCode ?? "—"}</td>
+                            <td dir="ltr">{p.paymentDateYmd}</td>
+                            <td dir="ltr" className="pm-num">{fmtUsdDisplay(Number(p.amountUsd))}</td>
+                            <td dir="ltr" className="pm-num">{p.amountIls ? fmtIlsDisplay(Number(p.amountIls)) : "—"}</td>
+                            <td>{p.createdByName ?? "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : null}
+                </div>
+              </AdminFreeWindowFrame>
+            </div>,
+            document.body,
+          )
+        : null}
       <CustomerPaymentOverageModal
         open={overageModalOpen}
         preview={overagePreview}
@@ -5814,7 +5999,7 @@ export function PaymentModalUpdated({
         busy={saveBusy}
         error={saveErr}
         onConfirm={(disposition) => void onOverageConfirm(disposition)}
-        onEditOrder={canEditOrders ? onOverageEditOrder : undefined}
+        onEditOrder={onOverageEditOrder}
         onCancel={onOverageCancel}
       />
       <PaymentIntakeDeviationModal
@@ -5883,6 +6068,28 @@ export function PaymentModalUpdated({
         previewBalanceUsd={displayCreditBalanceUsd}
         onClose={() => setCreditPopoverOpen(false)}
       />
+      {pendingWeekSwitch ? (
+        <div className="payment-modal-overlay" role="dialog" aria-modal="true" aria-label="טיוטת תשלום בשבוע אחר">
+          <div className="payment-modal-dialog" dir="rtl">
+            <h2>טיוטת תשלום פתוחה</h2>
+            <p>
+              יש תשלום שטרם נשמר בשבוע {normalizeAhWeekCode(weekDraft) ?? weekDraft}.
+              הטיוטה שייכת לשבוע הזה ואינה עוברת אוטומטית לשבוע {pendingWeekSwitch.next}.
+            </p>
+            <div className="payment-modal-dialog__actions">
+              <button type="button" className="adm-btn adm-btn--primary" onClick={stashDraftAndSwitchWeek}>
+                שמור טיוטה זמנית בשבוע המקורי ועבור
+              </button>
+              <button type="button" className="adm-btn" onClick={discardDraftAndSwitchWeek}>
+                בטל טיוטה ועבור לשבוע החדש
+              </button>
+              <button type="button" className="adm-btn adm-btn--ghost" onClick={keepDraftAndStayOnWeek}>
+                הישאר בשבוע הנוכחי
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

@@ -15,13 +15,19 @@ import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import type { PaymentIntakeCustomerPaymentRow } from "@/lib/payment-intake-customer-kpi";
 import { paymentIntakeAhWeekEndDate } from "@/lib/payment-intake-order-filter";
 import { loadPaymentPlanSummariesByOrderId } from "@/lib/payment-plan-service";
-import { normalizeWorkCountryCode, type WorkCountryCode } from "@/lib/work-country";
+import {
+  normalizeWorkCountryCode,
+  orderSourceCountryFromWorkCountry,
+  type WorkCountryCode,
+} from "@/lib/work-country";
 import { formatLocalYmd } from "@/lib/work-week";
 import { findActiveCustomerPayments, groupByActivePayments } from "@/lib/payment-record-status";
 import { OS } from "@/lib/order-status-slugs";
 import { orderCustomerCreditUsd } from "@/lib/debt-withdrawal-order";
 import { computeOrderCommissionBreakdown } from "@/lib/order-commission-ssot";
 import { isLegacyCommissionOrderMutationFee } from "@/lib/customer-commission-balance-shared";
+import { recordWeekOnOrBeforeSelected } from "@/lib/ah-week-slice";
+import { paymentIntakeWeekFinancialScope, toCustomerBalanceCalcScope } from "@/lib/customer-financial-scope";
 
 export type PaymentIntakeCustomerPayload = {
   id: string;
@@ -621,8 +627,8 @@ export async function loadPaymentIntakeOrdersForCustomer(
       countryCode: paymentWorkCountry,
       weekCode: intakeWeekCode,
     }),
-    loadCustomerDebtWithdrawalUsd(cid, paymentWorkCountry),
-    loadCustomerCreditUsd(cid, paymentWorkCountry),
+    loadCustomerDebtWithdrawalUsd(cid, paymentWorkCountry, intakeWeekCode),
+    loadCustomerCreditUsd(cid, paymentWorkCountry, intakeWeekCode),
   ]);
   if (!cust) return { ok: false, error: "לקוח לא נמצא" };
 
@@ -668,21 +674,16 @@ export async function loadPaymentIntakeOrdersForSave(
   const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw);
   if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
 
-  const [cust, weekOrders, withdrawalUsd, availableCreditUsd] = await Promise.all([
+  const [cust, weekOrders, withdrawalUsd, availableCreditUsd, paymentSums] = await Promise.all([
     loadIntakeCustomerRecord(cid),
     loadIntakeOrdersWithBreakdown({
       customerId: cid,
       countryCode: paymentWorkCountry,
       weekCode: intakeWeekCode,
     }),
-    loadCustomerDebtWithdrawalUsd(cid, paymentWorkCountry),
-    loadCustomerCreditUsd(cid, paymentWorkCountry),
-  ]);
-  if (!cust) return { ok: false, error: "לקוח לא נמצא" };
-
-  const paidByOrder = new Map<string, Prisma.Decimal>();
-  if (weekOrders.length > 0) {
-    const sums = await groupByActivePayments(
+    loadCustomerDebtWithdrawalUsd(cid, paymentWorkCountry, intakeWeekCode),
+    loadCustomerCreditUsd(cid, paymentWorkCountry, intakeWeekCode),
+    groupByActivePayments(
       "orderId",
       {
         customerId: cid,
@@ -692,9 +693,14 @@ export async function loadPaymentIntakeOrdersForSave(
         NOT: { businessType: { in: ["ADJUSTMENT_FEE", "CUSTOMER_CREDIT"] } },
       },
       { amountUsd: true },
-    );
+    ),
+  ]);
+  if (!cust) return { ok: false, error: "לקוח לא נמצא" };
+
+  const paidByOrder = new Map<string, Prisma.Decimal>();
+  if (weekOrders.length > 0) {
     const orderIdSet = new Set(weekOrders.map((order) => order.id));
-    for (const row of sums) {
+    for (const row of paymentSums) {
       if (row.orderId && orderIdSet.has(row.orderId)) {
         paidByOrder.set(row.orderId, row._sum?.amountUsd ?? new Prisma.Decimal(0));
       }
@@ -730,33 +736,47 @@ export async function loadPaymentIntakeOrdersForSave(
 async function loadCustomerDebtWithdrawalUsd(
   customerId: string,
   paymentWorkCountry: WorkCountryCode,
+  weekCode?: string | null,
 ): Promise<number> {
+  const weekEnd = paymentIntakeAhWeekEndDate(weekCode);
   const rows = await prisma.order.findMany({
     where: {
       customerId,
       deletedAt: null,
       status: OS.DEBT_WITHDRAWAL,
       countryCode: paymentWorkCountry,
+      ...(weekEnd ? { OR: [{ orderDate: null }, { orderDate: { lte: weekEnd } }] } : {}),
     },
     select: {
       status: true,
+      weekCode: true,
       totalUsd: true,
       amountUsd: true,
       commissionUsd: true,
       debtWithdrawalUsd: true,
     },
   });
-  return rows.reduce((sum, row) => sum + orderCustomerCreditUsd(row), 0);
+  return rows.reduce((sum, row) => {
+    if (!recordWeekOnOrBeforeSelected(row.weekCode, weekCode)) return sum;
+    return sum + orderCustomerCreditUsd(row);
+  }, 0);
 }
 
 async function loadCustomerCreditUsd(
   customerId: string,
   paymentWorkCountry: WorkCountryCode,
+  weekCode?: string | null,
 ): Promise<number> {
-  const { getCustomerCreditBalanceUsd, creditScopeFromWorkCountry } = await import(
-    "@/lib/customer-credit-balance"
+  const { getCustomerCreditBalanceUsd } = await import("@/lib/customer-credit-balance");
+  return getCustomerCreditBalanceUsd(
+    customerId,
+    toCustomerBalanceCalcScope(
+      paymentIntakeWeekFinancialScope({
+        selectedWeekCode: weekCode,
+        sourceCountry: orderSourceCountryFromWorkCountry(paymentWorkCountry),
+      }),
+    ),
   );
-  return getCustomerCreditBalanceUsd(customerId, creditScopeFromWorkCountry(paymentWorkCountry));
 }
 
 /** שורות תשלומי לקוח (למחשבון) — לטעינה ברקע */
@@ -768,8 +788,14 @@ export async function loadPaymentIntakeCustomerPaymentsForCustomer(
 
   const paymentWorkCountry = normalizeWorkCountryCode(params.paymentWorkCountryRaw);
   if (!paymentWorkCountry) return { ok: false, error: "יש לבחור מדינה תקינה לפני פעולה פיננסית" };
+  const intakeWeekCode = params.weekCodeForOpenBalances?.trim() || null;
+  const weekEnd = paymentIntakeAhWeekEndDate(intakeWeekCode);
   const customerPaymentRows = await findActiveCustomerPayments({
-    where: { customerId: cid, countryCode: paymentWorkCountry },
+    where: {
+      customerId: cid,
+      countryCode: paymentWorkCountry,
+      ...(weekEnd ? { OR: [{ paymentDate: null }, { paymentDate: { lte: weekEnd } }] } : {}),
+    },
     select: {
       amountUsd: true,
       amountIls: true,
@@ -777,19 +803,22 @@ export async function loadPaymentIntakeCustomerPaymentsForCustomer(
       paymentMethod: true,
       usdPaymentMethod: true,
       ilsPaymentMethod: true,
+      weekCode: true,
     },
   });
 
   return {
     ok: true,
-    customerPayments: customerPaymentRows.map((p) => ({
-      amountUsd: p.amountUsd != null ? p.amountUsd.toFixed(4) : null,
-      amountIls: p.amountIls != null ? p.amountIls.toFixed(4) : null,
-      exchangeRate: p.exchangeRate != null ? p.exchangeRate.toFixed(6) : null,
-      paymentMethod: p.paymentMethod,
-      usdPaymentMethod: p.usdPaymentMethod,
-      ilsPaymentMethod: p.ilsPaymentMethod,
-    })),
+    customerPayments: customerPaymentRows
+      .filter((p) => recordWeekOnOrBeforeSelected(p.weekCode, intakeWeekCode))
+      .map((p) => ({
+        amountUsd: p.amountUsd != null ? p.amountUsd.toFixed(4) : null,
+        amountIls: p.amountIls != null ? p.amountIls.toFixed(4) : null,
+        exchangeRate: p.exchangeRate != null ? p.exchangeRate.toFixed(6) : null,
+        paymentMethod: p.paymentMethod,
+        usdPaymentMethod: p.usdPaymentMethod,
+        ilsPaymentMethod: p.ilsPaymentMethod,
+      })),
   };
 }
 
@@ -879,6 +908,7 @@ export type PaymentIntakeCustomerSnapshot = {
   totalOrdersUsd: number;
   totalPaymentsUsd: number;
   totalWithdrawalsUsd: number;
+  weekCode: string | null;
 };
 
 /** Snapshot פיננסי מאומת — לקוח, הזמנות, תשלומים ויתרות בבקשה אחת ובמקביל */
@@ -900,7 +930,7 @@ export async function loadPaymentIntakeCustomerSnapshot(
       countryCode: paymentWorkCountry,
       weekCode: intakeWeekCode,
     }),
-    loadCustomerDebtWithdrawalUsd(cid, paymentWorkCountry),
+    loadCustomerDebtWithdrawalUsd(cid, paymentWorkCountry, intakeWeekCode),
     loadPaymentIntakeCustomerPaymentsForCustomer(params),
     loadPaymentIntakeBalancesForCustomer(params, { persistSnapshot: false }),
   ]);
@@ -932,6 +962,7 @@ export async function loadPaymentIntakeCustomerSnapshot(
     totalOrdersUsd: balancesRes.totalOrdersUsd,
     totalPaymentsUsd: balancesRes.totalPaymentsUsd,
     totalWithdrawalsUsd: balancesRes.totalWithdrawalsUsd,
+    weekCode: intakeWeekCode,
   };
 }
 

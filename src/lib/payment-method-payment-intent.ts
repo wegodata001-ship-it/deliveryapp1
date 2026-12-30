@@ -17,7 +17,7 @@ import { convertDebtUsdToIlsIncludingVat, convertUsdToIlsNet } from "@/lib/usd-b
 import { computePaymentOverpayment, type PaymentOverpaymentPreview } from "@/lib/payment-overpayment";
 import { detectSameCurrencyOverpayment } from "@/lib/payment-intake-same-currency";
 import { firstPaymentMethodCurrencyError, USD_CREDIT_OR_CHECK_ERROR } from "@/lib/payment-method-currency-rules";
-import { paymentMethodRequiresIlsOnly, paymentMethodUsesCommissionCloaking } from "@/lib/payment-updated";
+import { paymentMethodRequiresIlsOnly } from "@/lib/payment-updated";
 
 const EPS = 0.02;
 

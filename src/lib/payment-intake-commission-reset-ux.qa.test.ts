@@ -74,7 +74,8 @@ describe("Payment intake save no longer opens the reset dialog", () => {
     const finishBody = finish.slice(0, finish.indexOf("performSaveRef.current"));
     assert.equal(finishBody.includes("setShortfallModalOpen(true)"), false);
     assert.equal(finishBody.includes("finishSaveAndNew(result.primaryPaymentCode)"), true);
-    assert.equal(finishBody.includes("closeTop()"), false);
+    assert.equal(finishBody.includes("finishSaveAndClose()"), true);
+    assert.equal(finishBody.includes("mode === \"new\""), true);
   });
 
   it("explicit confirm saves payment and commission reset in one action", () => {
@@ -82,10 +83,12 @@ describe("Payment intake save no longer opens the reset dialog", () => {
     const resolveStart = modal.indexOf("async function onShortfallAfterSaveResolve");
     const resolveEnd = modal.indexOf("async function onSaveAndNew");
     const resolve = modal.slice(resolveStart, resolveEnd);
-    const previewEnd = resolve.indexOf("setPostSaveBusyAction(\"reset_commission\");", resolve.indexOf("applyCustomerBalanceReset: true"));
+    const previewEnd = resolve.indexOf("if (resolution === \"leave_open\")", resolve.indexOf("applyCustomerBalanceReset: true"));
     const preview = resolve.slice(0, previewEnd);
     assert.equal(preview.includes("applyCustomerBalanceReset: true"), true);
     assert.equal(preview.includes("resetCustomerOutstandingBalancesAction"), false);
+    assert.equal(preview.includes("finishSaveAndClose()"), true);
+    assert.equal(preview.includes("finishSaveAndNew"), false);
     assert.match(modal, /איפוס יתרה דרך עמלות/);
 
     const actions = readFileSync("src/app/admin/payments-updated/actions.ts", "utf8");

@@ -26,7 +26,10 @@ import {
   parsePaymentMethodAutoAdjustedAuditMetadata,
   PAYMENT_METHOD_AUTO_ADJUSTED_ACTION,
 } from "@/lib/payment-method-adjustment-audit";
-import { loadPaymentIntakeCustomerSnapshot, loadPaymentIntakeCustomerWorkspace } from "@/lib/payment-intake-load";
+import { openDebtScopeForWorkCountry } from "@/lib/customer-open-debt";
+import { loadPaymentIntakeCustomerSnapshot } from "@/lib/payment-intake-load";
+import { collectibleDebtFromIntakeSnapshot } from "@/lib/payment-intake-preview";
+import { resolvePaymentAutoAdjustWeek } from "@/lib/payment-intake-week-context";
 import { PAYMENT_METHOD_LABELS } from "@/lib/payments-source-shared";
 import { prisma } from "@/lib/prisma";
 import { normalizeWorkCountryCode } from "@/lib/work-country";
@@ -57,9 +60,11 @@ async function loadPreview(params: {
 }) {
   const customerId = params.customerId.trim();
   if (!customerId) return { ok: false as const, error: "חסר לקוח" };
+  const weekCode = resolvePaymentAutoAdjustWeek(params.weekCode);
+  if (!weekCode) return { ok: false as const, error: "יש לבחור שבוע קליטה לפני ההתאמה האוטומטית" };
   const workspace = await loadPaymentIntakeCustomerSnapshot({
     customerId,
-    weekCodeForOpenBalances: params.weekCode ?? undefined,
+    weekCodeForOpenBalances: weekCode,
     paymentWorkCountryRaw: normalizeWorkCountryCode(params.workCountry ?? null),
   });
   if (!workspace.ok) return workspace;
@@ -72,7 +77,7 @@ async function loadPreview(params: {
     currency: params.currency,
     amountNative: params.amountNative,
     exchangeRate: params.exchangeRate,
-    customerOpenDebtUsd: workspace.openDebtSignedUsd,
+    customerOpenDebtUsd: collectibleDebtFromIntakeSnapshot(workspace.orders, workspace.openDebtSignedUsd),
   });
   if (!preview.ok) return preview;
   return {
@@ -110,9 +115,11 @@ export async function loadPaymentMethodAdjustmentBootstrapAction(params: {
   await ensureAdjustmentPermission();
   const customerId = params.customerId.trim();
   if (!customerId) return { ok: false, error: "חסר לקוח" };
+  const weekCode = resolvePaymentAutoAdjustWeek(params.weekCode);
+  if (!weekCode) return { ok: false, error: "יש לבחור שבוע קליטה לפני ההתאמה האוטומטית" };
   const workspace = await loadPaymentIntakeCustomerSnapshot({
     customerId,
-    weekCodeForOpenBalances: params.weekCode ?? undefined,
+    weekCodeForOpenBalances: weekCode,
     paymentWorkCountryRaw: normalizeWorkCountryCode(params.workCountry ?? null),
   });
   if (!workspace.ok) return { ok: false, error: workspace.error };
@@ -132,7 +139,7 @@ export async function loadPaymentMethodAdjustmentBootstrapAction(params: {
   return {
     ok: true,
     ...bootstrap,
-    customerOpenDebtUsd: workspace.openDebtSignedUsd,
+    customerOpenDebtUsd: collectibleDebtFromIntakeSnapshot(workspace.orders, workspace.openDebtSignedUsd),
     creditUsd: workspace.creditBalanceUsd,
     commissionBalanceUsd: workspace.commissionBalanceUsd,
     suggestion,
@@ -211,21 +218,20 @@ export async function previewPaymentIntentAutoAdjustmentAction(params: {
   await ensureAdjustmentPermission();
   const customerId = params.customerId.trim();
   if (!customerId) return { ok: false, error: "חסר לקוח" };
-  const workspace = await loadPaymentIntakeCustomerWorkspace({
+  const weekCode = resolvePaymentAutoAdjustWeek(params.weekCode);
+  if (!weekCode) return { ok: false, error: "יש לבחור שבוע קליטה לפני ההתאמה האוטומטית" };
+  const workspace = await loadPaymentIntakeCustomerSnapshot({
     customerId,
-    weekCodeForOpenBalances: params.weekCode ?? undefined,
+    weekCodeForOpenBalances: weekCode,
     paymentWorkCountryRaw: normalizeWorkCountryCode(params.workCountry ?? null),
   });
   if (!workspace.ok) return { ok: false, error: workspace.error };
 
   const { planPaymentIntentAdjustments, resultingCustomerCreditUsd, resultingCustomerFeeUsd } =
     await import("@/lib/payment-method-payment-intent");
-  const { getCustomerOpenDebtUsdNumber, openDebtScopeForWorkCountry } = await import(
-    "@/lib/customer-open-debt"
-  );
-  const customerOpenDebtUsd = await getCustomerOpenDebtUsdNumber(
-    workspace.customer.id,
-    openDebtScopeForWorkCountry(normalizeWorkCountryCode(params.workCountry ?? null)),
+  const customerOpenDebtUsd = collectibleDebtFromIntakeSnapshot(
+    workspace.orders,
+    workspace.openDebtSignedUsd,
   );
   const plan = planPaymentIntentAdjustments({
     orders: workspace.orders,
@@ -298,20 +304,19 @@ export async function applyPaymentIntentPlanAction(params: {
   const me = await ensureAdjustmentPermission();
   const customerId = params.customerId.trim();
   if (!customerId) return { ok: false, error: "חסר לקוח" };
-  const workspace = await loadPaymentIntakeCustomerWorkspace({
+  const weekCode = resolvePaymentAutoAdjustWeek(params.weekCode);
+  if (!weekCode) return { ok: false, error: "יש לבחור שבוע קליטה לפני ההתאמה האוטומטית" };
+  const workspace = await loadPaymentIntakeCustomerSnapshot({
     customerId,
-    weekCodeForOpenBalances: params.weekCode ?? undefined,
+    weekCodeForOpenBalances: weekCode,
     paymentWorkCountryRaw: normalizeWorkCountryCode(params.workCountry ?? null),
   });
   if (!workspace.ok) return { ok: false, error: workspace.error };
 
   const { planPaymentIntentAdjustments } = await import("@/lib/payment-method-payment-intent");
-  const { getCustomerOpenDebtUsdNumber, openDebtScopeForWorkCountry } = await import(
-    "@/lib/customer-open-debt"
-  );
-  const customerOpenDebtUsd = await getCustomerOpenDebtUsdNumber(
-    workspace.customer.id,
-    openDebtScopeForWorkCountry(normalizeWorkCountryCode(params.workCountry ?? null)),
+  const customerOpenDebtUsd = collectibleDebtFromIntakeSnapshot(
+    workspace.orders,
+    workspace.openDebtSignedUsd,
   );
   const plan = planPaymentIntentAdjustments({
     orders: workspace.orders,
@@ -346,7 +351,7 @@ export async function applyPaymentIntentPlanAction(params: {
         });
         await writeOrderBreakdownInTx(tx, affected.orderId, rows, {
           userId: me.id,
-          intakeWeekCode: params.weekCode ?? null,
+          intakeWeekCode: weekCode,
         });
         await tx.auditLog.create({
           data: {
@@ -463,6 +468,8 @@ export async function applyPaymentMethodAutoAdjustmentAction(params: {
 
   const loaded = await loadPreview(params);
   if (!loaded.ok) return { ok: false, error: loaded.error };
+  const weekCode = resolvePaymentAutoAdjustWeek(params.weekCode);
+  if (!weekCode) return { ok: false, error: "יש לבחור שבוע קליטה לפני ההתאמה האוטומטית" };
   await assertOrdersNotOperationCompleted(loaded.preview.affectedOrders.map((row) => row.orderId));
   const adjustmentId = randomUUID();
   const createdAtIso = new Date().toISOString();
@@ -481,7 +488,7 @@ export async function applyPaymentMethodAutoAdjustmentAction(params: {
         });
         await writeOrderBreakdownInTx(tx, affected.orderId, rows, {
           userId: me.id,
-          intakeWeekCode: params.weekCode ?? null,
+          intakeWeekCode: weekCode,
         });
         await tx.auditLog.create({
           data: {

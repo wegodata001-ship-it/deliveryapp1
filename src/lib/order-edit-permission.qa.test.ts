@@ -383,6 +383,7 @@ describe("order edit permission isolated", () => {
       paymentRate: Number(before.usdRateUsed) + 0.2,
       orders: [{ id: executedId, orderNumber: `${MARK}-EXEC`, rate: Number(before.usdRateUsed) }],
       allocatedOrderIds: [executedId],
+      hasIlsPayment: true,
     });
     assert.equal(mismatch.ok, false);
     const ordersRes = await fetch(
@@ -396,6 +397,7 @@ describe("order edit permission isolated", () => {
       paymentRate: Number(row?.rate),
       orders: [{ id: executedId, orderNumber: `${MARK}-EXEC`, rate: row?.rate }],
       allocatedOrderIds: [executedId],
+      hasIlsPayment: true,
     });
     assert.equal(matched.ok, true);
   });

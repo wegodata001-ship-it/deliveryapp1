@@ -103,8 +103,8 @@ export function CommissionBalancePopover({
 
   const title = `פירוט עמלות${customerLabel ? ` — ${customerLabel}` : ""}`;
   const windowNode = (
-    <div className="commission-details-backdrop" role="presentation" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()}>
+    <div className="commission-details-backdrop" role="presentation">
+      <div>
         <AdminFreeWindowFrame
           title={<h2 className="adm-win-title">{title}</h2>}
           isTop

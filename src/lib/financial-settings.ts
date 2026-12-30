@@ -14,6 +14,7 @@ export {
   ensureDefaultFinancialSettings,
   getCurrentFinancialSettings,
   getCurrentFinancialSettingsWithUser,
+  invalidateFinanceSettingsCache,
   loadFinanceSettingsSerialized,
   loadLatestFinancialSettingsRow,
   persistFinanceSettingsRow,

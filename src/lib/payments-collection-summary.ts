@@ -84,8 +84,8 @@ export function paymentsCollectionMethodRows(
   return [
     { id: "cashIls", label: "מזומן שקל", currency: "ILS", amount: summary.cashIls },
     { id: "cashUsd", label: "מזומן דולר", currency: "USD", amount: summary.cashUsd },
-    { id: "bankIls", label: "העברות שקל", currency: "ILS", amount: summary.bankIls },
-    { id: "bankUsd", label: "העברות דולר", currency: "USD", amount: summary.bankUsd },
+    { id: "bankIls", label: "העברה שקל", currency: "ILS", amount: summary.bankIls },
+    { id: "bankUsd", label: "העברה דולר", currency: "USD", amount: summary.bankUsd },
     { id: "creditIls", label: "אשראי שקל", currency: "ILS", amount: summary.creditIls },
     { id: "checkIls", label: "צ׳קים שקל", currency: "ILS", amount: summary.checkIls },
   ];

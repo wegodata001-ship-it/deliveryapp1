@@ -75,8 +75,8 @@ export function emptyAutoAdjustDrafts(): Record<AutoAdjustMethodKey, AutoAdjustM
   return {
     CASH: { usd: "", ils: "", vatMode: "EXEMPT" },
     BANK_TRANSFER: { usd: "", ils: "", vatMode: "INCLUDING_VAT" },
-    CREDIT: { usd: "", ils: "", vatMode: "EXEMPT" },
-    CHECK: { usd: "", ils: "", vatMode: "EXEMPT" },
+    CREDIT: { usd: "", ils: "", vatMode: "INCLUDING_VAT" },
+    CHECK: { usd: "", ils: "", vatMode: "INCLUDING_VAT" },
     OTHER: { usd: "", ils: "", vatMode: "EXEMPT" },
   };
 }
@@ -158,11 +158,12 @@ export function autoAdjustDraftsToIntents(
 }
 
 function vatLabelFor(method: AutoAdjustMethodKey, vatIls: number, vatModes: PaymentLineVatMode[]): string {
-  if (method === "BANK_TRANSFER") {
-    if (vatModes.includes("BEFORE_VAT") && !vatModes.includes("INCLUDING_VAT")) return 'לפני מע"מ';
-    return vatIls > 0.005 ? 'כולל מע"מ' : 'דולר ללא נטרול מע"מ';
+  if (method === "CASH" || method === "OTHER") return 'פטור ממע"מ';
+  if (vatModes.includes("EXEMPT") && !vatModes.includes("INCLUDING_VAT") && !vatModes.includes("BEFORE_VAT")) {
+    return 'פטור ממע"מ';
   }
-  return 'פטור ממע"מ';
+  if (vatModes.includes("BEFORE_VAT") && !vatModes.includes("INCLUDING_VAT")) return 'לפני מע"מ';
+  return vatIls > 0.005 ? 'כולל מע"מ' : 'דולר ללא נטרול מע"מ';
 }
 
 export function buildAutoAdjustMethodTable(

@@ -1,5 +1,5 @@
 /**
- * מדיניות ביטול אוטומטי של הזמנות פתוחות בסיום שבוע עסקי.
+ * מדיניות מחיקה מלאה של הזמנות פתוחות בסיום שבוע עסקי.
  * המקור הוא לוח AH בפועל — לא מעבר שבוע ידני בממשק.
  */
 import {
@@ -12,10 +12,12 @@ import {
 import { OS } from "@/lib/order-status-slugs";
 
 export const WEEK_END_AUTO_CANCEL_REASON = "ביטול אוטומטי בסיום שבוע";
+export const WEEK_END_OPEN_ORDER_DELETE_REASON = "מחיקה אוטומטית של הזמנה פתוחה בסיום שבוע";
+export const WEEK_END_OPEN_ORDER_DELETE_ACTION = "WEEK_END_OPEN_ORDER_HARD_DELETE";
 export const WEEK_END_AUTO_CANCEL_REVIEW_REASON =
   "בדיקה לפני ביטול אוטומטי בסיום שבוע — קיימים תשלומים או תנועות פיננסיות";
 export const WEEK_END_AUTO_CANCEL_REVIEW_KIND = "WEEK_END_AUTO_CANCEL_REVIEW";
-export const WEEK_END_AUTO_CANCEL_ACTOR_NAME = "מערכת — ביטול אוטומטי בסיום שבוע";
+export const WEEK_END_AUTO_CANCEL_ACTOR_NAME = "מערכת — מחיקת הזמנות פתוחות בסיום שבוע";
 
 export type WeekEndOrderCandidate = {
   status: string | null | undefined;
@@ -26,6 +28,7 @@ export type WeekEndOrderCandidate = {
 
 export type WeekEndFinancialActivity = {
   activePaymentCount: number;
+  paymentCount: number;
   breakdownPaidUsd: number;
   debtWithdrawalUsd: number;
   adjustmentFeeCount: number;
@@ -74,7 +77,7 @@ export function isOpenUnpaidWeekEndCancelCandidate(order: WeekEndOrderCandidate)
 }
 
 export function orderHasFinancialActivity(activity: WeekEndFinancialActivity): boolean {
-  if (activity.activePaymentCount > 0) return true;
+  if (activity.paymentCount > 0 || activity.activePaymentCount > 0) return true;
   if (activity.adjustmentFeeCount > 0) return true;
   if (activity.breakdownPaidUsd > MONEY_EPS) return true;
   if (activity.debtWithdrawalUsd > MONEY_EPS) return true;
@@ -86,14 +89,14 @@ export function classifyWeekEndOpenOrder(input: {
   closedWeekCode: string;
   currentWeekCode: string;
   activity: WeekEndFinancialActivity;
-}): "cancel" | "review" | "skip" {
+}): "delete" | "review" | "skip" {
   const current = parseAhWeekNumber(input.currentWeekCode);
   const closed = parseAhWeekNumber(input.closedWeekCode);
   if (current == null || closed == null || closed >= current) return "skip";
   if (!isOpenUnpaidWeekEndCancelCandidate(input.order)) return "skip";
   if (!orderBelongsToClosedWeek(input.order, input.closedWeekCode)) return "skip";
   if (orderHasFinancialActivity(input.activity)) return "review";
-  return "cancel";
+  return "delete";
 }
 
 export function isWeekEndAutoCancelReviewPayload(

@@ -70,6 +70,16 @@ export function orderSourceWeekCodeFromDateYmd(ymd: string): string | null {
   return normalizeAhWeekCode(getWeekCodeForLocalDate(parseLocalDate(t)));
 }
 
+/**
+ * שבוע ההתאמה האוטומטית = שבוע הקליטה שנבחר בפועל.
+ * אחרי בחירה ידנית אין חזרה לשבוע ברירת המחדל או לשבוע הגלובלי.
+ */
+export function resolvePaymentAutoAdjustWeek(
+  selectedPaymentWeekRaw: string | null | undefined,
+): string | null {
+  return resolveManualPaymentIntakeWeek(selectedPaymentWeekRaw);
+}
+
 /** week query לטעינת הזמנות — שבוע הקליטה, אלא אם נבחר תאריך מקור ידני */
 export function weekCodeForPaymentIntakeOrders(
   intakeWeekCodeRaw: string | null | undefined,

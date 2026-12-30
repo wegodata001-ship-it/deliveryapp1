@@ -10,6 +10,7 @@ import {
   effectiveVatModeForLine,
   paymentIntakeIlsBreakdown,
   paymentIntakeIlsTotal,
+  vatModeForPaymentMethodChange,
   type PaymentLine,
 } from "@/lib/payment-updated";
 import { calculatePaymentIntentDeduction } from "@/lib/payment-intent-vat";
@@ -79,6 +80,13 @@ describe("payment intake VAT total", () => {
     assert.equal(calc.ils.finalAmount, 3535);
     assert.equal(calc.finalUsd, 1010);
     assert.equal(paymentIntakeIlsTotal([exempt], 3.5), 3535);
+  });
+
+  it("defaults bank, credit, and check to including VAT", () => {
+    for (const method of ["BANK_TRANSFER", "CREDIT", "CHECK"] as const) {
+      assert.equal(vatModeForPaymentMethodChange(method), "INCLUDING_VAT");
+    }
+    assert.equal(vatModeForPaymentMethodChange("CASH"), "EXEMPT");
   });
 
   it("adds VAT for bank, credit and checks, and switches back to exempt", () => {
