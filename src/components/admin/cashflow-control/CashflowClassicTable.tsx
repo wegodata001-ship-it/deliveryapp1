@@ -85,8 +85,10 @@ function columns(): Column[] {
     }),
     row({ key: "bPsUsd", label: "קופת PS בדולר", title: "יתרת סגירה — קופת PS בדולר", tone: "bal", value: (item) => money(item.books.PS_USD.closing, "USD") }),
     row({ key: "bPsIls", label: "קופת PS בשקל", title: "יתרת סגירה — קופת PS בשקל", tone: "bal", value: (item) => money(item.books.PS_ILS.closing, "ILS") }),
-    row({ key: "bIlUsd", label: "קופת IL בדולר", title: "יתרת סגירה — קופת IL בדולר", tone: "bal", value: (item) => money(item.books.IL_USD.closing, "USD") }),
-    row({ key: "bIlIls", label: "קופת IL בשקל", title: "יתרת סגירה — קופת IL בשקל", tone: "bal", value: (item) => money(item.books.IL_ILS.closing, "ILS") }),
+    row({ key: "bIlCashUsd", label: "קופת IL בדולר", title: "יתרת סגירה — קופת IL בדולר", tone: "bal", value: (item) => money(item.books.IL_CASH_USD.closing, "USD") }),
+    row({ key: "bIlCashIls", label: "קופת IL בשקל", title: "יתרת סגירה — קופת IL בשקל", tone: "bal", value: (item) => money(item.books.IL_CASH_ILS.closing, "ILS") }),
+    row({ key: "bIlUsd", label: "יתרת דולר זמינה", title: "יתרת סגירה — יתרת דולר זמינה בבנק", tone: "bal", value: (item) => money(item.books.IL_USD.closing, "USD") }),
+    row({ key: "bIlIls", label: "יתרת שקל זמינה", title: "יתרת סגירה — יתרת שקל זמינה בבנק", tone: "bal", value: (item) => money(item.books.IL_ILS.closing, "ILS") }),
     row({
       key: "turkeyDue",
       label: "יתרה לטורקיה",

@@ -159,10 +159,13 @@ describe("QA: FX purchase negative ILS balance", () => {
       week({
         week: "AH-2",
         intake: { CASH_ILS: 1000 },
+        expenses: [{ id: "sent", amount: 1000, currency: "ILS", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|ILS" }],
       }),
       {
         PS_USD: afterPurchase.books.PS_USD.closing,
         PS_ILS: afterPurchase.books.PS_ILS.closing,
+        IL_CASH_USD: afterPurchase.books.IL_CASH_USD.closing,
+        IL_CASH_ILS: afterPurchase.books.IL_CASH_ILS.closing,
         IL_USD: afterPurchase.books.IL_USD.closing,
         IL_ILS: afterPurchase.books.IL_ILS.closing,
       },
@@ -172,7 +175,11 @@ describe("QA: FX purchase negative ILS balance", () => {
 
   it("TEST 07: a later shekel receipt closes the minus exactly", () => {
     const afterReceipt = projectWeek(
-      week({ week: "AH-2", intake: { CASH_ILS: 2950 } }),
+      week({
+        week: "AH-2",
+        intake: { CASH_ILS: 2950 },
+        expenses: [{ id: "sent", amount: 2950, currency: "ILS", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|ILS" }],
+      }),
       { ...emptyBooks(), PS_ILS: -2950 },
     );
     assert.equal(afterReceipt.books.PS_ILS.closing, 0);
@@ -180,12 +187,20 @@ describe("QA: FX purchase negative ILS balance", () => {
 
   it("TEST 08: a later shekel receipt turns a negative balance positive", () => {
     const afterFirst = projectWeek(
-      week({ week: "AH-2", intake: { CASH_ILS: 1000 } }),
+      week({
+        week: "AH-2",
+        intake: { CASH_ILS: 1000 },
+        expenses: [{ id: "sent", amount: 1000, currency: "ILS", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|ILS" }],
+      }),
       { ...emptyBooks(), PS_ILS: -2950 },
     );
     assert.equal(afterFirst.books.PS_ILS.closing, -1950);
     const afterSecond = projectWeek(
-      week({ week: "AH-3", intake: { CASH_ILS: 2000 } }),
+      week({
+        week: "AH-3",
+        intake: { CASH_ILS: 2000 },
+        expenses: [{ id: "sent", amount: 2000, currency: "ILS", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|ILS" }],
+      }),
       { ...emptyBooks(), PS_ILS: afterFirst.books.PS_ILS.closing },
     );
     assert.equal(afterSecond.books.PS_ILS.closing, 50);
@@ -211,7 +226,11 @@ describe("QA: FX purchase negative ILS balance", () => {
     assert.equal(il.books.PS_USD.closing, 2970.6);
 
     const psCash = projectWeek(
-      week({ week: "AH-2", intake: { CASH_ILS: 1000 } }),
+      week({
+        week: "AH-2",
+        intake: { CASH_ILS: 1000 },
+        expenses: [{ id: "sent", amount: 1000, currency: "ILS", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|ILS" }],
+      }),
       { ...emptyBooks(), PS_ILS: -2950, IL_ILS: -800 },
     );
     assert.equal(psCash.books.PS_ILS.closing, -1950);
@@ -292,7 +311,11 @@ describe("QA: FX purchase negative ILS balance", () => {
 
   it("planned or converted amounts do not reduce the ILS minus", () => {
     const plannedOnly = projectWeek(
-      week({ week: "AH-2", intake: { CASH_USD: 333 } }),
+      week({
+        week: "AH-2",
+        intake: { CASH_USD: 333 },
+        expenses: [{ id: "sent", amount: 333, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|USD" }],
+      }),
       { ...emptyBooks(), PS_ILS: -2950, PS_USD: 3303.6 },
     );
     assert.equal(plannedOnly.books.PS_ILS.closing, -2950);

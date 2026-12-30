@@ -247,10 +247,10 @@ describe("cash flow drill", () => {
     const first = week({ week: "AH-117", intake: { CASH_USD: 10 } });
     const second = week({ week: "AH-118", intake: { CASH_USD: 5 } });
     const projected = projectWeeks([first, second]);
-    const summed = projected["AH-117"]!.books.PS_USD.closing + projected["AH-118"]!.books.PS_USD.closing;
-    assert.notEqual(summed, projected["AH-118"]!.books.PS_USD.closing);
+    const summed = projected["AH-117"]!.books.IL_CASH_USD.closing + projected["AH-118"]!.books.IL_CASH_USD.closing;
+    assert.notEqual(summed, projected["AH-118"]!.books.IL_CASH_USD.closing);
     const view = buildCashflowDrill({
-      request: { kind: "book", weeks: ["AH-117", "AH-118"], bookId: "PS_USD" },
+      request: { kind: "book", weeks: ["AH-117", "AH-118"], bookId: "IL_CASH_USD" },
       orders: [],
       parts: [],
       facts: [first, second],
@@ -307,7 +307,7 @@ describe("cash flow drill", () => {
 
   it("matches manual cash, commission and bank rows to the week activity", () => {
     const expenses: StampedExpense[] = [
-      { id: "cash", week: "AH-1", amount: 8, currency: "USD", paymentMethod: "CASH", notes: "יציאה" },
+      { id: "cash", week: "AH-1", amount: 8, currency: "USD", paymentMethod: "CASH", notes: "SCF|PS_CASH_OUT" },
       { id: "fee", week: "AH-1", amount: 3, currency: "ILS", paymentMethod: "CASH", notes: "SCF|COMMISSION" },
     ];
     const fx: StampedFx[] = [

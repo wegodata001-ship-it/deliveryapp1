@@ -11,6 +11,7 @@ import {
 } from "@/lib/flow-control/flow-calculation-service";
 import {
   COMMISSION_NOTE,
+  IL_TO_PS_NOTE,
   TRANSFER_NOTE,
   ilFxUsdInCash,
   ilTurkeyCashDelta,
@@ -392,8 +393,16 @@ export function partsForKind(parts: DrillPaymentPart[], request: DrillRequest): 
 
 function bookOf(method: string, currency: "USD" | "ILS"): BookId {
   const cash = method.trim().toUpperCase() === "CASH";
-  if (currency === "USD") return cash ? "PS_USD" : "IL_USD";
-  return cash ? "PS_ILS" : "IL_ILS";
+  if (currency === "USD") return cash ? "IL_CASH_USD" : "IL_USD";
+  return cash ? "IL_CASH_ILS" : "IL_ILS";
+}
+
+function expenseBook(expense: SimpleExpense): BookId {
+  const notes = (expense.notes ?? "").trim();
+  const cash = expense.paymentMethod.trim().toUpperCase() === "CASH";
+  if (COMMISSION_NOTE.test(notes) && cash && expense.currency === "USD") return "PS_USD";
+  if (notes === "SCF|PS_CASH_OUT") return expense.currency === "USD" ? "PS_USD" : "PS_ILS";
+  return bookOf(expense.paymentMethod, expense.currency === "USD" ? "USD" : "ILS");
 }
 
 function fxUsd(row: SimpleFx): number {
@@ -413,8 +422,8 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
   const lines: DrillMove[] = [];
   const intake = facts.intake;
   const channels: Array<[BookId, string]> = [
-    ["PS_USD", "CASH_USD"],
-    ["PS_ILS", "CASH_ILS"],
+    ["IL_CASH_USD", "CASH_USD"],
+    ["IL_CASH_ILS", "CASH_ILS"],
     ["IL_USD", "BANK_TRANSFER_USD"],
     ["IL_USD", "OTHER_USD"],
     ["IL_ILS", "BANK_TRANSFER_ILS"],
@@ -428,7 +437,7 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
       id: `${week}:in:${key}`,
       week,
       label: METHOD_LABEL[key] ?? key,
-      detail: bookId.startsWith("PS") ? "תקבול לקופת PS" : "תקבול למאגר IL. צ'ק אינו מזומן PS",
+      detail: bookId.startsWith("IL_CASH") ? "תקבול לקופת IL" : "תקבול למאגר IL. צ'ק אינו מזומן PS",
       effect: channelAmount(intake, key),
       currency: bookId.endsWith("USD") ? "USD" : "ILS",
       when: "",
@@ -437,8 +446,27 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
   }
 
   for (const expense of uniqueById(facts.expenses)) {
-    const transfer = TRANSFER_NOTE.exec((expense.notes ?? "").trim());
+    const notes = (expense.notes ?? "").trim();
+    const sent = IL_TO_PS_NOTE.exec(notes);
     const currency = expense.currency === "USD" ? "USD" : "ILS";
+    if (sent) {
+      const cur = sent[1] === "USD" ? "USD" : "ILS";
+      const ilCash: BookId = cur === "USD" ? "IL_CASH_USD" : "IL_CASH_ILS";
+      const ps: BookId = cur === "USD" ? "PS_USD" : "PS_ILS";
+      const target = bookId === ilCash ? -expense.amount : bookId === ps ? expense.amount : 0;
+      pushMove(lines, {
+        id: `${week}:s:${expense.id}`,
+        week,
+        label: "העברה מקופת IL ל-PS",
+        detail: expense.notes ?? "",
+        effect: target,
+        currency: cur,
+        when: "",
+        user: "",
+      });
+      continue;
+    }
+    const transfer = TRANSFER_NOTE.exec(notes);
     if (transfer) {
       const cur = transfer[1] === "USD" ? "USD" : "ILS";
       const ps: BookId = cur === "USD" ? "PS_USD" : "PS_ILS";
@@ -456,8 +484,8 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
       });
       continue;
     }
-    if ((expense.notes ?? "").trim() === "SCF|COMMISSION|TURKEY") continue;
-    if (bookOf(expense.paymentMethod, currency) !== bookId) continue;
+    if (notes === "SCF|COMMISSION|TURKEY") continue;
+    if (expenseBook(expense) !== bookId) continue;
     const commission = COMMISSION_NOTE.test((expense.notes ?? "").trim());
     pushMove(lines, {
       id: `${week}:e:${expense.id}`,
@@ -570,7 +598,7 @@ export function explainBook(facts: WeekFacts, bookId: BookId, week: string): Dri
 }
 
 export function bookClosingGap(facts: WeekFacts, opening: number, bookId: BookId): number | null {
-  const books = { PS_USD: 0, PS_ILS: 0, IL_USD: 0, IL_ILS: 0 };
+  const books = { PS_USD: 0, PS_ILS: 0, IL_CASH_USD: 0, IL_CASH_ILS: 0, IL_USD: 0, IL_ILS: 0 };
   books[bookId] = opening;
   const projected = projectWeek(facts, books, 0).books[bookId].closing;
   const explained = roundMoney(opening + explainBook(facts, bookId, facts.week).reduce((sum, row) => sum + row.effect, 0));
@@ -919,8 +947,10 @@ export function buildCashflowDrill(input: {
     const names: Record<BookId, string> = {
       PS_USD: "קופת PS בדולר",
       PS_ILS: "קופת PS בשקל",
-      IL_USD: "קופת IL בדולר",
-      IL_ILS: "קופת IL בשקל",
+      IL_CASH_USD: "קופת IL בדולר",
+      IL_CASH_ILS: "קופת IL בשקל",
+      IL_USD: "יתרת דולר זמינה",
+      IL_ILS: "יתרת שקל זמינה",
     };
     return {
       title: names[bookId],

@@ -46,6 +46,8 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange, countryLabel = "
     "קופת PS בשקל",
     "קופת IL בדולר",
     "קופת IL בשקל",
+    "יתרת דולר זמינה",
+    "יתרת שקל זמינה",
     "יתרה לטורקיה $",
   ];
   const rows = range.weeks.map((row) => [
@@ -78,6 +80,8 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange, countryLabel = "
     row.activity.turkeyOutIls.IL,
     row.books.PS_USD.closing,
     row.books.PS_ILS.closing,
+    row.books.IL_CASH_USD.closing,
+    row.books.IL_CASH_ILS.closing,
     row.books.IL_USD.closing,
     row.books.IL_ILS.closing,
     row.turkeySettlement.balanceUsd,
@@ -100,8 +104,10 @@ export function simpleCashFlowSheet(range: SimpleCashFlowRange, countryLabel = "
   }
   rows.push([`קופת PS בדולר ${summary.closingWeek}`, summary.closing.PS_USD]);
   rows.push([`קופת PS בשקל ${summary.closingWeek}`, summary.closing.PS_ILS]);
-  rows.push([`קופת IL בדולר ${summary.closingWeek}`, summary.closing.IL_USD]);
-  rows.push([`קופת IL בשקל ${summary.closingWeek}`, summary.closing.IL_ILS]);
+  rows.push([`קופת IL בדולר ${summary.closingWeek}`, summary.closing.IL_CASH_USD]);
+  rows.push([`קופת IL בשקל ${summary.closingWeek}`, summary.closing.IL_CASH_ILS]);
+  rows.push([`יתרת דולר זמינה ${summary.closingWeek}`, summary.closing.IL_USD]);
+  rows.push([`יתרת שקל זמינה ${summary.closingWeek}`, summary.closing.IL_ILS]);
   return [header, ...rows];
 }
 
@@ -145,6 +151,8 @@ export function simpleCashFlowPdfHtml(range: SimpleCashFlowRange, countryLabel =
     row.week,
     money(row.books.PS_USD.closing, "USD"),
     money(row.books.PS_ILS.closing, "ILS"),
+    money(row.books.IL_CASH_USD.closing, "USD"),
+    money(row.books.IL_CASH_ILS.closing, "ILS"),
     money(row.books.IL_USD.closing, "USD"),
     money(row.books.IL_ILS.closing, "ILS"),
     turkeyRemainingLabel(row.turkeySettlement.balanceUsd),
@@ -186,7 +194,7 @@ export function simpleCashFlowPdfHtml(range: SimpleCashFlowRange, countryLabel =
   ${table("אוטומטי", ["שבוע", "תאריך", "הזמנות", "התקבל $", "מזומן ₪", "העברה $", "העברה ₪", "אשראי ₪", "צ׳קים ₪"], auto)}
   ${table("PS", ["שבוע", "יציאה $", "יציאה ₪", "מט״ח ₪", "מט״ח $", "שער", "עמלה $", "עמלה ₪", "טורקיה $", "העברות $ מ־PS", "לבנק ₪", "קופת PS בדולר", "קופת PS בשקל"], ps)}
   ${table("IL", ["שבוע", "מט״ח ₪", "מט״ח $", "שער", "עמלה $", "עמלה ₪", "טורקיה $", "טורקיה ₪", "קופת IL בדולר", "קופת IL בשקל"], il)}
-  ${table("יתרות", ["שבוע", "קופת PS בדולר", "קופת PS בשקל", "קופת IL בדולר", "קופת IL בשקל", "יתרה לטורקיה"], balances)}
+  ${table("יתרות", ["שבוע", "קופת PS בדולר", "קופת PS בשקל", "קופת IL בדולר", "קופת IL בשקל", "יתרת דולר זמינה", "יתרת שקל זמינה", "יתרה לטורקיה"], balances)}
 </body>
 </html>`;
 }

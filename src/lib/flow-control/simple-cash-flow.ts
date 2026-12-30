@@ -5,7 +5,7 @@
  * דולר שנרכש = שקלים / שער. עמלה נרשמת בנפרד מההמרה.
  */
 
-export const BOOK_IDS = ["PS_USD", "PS_ILS", "IL_USD", "IL_ILS"] as const;
+export const BOOK_IDS = ["PS_USD", "PS_ILS", "IL_CASH_USD", "IL_CASH_ILS", "IL_USD", "IL_ILS"] as const;
 export type BookId = (typeof BOOK_IDS)[number];
 
 export type BookBalances = Record<BookId, number>;
@@ -83,6 +83,7 @@ export type WeekProjection = {
 };
 
 export const TRANSFER_NOTE = /^SCF\|TRANSFER\|PS_TO_IL\|(USD|ILS)$/;
+export const IL_TO_PS_NOTE = /^SCF\|TRANSFER\|IL_TO_PS\|(USD|ILS)$/;
 
 export function roundMoney(n: number): number {
   if (!Number.isFinite(n)) return 0;
@@ -90,7 +91,13 @@ export function roundMoney(n: number): number {
 }
 
 export function emptyBooks(): BookBalances {
-  return { PS_USD: 0, PS_ILS: 0, IL_USD: 0, IL_ILS: 0 };
+  return { PS_USD: 0, PS_ILS: 0, IL_CASH_USD: 0, IL_CASH_ILS: 0, IL_USD: 0, IL_ILS: 0 };
+}
+
+export function closingBooks(books: Record<BookId, BookRollup>): BookBalances {
+  const out = emptyBooks();
+  for (const id of BOOK_IDS) out[id] = roundMoney(books[id]?.closing ?? 0);
+  return out;
 }
 
 /** סכום דולר = סכום שקל / שער. בלי שער חיובי אין המרה. */
@@ -372,8 +379,16 @@ export function receiptCards(
 
 function bookFor(method: string, currency: "USD" | "ILS"): BookId {
   const cash = method.trim().toUpperCase() === "CASH";
-  if (currency === "USD") return cash ? "PS_USD" : "IL_USD";
-  return cash ? "PS_ILS" : "IL_ILS";
+  if (currency === "USD") return cash ? "IL_CASH_USD" : "IL_USD";
+  return cash ? "IL_CASH_ILS" : "IL_ILS";
+}
+
+function cashExpenseBook(expense: SimpleExpense): BookId {
+  const notes = (expense.notes ?? "").trim();
+  const cash = expense.paymentMethod.trim().toUpperCase() === "CASH";
+  if (COMMISSION_NOTE.test(notes) && cash && expense.currency === "USD") return "PS_USD";
+  if (notes === "SCF|PS_CASH_OUT") return expense.currency === "USD" ? "PS_USD" : "PS_ILS";
+  return bookFor(expense.paymentMethod, currencyOf(expense.currency));
 }
 
 function currencyOf(raw: string): "USD" | "ILS" {
@@ -440,8 +455,8 @@ export function projectWeek(
 ): WeekProjection {
   const books = freshRollups(opening);
   const intake = facts.intake;
-  applyDelta(books, "PS_USD", channel(intake, "CASH_USD"));
-  applyDelta(books, "PS_ILS", channel(intake, "CASH_ILS"));
+  applyDelta(books, "IL_CASH_USD", channel(intake, "CASH_USD"));
+  applyDelta(books, "IL_CASH_ILS", channel(intake, "CASH_ILS"));
   applyDelta(
     books,
     "IL_USD",
@@ -458,7 +473,17 @@ export function projectWeek(
   );
 
   for (const expense of uniqueById(facts.expenses)) {
-    const transfer = TRANSFER_NOTE.exec((expense.notes ?? "").trim());
+    const notes = (expense.notes ?? "").trim();
+    const sent = IL_TO_PS_NOTE.exec(notes);
+    if (sent) {
+      const cur = sent[1] === "USD" ? "USD" : "ILS";
+      const ilCash: BookId = cur === "USD" ? "IL_CASH_USD" : "IL_CASH_ILS";
+      const ps: BookId = cur === "USD" ? "PS_USD" : "PS_ILS";
+      applyDelta(books, ilCash, -expense.amount);
+      applyDelta(books, ps, expense.amount);
+      continue;
+    }
+    const transfer = TRANSFER_NOTE.exec(notes);
     if (transfer) {
       const cur = transfer[1] === "USD" ? "USD" : "ILS";
       const ps = cur === "USD" ? "PS_USD" : "PS_ILS";
@@ -467,8 +492,8 @@ export function projectWeek(
       applyDelta(books, il, expense.amount);
       continue;
     }
-    if ((expense.notes ?? "").trim() === "SCF|COMMISSION|TURKEY") continue;
-    applyDelta(books, bookFor(expense.paymentMethod, currencyOf(expense.currency)), -expense.amount);
+    if (notes === "SCF|COMMISSION|TURKEY") continue;
+    applyDelta(books, cashExpenseBook(expense), -expense.amount);
   }
 
   const fxPurchasedUsd = { PS: 0, IL: 0 };
@@ -535,12 +560,7 @@ export function projectWeeks(
     seen.add(week.week);
     const projected = projectWeek(week, opening, ordersUsdByWeek[week.week] ?? 0);
     out[week.week] = projected;
-    opening = {
-      PS_USD: projected.books.PS_USD.closing,
-      PS_ILS: projected.books.PS_ILS.closing,
-      IL_USD: projected.books.IL_USD.closing,
-      IL_ILS: projected.books.IL_ILS.closing,
-    };
+    opening = closingBooks(projected.books);
   }
   return out;
 }
@@ -565,6 +585,8 @@ export type WeekActivityView = {
   turkeyOutIls: { PS: number; IL: number };
   bankIls: number;
   psToIlUsd: number;
+  ilToPsUsd: number;
+  ilToPsIls: number;
 };
 
 export type PeriodSummary = {
@@ -598,7 +620,7 @@ export function methodTotals(cards: Pick<ReceiptCards, "credit" | "transfer" | "
   };
 }
 
-/** תקבולי בנק IL בשקלים: העברה + אשראי + צ'קים. מזומן ₪ נשאר ב-PS. */
+/** תקבולי בנק IL בשקלים: העברה + אשראי + צ'קים. מזומן ₪ נכנס לקופת IL. */
 export function ilBankIlsReceipts(cards: Pick<ReceiptCards, "credit" | "transfer" | "checks">): number {
   return methodTotals(cards).ils;
 }
@@ -653,6 +675,11 @@ export function movementCharge(input: {
 }): { book: BookId; amount: number } | null {
   if (!Number.isFinite(input.amount) || input.amount === 0) return null;
   const transfer = TRANSFER_NOTE.exec(input.notes.trim());
+  const sent = IL_TO_PS_NOTE.exec(input.notes.trim());
+  if (sent) {
+    const currency = sent[1] === "USD" ? "USD" : "ILS";
+    return { book: currency === "USD" ? "IL_CASH_USD" : "IL_CASH_ILS", amount: Math.abs(input.amount) };
+  }
   if (transfer) {
     const currency = transfer[1] === "USD" ? "USD" : "ILS";
     return { book: currency === "USD" ? "PS_USD" : "PS_ILS", amount: Math.abs(input.amount) };
@@ -663,9 +690,12 @@ export function movementCharge(input: {
     return { book: fixed.currency === "USD" ? "PS_USD" : "IL_ILS", amount: fixed.amount };
   }
   if (input.amount < 0) return null;
+  if (input.notes.trim() === "SCF|PS_CASH_OUT") {
+    return { book: input.currency === "USD" ? "PS_USD" : "PS_ILS", amount: input.amount };
+  }
   const cash = input.paymentMethod.trim().toUpperCase() === "CASH";
   const book: BookId =
-    input.currency === "USD" ? (cash ? "PS_USD" : "IL_USD") : cash ? "PS_ILS" : "IL_ILS";
+    input.currency === "USD" ? (cash ? "IL_CASH_USD" : "IL_USD") : cash ? "IL_CASH_ILS" : "IL_ILS";
   return { book, amount: input.amount };
 }
 
@@ -729,8 +759,16 @@ export function describeWeekActivity(facts: WeekFacts): WeekActivityView {
     turkeyOutIls: { PS: 0, IL: 0 },
     bankIls: 0,
     psToIlUsd: 0,
+    ilToPsUsd: 0,
+    ilToPsIls: 0,
   };
   for (const expense of uniqueById(facts.expenses)) {
+    const sent = IL_TO_PS_NOTE.exec((expense.notes ?? "").trim());
+    if (sent) {
+      if (sent[1] === "USD") activity.ilToPsUsd = roundMoney(activity.ilToPsUsd + expense.amount);
+      else activity.ilToPsIls = roundMoney(activity.ilToPsIls + expense.amount);
+      continue;
+    }
     const internal = TRANSFER_NOTE.exec((expense.notes ?? "").trim());
     if (internal) {
       if (internal[1] === "USD") activity.psToIlUsd = roundMoney(activity.psToIlUsd + expense.amount);
@@ -746,7 +784,7 @@ export function describeWeekActivity(facts: WeekFacts): WeekActivityView {
       else activity.ilCommissionIls = roundMoney(activity.ilCommissionIls + expense.amount);
       continue;
     }
-    if (!ps) continue;
+    if ((expense.notes ?? "").trim() !== "SCF|PS_CASH_OUT") continue;
     if (expense.currency === "USD") activity.psUsdOut = roundMoney(activity.psUsdOut + expense.amount);
     else activity.psIlsOut = roundMoney(activity.psIlsOut + expense.amount);
   }
@@ -837,12 +875,7 @@ export function summarizeCashFlowWeeks(
   }
   const last = weeks[weeks.length - 1];
   if (last) {
-    summary.closing = {
-      PS_USD: last.books.PS_USD.closing,
-      PS_ILS: last.books.PS_ILS.closing,
-      IL_USD: last.books.IL_USD.closing,
-      IL_ILS: last.books.IL_ILS.closing,
-    };
+    summary.closing = closingBooks(last.books);
   }
   return summary;
 }

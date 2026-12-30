@@ -518,7 +518,10 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
-.scf-summary__row--books,
+.scf-summary__row--books {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
 .scf-summary__row--turkey {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
@@ -1236,7 +1239,10 @@
 @media (max-width: 1200px) {
   .scf-summary__row,
   .scf-summary__row--receipts,
-  .scf-summary__row--books,
+  .scf-summary__row--books {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .scf-summary__row--turkey {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -1422,6 +1428,94 @@
 .scf-history__detail ul {
   margin: 6px 0 0;
   padding-inline-start: 18px;
+}
+
+.scf-work--excel {
+  width: min(1180px, 100%);
+}
+
+.scf-ws-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.scf-ws-week h3,
+.scf-ws-block h4 {
+  margin: 0 0 6px;
+}
+
+.scf-ws-block {
+  border: 1px solid #e1e6ec;
+  border-radius: 8px;
+  padding: 8px;
+  margin-bottom: 8px;
+}
+
+.scf-ws-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.scf-ws-card {
+  border: 1px solid #e1e6ec;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: #f8fafc;
+}
+
+.scf-ws-card span,
+.scf-ws-card em {
+  display: block;
+  font-size: 11px;
+  color: #5b6b7c;
+}
+
+.scf-ws-card strong {
+  display: block;
+  font-size: 15px;
+}
+
+.scf-ws-card.is-debt strong,
+.scf-ws-row.is-debt strong {
+  color: #b42318;
+}
+
+.scf-ws-row {
+  display: grid;
+  grid-template-columns: 1fr 120px auto;
+  gap: 6px;
+  align-items: center;
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.scf-ws-row--auto strong {
+  text-align: left;
+}
+
+.scf-ws-row--manual input {
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
+.scf-ws-fx {
+  width: 100%;
+  background: #fff;
+  border: 1px solid #e1e6ec;
+  border-radius: 6px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .scf-ws-pair {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 480px) {

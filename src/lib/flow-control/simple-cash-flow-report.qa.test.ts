@@ -10,6 +10,7 @@ import {
 } from "@/lib/flow-control/simple-cash-flow";
 import { simpleCashFlowPdfHtml, simpleCashFlowSheet } from "@/lib/flow-control/simple-cash-flow-report";
 import { emptyWeekWorkState } from "@/lib/flow-control/work-screen-plan";
+import { buildCashWorkspaceWeek } from "@/lib/flow-control/cash-workspace-engine";
 
 function snapshot(): SimpleCashFlowSnapshot {
   const facts = {
@@ -51,6 +52,8 @@ function snapshot(): SimpleCashFlowSnapshot {
     },
     fxDifferenceIls: 0,
     work: emptyWeekWorkState(),
+    workspace: buildCashWorkspaceWeek(facts, projected),
+    facts,
   };
 }
 

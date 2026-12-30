@@ -712,7 +712,7 @@ describe("work screen plan", () => {
     assert.doesNotMatch(screen, /\["יתרת PS בדולר"/);
     assert.doesNotMatch(screen, /\["יתרת PS בשקל"/);
     assert.match(screen, /צפוי לפני שמירה/);
-    assert.match(screen, /שער רכישת מט״ח/);
+    assert.match(screen, /שער דולר לרכישה/);
     assert.doesNotMatch(screen, /סכום הדולרים שנרכש בפועל/);
     assert.match(screen, /saveGate/);
   });

@@ -46,18 +46,45 @@ function close(facts: WeekFacts, ordersUsd = 0) {
   return projectWeek(facts, emptyBooks(), ordersUsd);
 }
 
+function sentCash(facts: WeekFacts): WeekFacts {
+  const expenses = [...facts.expenses];
+  const usd = facts.intake.CASH_USD ?? 0;
+  const ils = facts.intake.CASH_ILS ?? 0;
+  if (usd) {
+    expenses.push({
+      id: `${facts.week}-sent-usd`,
+      amount: usd,
+      currency: "USD",
+      paymentMethod: "CASH",
+      notes: "SCF|TRANSFER|IL_TO_PS|USD",
+    });
+  }
+  if (ils) {
+    expenses.push({
+      id: `${facts.week}-sent-ils`,
+      amount: ils,
+      currency: "ILS",
+      paymentMethod: "CASH",
+      notes: "SCF|TRANSFER|IL_TO_PS|ILS",
+    });
+  }
+  return { ...facts, expenses };
+}
+
 describe("simple cash flow", () => {
-  it("1. USD cash lands in PS dollars", () => {
+  it("1. USD cash lands in IL cash dollars", () => {
     const result = close(week({ week: "AH-1", intake: { CASH_USD: 100 } }));
     assert.equal(result.receipts.receivedUsd, 100);
-    assert.equal(result.books.PS_USD.closing, 100);
+    assert.equal(result.books.IL_CASH_USD.closing, 100);
+    assert.equal(result.books.PS_USD.closing, 0);
     assert.equal(result.books.IL_USD.closing, 0);
   });
 
-  it("2. ILS cash lands in PS shekels", () => {
+  it("2. ILS cash lands in IL cash shekels", () => {
     const result = close(week({ week: "AH-1", intake: { CASH_ILS: 250 } }));
     assert.equal(result.receipts.receivedCashIls, 250);
-    assert.equal(result.books.PS_ILS.closing, 250);
+    assert.equal(result.books.IL_CASH_ILS.closing, 250);
+    assert.equal(result.books.PS_ILS.closing, 0);
     assert.equal(result.books.IL_ILS.closing, 0);
   });
 
@@ -115,7 +142,8 @@ describe("simple cash flow", () => {
     assert.equal(ilIlsBankBreakdown(result.receipts, 400).totalIls, 3230);
     assert.equal(result.receipts.receivedCashIls, 1450);
     assert.equal(result.receipts.transfer.usd, 300);
-    assert.equal(result.books.PS_ILS.closing, 1450);
+    assert.equal(result.books.IL_CASH_ILS.closing, 1450);
+    assert.equal(result.books.PS_ILS.closing, 0);
     assert.equal(result.books.IL_ILS.closing, 2870);
   });
 
@@ -169,21 +197,23 @@ describe("simple cash flow", () => {
   });
 
   it("8. PS to IL transfer moves shekels and is not new income", () => {
-    const before = close(week({ week: "AH-1", intake: { CASH_ILS: 500 } }));
+    const before = close(sentCash(week({ week: "AH-1", intake: { CASH_ILS: 500 } })));
     const after = close(
-      week({
-        week: "AH-1",
-        intake: { CASH_ILS: 500 },
-        expenses: [
-          {
-            id: "move-1",
-            amount: 200,
-            currency: "ILS",
-            paymentMethod: "CASH",
-            notes: "SCF|TRANSFER|PS_TO_IL|ILS",
-          },
-        ],
-      }),
+      sentCash(
+        week({
+          week: "AH-1",
+          intake: { CASH_ILS: 500 },
+          expenses: [
+            {
+              id: "move-1",
+              amount: 200,
+              currency: "ILS",
+              paymentMethod: "CASH",
+              notes: "SCF|TRANSFER|PS_TO_IL|ILS",
+            },
+          ],
+        }),
+      ),
     );
     assert.equal(after.books.PS_ILS.closing, 300);
     assert.equal(after.books.IL_ILS.closing, 200);
@@ -199,6 +229,7 @@ describe("simple cash flow", () => {
       week({
         week: "AH-1",
         intake: { CASH_USD: 80 },
+        expenses: [{ id: "sent", amount: 80, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|USD" }],
         turkey: [{ id: "tr-ps", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 30, reference: "PS" }],
       }),
     );
@@ -256,9 +287,9 @@ describe("simple cash flow", () => {
       week({ week: "AH-2", intake: {} }),
       week({ week: "AH-1", intake: { CASH_USD: 40 } }),
     ]);
-    assert.equal(chain["AH-1"]?.books.PS_USD.closing, 40);
-    assert.equal(chain["AH-2"]?.books.PS_USD.opening, 40);
-    assert.equal(chain["AH-2"]?.books.PS_USD.closing, 40);
+    assert.equal(chain["AH-1"]?.books.IL_CASH_USD.closing, 40);
+    assert.equal(chain["AH-2"]?.books.IL_CASH_USD.opening, 40);
+    assert.equal(chain["AH-2"]?.books.IL_CASH_USD.closing, 40);
   });
 
   it("14. a cancelled payment is absent from intake and from the books", () => {
@@ -271,7 +302,7 @@ describe("simple cash flow", () => {
     );
     assert.equal(result.receipts.ordersUsd, 180);
     assert.equal(result.receipts.receivedUsd, 100);
-    assert.equal(result.books.PS_USD.closing, 100);
+    assert.equal(result.books.IL_CASH_USD.closing, 100);
     assert.notEqual(result.receipts.ordersUsd, result.receipts.receivedUsd);
   });
 
@@ -298,7 +329,7 @@ describe("simple cash flow", () => {
     );
     assert.equal(result.receipts.receivedUsd, 60);
     assert.equal(result.receipts.transfer.usd, 40);
-    assert.equal(result.books.PS_USD.closing, 60);
+    assert.equal(result.books.IL_CASH_USD.closing, 60);
     assert.equal(result.books.IL_USD.closing, 40);
   });
 
@@ -306,7 +337,7 @@ describe("simple cash flow", () => {
     const result = close(week({ week: "AH-1", intake: { CASH_USD: 40 } }), 100);
     assert.equal(result.receipts.ordersUsd, 100);
     assert.equal(result.receipts.receivedUsd, 40);
-    assert.equal(result.books.PS_USD.closing, 40);
+    assert.equal(result.books.IL_CASH_USD.closing, 40);
   });
 
   it("keeps FX commission outside the conversion", () => {
@@ -341,7 +372,7 @@ describe("simple cash flow", () => {
         ],
       }),
     );
-    assert.equal(result.books.PS_USD.closing, 20);
+    assert.equal(result.books.IL_CASH_USD.closing, 20);
     assert.equal(result.turkeyUnsourced, 1);
     assert.equal(result.turkeyMoved.length, 0);
   });
@@ -354,24 +385,26 @@ describe("simple cash flow", () => {
 
 describe("cash flow week range", () => {
   const facts: WeekFacts[] = [
-    week({ week: "AH-117", intake: { CASH_USD: 10, CASH_ILS: 300 } }),
+    sentCash(week({ week: "AH-117", intake: { CASH_USD: 10, CASH_ILS: 300 } })),
     week({ week: "AH-118" }),
-    week({
-      week: "AH-119",
-      intake: { CASH_USD: 5 },
-      fx: [
-        {
-          id: "fx-ps-119",
-          track: "PS",
-          ilsAmount: 150,
-          usdReceived: 50,
-          rate: 3,
-          commissionUsd: 0,
-          commissionIls: 0,
-          remainderBankIls: 0,
-        },
-      ],
-    }),
+    sentCash(
+      week({
+        week: "AH-119",
+        intake: { CASH_USD: 5 },
+        fx: [
+          {
+            id: "fx-ps-119",
+            track: "PS",
+            ilsAmount: 150,
+            usdReceived: 50,
+            rate: 3,
+            commissionUsd: 0,
+            commissionIls: 0,
+            remainderBankIls: 0,
+          },
+        ],
+      }),
+    ),
   ];
 
   function rows() {
@@ -463,6 +496,7 @@ describe("cash flow week range", () => {
       week({
         week: "AH-120",
         intake: { CASH_ILS: 400 },
+        expenses: [{ id: "sent-ils", amount: 400, currency: "ILS", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|ILS" }],
         fx: [
           {
             id: "ps",
@@ -510,7 +544,10 @@ describe("cash flow week range", () => {
       week({
         week: "AH-1",
         intake: { CASH_USD: 80, BANK_TRANSFER_USD: 15, BANK_TRANSFER_ILS: 20 },
-        expenses: [{ id: "to-il", amount: 30, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|PS_TO_IL|USD" }],
+        expenses: [
+          { id: "sent", amount: 80, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|USD" },
+          { id: "to-il", amount: 30, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|PS_TO_IL|USD" },
+        ],
       }),
     );
     assert.equal(result.books.PS_USD.closing, 50);
@@ -527,6 +564,7 @@ describe("cash flow week range", () => {
     const facts = week({
       week: "AH-1",
       intake: { CASH_USD: 40 },
+      expenses: [{ id: "sent", amount: 40, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|USD" }],
       turkey: [{ id: "tr", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 15, reference: "PS" }],
     });
     const result = close(facts);
@@ -894,7 +932,10 @@ describe("cash flow week range", () => {
     const facts = week({
       week: "AH-1",
       intake: { CASH_USD: 200 },
-      expenses: [{ id: "ps-fee", amount: 10, currency: "USD", paymentMethod: "CASH", notes: "SCF|COMMISSION|TURKEY" }],
+      expenses: [
+        { id: "sent", amount: 200, currency: "USD", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|USD" },
+        { id: "ps-fee", amount: 10, currency: "USD", paymentMethod: "CASH", notes: "SCF|COMMISSION|TURKEY" },
+      ],
       turkey: [{ id: "ps-tr", type: "TRANSFER_TO_TURKEY", currency: "USD", amount: 60, reference: "PS" }],
     });
     const paid = close(facts);

@@ -147,7 +147,7 @@ describe("country isolation", () => {
         fxPurchasedUsd: { PS: 0, IL: 0 },
         turkeyOutUsd: { PS: 0, IL: 0 },
         closingWeek: "AH-1",
-        closing: { PS_USD: 0, PS_ILS: 0, IL_USD: 0, IL_ILS: 0 },
+        closing: { PS_USD: 0, PS_ILS: 0, IL_CASH_USD: 0, IL_CASH_ILS: 0, IL_USD: 0, IL_ILS: 0 },
       },
     } as never;
     const pdf = simpleCashFlowPdfHtml(emptyRange, "סין");

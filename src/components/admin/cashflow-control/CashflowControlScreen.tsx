@@ -34,6 +34,19 @@ import {
   type WorkSideDraft,
 } from "@/lib/flow-control/work-screen-plan";
 import { cancelSimpleWorkAction, saveSimpleWorkAction } from "@/app/admin/cash-flow/work-screen-action";
+import {
+  cancelCashWorkspaceAction,
+  loadCashWorkspacePairAction,
+  saveCashWorkspaceAction,
+} from "@/app/admin/cash-flow/cash-workspace-action";
+import {
+  CashflowWorkspaceDialog,
+  EMPTY_WORKSPACE_FORM,
+  draftFromWorkspaceForm,
+  formFromWorkspace,
+  workspaceFormKey,
+  type WorkspaceForm,
+} from "@/components/admin/cashflow-control/CashflowWorkspaceDialog";
 import { cashflowWorkSaveUserError } from "@/lib/flow-control/work-screen-save-error";
 import { balanceToneFromTurkeyDue } from "@/lib/balance-color";
 import { CashflowClassicTable } from "@/components/admin/cashflow-control/CashflowClassicTable";
@@ -126,6 +139,11 @@ export function CashflowControlScreen({
   const [ilHistorySource, setIlHistorySource] = useState("");
   const [fxIls, setFxIls] = useState("");
   const [fxRate, setFxRate] = useState("");
+  const [fxDate, setFxDate] = useState("");
+  const [workPair, setWorkPair] = useState<SimpleCashFlowSnapshot[]>([]);
+  const [workspaceForm, setWorkspaceForm] = useState<WorkspaceForm>(EMPTY_WORKSPACE_FORM);
+  const [previousWorkspaceForm, setPreviousWorkspaceForm] = useState<WorkspaceForm>(EMPTY_WORKSPACE_FORM);
+  const [workspaceBaseline, setWorkspaceBaseline] = useState("");
   const saveGate = useRef(false);
   const preserveFromUsd = useRef<{ ps?: string; il?: string } | null>(null);
   const workSyncHold = useRef(false);
@@ -332,6 +350,23 @@ export function CashflowControlScreen({
     setPsFxEdited(false);
     setIlFxEdited(false);
     setMessage("");
+    if (!workCountry) return;
+    void loadCashWorkspacePairAction(week, workCountry).then((loaded) => {
+      if (!loaded.ok) {
+        setWorkSaveError(loaded.error);
+        return;
+      }
+      const current = loaded.data.weeks.find((item) => item.week === week) ?? row ?? null;
+      const previous = loaded.data.weeks.find((item) => item.week !== week) ?? null;
+      setWorkPair(loaded.data.weeks);
+      if (current) {
+        const next = formFromWorkspace(current);
+        setWorkspaceForm(next);
+        setWorkspaceBaseline(`${workspaceFormKey(next)}|${previous ? workspaceFormKey(formFromWorkspace(previous)) : ""}`);
+      }
+      if (previous) setPreviousWorkspaceForm(formFromWorkspace(previous));
+      else setPreviousWorkspaceForm(EMPTY_WORKSPACE_FORM);
+    });
   }
 
   function openWorkFromBar() {
@@ -352,8 +387,16 @@ export function CashflowControlScreen({
 
   function closeWork() {
     if (workSaving || saving) return;
-    if (formKey(workPs, workIl) !== workBaseline && !window.confirm("יש שינויים שלא נשמרו. לסגור בלי שמירה?")) return;
+    if (
+      (formKey(workPs, workIl) !== workBaseline ||
+        `${workspaceFormKey(workspaceForm)}|${workspaceFormKey(previousWorkspaceForm)}` !== workspaceBaseline) &&
+      !window.confirm("יש שינויים שלא נשמרו. לסגור בלי שמירה?")
+    )
+      return;
     setWorkWeek(null);
+    setWorkPair([]);
+    setWorkspaceForm(EMPTY_WORKSPACE_FORM);
+    setPreviousWorkspaceForm(EMPTY_WORKSPACE_FORM);
     setWorkPs(EMPTY_FORM);
     setWorkIl(EMPTY_FORM);
     setWorkConfirm(false);
@@ -370,7 +413,7 @@ export function CashflowControlScreen({
 
   async function saveWork() {
     if (!workWeek || workSaving || saving || saveGate.current) return;
-    const row = range?.weeks.find((item) => item.week === workWeek);
+    const row = workPair.find((item) => item.week === workWeek) ?? range?.weeks.find((item) => item.week === workWeek);
     if (!row) {
       setWorkSaveError("לא ניתן לטעון את נתוני השבוע. רעננו את המסך ונסו שוב.");
       setWorkSaveOk("");
@@ -395,31 +438,31 @@ export function CashflowControlScreen({
     setWorkSaveError("");
     setWorkSaveOk("");
     try {
-      const psDraft = {
-        ...draftFromForm(workPs, "PS"),
-        assignedFxUsd: row.work.ps.assignedFxUsd,
-        assignedCommissionUsd: row.work.ps.assignedCommissionUsd,
-        commissionInTurkey: row.work.ps.commissionInTurkey,
-      };
-      const ilDraft = {
-        ...draftFromForm(workIl, "IL"),
-        assignedFxUsd: 0,
-        assignedCommissionUsd: 0,
-        commissionInTurkey: false,
-        commissionUsd: 0,
-        turkeyUsd: parseWorkAmount(workIl.fromUsd),
-        turkeyUsdManual: false,
-      };
-      const saved = await saveSimpleWorkAction({
+      const previous = workPair.find((item) => item.week !== workWeek) ?? null;
+      if (previous && workspaceFormKey(previousWorkspaceForm) !== workspaceFormKey(formFromWorkspace(previous))) {
+        const previousSaved = await saveCashWorkspaceAction({
+          week: previous.week,
+          expectedRevision: previous.revision,
+          draft: draftFromWorkspaceForm(previousWorkspaceForm),
+          workCountry,
+        });
+        if (!previousSaved.ok) {
+          const error = previousSaved.error || "שמירת השבוע הקודם נכשלה";
+          setWorkSaveError(error);
+          setMessage(error);
+          setMessageError(true);
+          return;
+        }
+      }
+      const saved = await saveCashWorkspaceAction({
         week: row.week,
         expectedRevision: row.revision,
         saveRequestId: workSaveRequestId.current || (workSaveRequestId.current = crypto.randomUUID()),
-        ps: psDraft,
-        il: ilDraft,
+        draft: draftFromWorkspaceForm(workspaceForm),
         workCountry,
       });
       if (!saved.ok) {
-        const error = cashflowWorkSaveUserError(saved.error || "השמירה נכשלה");
+        const error = saved.error || "השמירה נכשלה";
         setWorkSaveError(error);
         setMessage(error);
         setMessageError(true);
@@ -431,20 +474,12 @@ export function CashflowControlScreen({
       setWorkSaveError("");
       setWorkConfirm(false);
       workSaveRequestId.current = "";
-      const resetPs = { ...workPs, fromUsd: "", fxTransferUsd: "", turkeyUsd: "" };
-      const resetIl = { ...workIl, fromUsd: "", fxTransferUsd: "", fxToCashUsd: "", turkeyUsd: "", commissionUsd: "" };
-      preserveFromUsd.current = null;
-      setPsTurkeyEdited(false);
-      setIlTurkeyEdited(false);
-      setPsFxEdited(false);
-      setIlFxEdited(false);
-      workSyncHold.current = true;
-      setWorkPs(resetPs);
-      setWorkIl(resetIl);
-      setWorkBaseline(formKey(resetPs, resetIl));
+      setWorkspaceBaseline(`${workspaceFormKey(workspaceForm)}|${workspaceFormKey(previousWorkspaceForm)}`);
       setReloadToken((n) => n + 1);
+      const pair = await loadCashWorkspacePairAction(row.week, workCountry);
+      if (pair.ok) setWorkPair(pair.data.weeks);
     } catch (error) {
-      const message = cashflowWorkSaveUserError(error);
+      const message = error instanceof Error ? error.message : "השמירה נכשלה";
       setWorkSaveError(message);
       setMessage(message);
       setMessageError(true);
@@ -456,7 +491,7 @@ export function CashflowControlScreen({
 
   async function cancelWork() {
     if (!workWeek || workSaving || saving || saveGate.current) return;
-    const row = range?.weeks.find((item) => item.week === workWeek);
+    const row = workPair.find((item) => item.week === workWeek) ?? range?.weeks.find((item) => item.week === workWeek);
     if (!row) {
       setWorkSaveError("לא ניתן לטעון את נתוני השבוע. רעננו את המסך ונסו שוב.");
       return;
@@ -475,7 +510,7 @@ export function CashflowControlScreen({
     saveGate.current = true;
     setWorkSaving(true);
     try {
-      const saved = await cancelSimpleWorkAction({ week: row.week, expectedRevision: row.revision, workCountry });
+      const saved = await cancelCashWorkspaceAction({ week: row.week, expectedRevision: row.revision, workCountry });
       if (!saved.ok) {
         const error = cashflowWorkSaveUserError(saved.error || "הביטול נכשל", "הביטול נכשל. הנתונים נשארו בטופס ואפשר לנסות שוב.");
         setWorkSaveError(error);
@@ -486,6 +521,9 @@ export function CashflowControlScreen({
       setWorkPs(EMPTY_FORM);
       setWorkIl(EMPTY_FORM);
       setWorkBaseline(formKey(EMPTY_FORM, EMPTY_FORM));
+      setWorkspaceForm(EMPTY_WORKSPACE_FORM);
+      setPreviousWorkspaceForm(EMPTY_WORKSPACE_FORM);
+      setWorkspaceBaseline(`${workspaceFormKey(EMPTY_WORKSPACE_FORM)}|${workspaceFormKey(EMPTY_WORKSPACE_FORM)}`);
       setWorkCancel(false);
       setMessage("פעולות השבוע בוטלו");
       setMessageError(false);
@@ -934,6 +972,8 @@ export function CashflowControlScreen({
             <KpiCard tone={bookKpiTone(closingRow?.books.PS_ILS.closing, "ps", ready)} title="קופת PS בשקל" value={showBook(closingRow?.books.PS_ILS.closing, "ILS")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "PS_ILS", opening: closingRow.books.PS_ILS.opening, expected: closingRow.books.PS_ILS.closing }])} />
             <KpiCard tone={bookKpiTone(closingRow?.books.IL_USD.closing, "il", ready)} title="יתרת דולר זמינה" history value={showBook(closingRow?.books.IL_USD.closing, "USD")} onOpen={() => closingRow && openIlHistory("USD", closingRow.week)} />
             <KpiCard tone={bookKpiTone(closingRow?.books.IL_ILS.closing, "bank", ready)} title="יתרת שקל זמינה" history value={showBook(closingRow?.books.IL_ILS.closing, "ILS")} onOpen={() => closingRow && openIlHistory("ILS", closingRow.week)} />
+            <KpiCard tone={bookKpiTone(closingRow?.books.IL_CASH_ILS.closing, "il", ready)} title="קופת IL בשקל" value={showBook(closingRow?.books.IL_CASH_ILS.closing, "ILS")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "IL_CASH_ILS", opening: closingRow.books.IL_CASH_ILS.opening, expected: closingRow.books.IL_CASH_ILS.closing }])} />
+            <KpiCard tone={bookKpiTone(closingRow?.books.IL_CASH_USD.closing, "il", ready)} title="קופת IL בדולר" value={showBook(closingRow?.books.IL_CASH_USD.closing, "USD")} onOpen={() => closingRow && setDrillStack([{ mode: "detail", kind: "book", weeks: bookWeeks, bookId: "IL_CASH_USD", opening: closingRow.books.IL_CASH_USD.opening, expected: closingRow.books.IL_CASH_USD.closing }])} />
           </div>
         </div>
         <div className="scf-summary__group">
@@ -1034,21 +1074,23 @@ export function CashflowControlScreen({
         initialSource={ilHistorySource}
         onClose={() => setIlHistoryOpen(false)}
       />
-      {fxBuy && range ? (
+      {fxBuy && (range || workPair.length) ? (
         <FxPurchaseDialog
-          row={range.weeks.find((item) => item.week === fxBuy.week) ?? null}
+          row={workPair.find((item) => item.week === fxBuy.week) ?? range?.weeks.find((item) => item.week === fxBuy.week) ?? null}
           side={fxBuy.side}
           country={fxBuy.country}
           ils={fxIls}
           rate={fxRate}
+          date={fxDate}
           setIls={setFxIls}
           setRate={setFxRate}
-          availableFxUsd={fxAvailableUsd(range.weeks.find((item) => item.week === fxBuy.week) ?? null, fxBuy.side)}
+          setDate={setFxDate}
+          availableFxUsd={fxAvailableUsd(workPair.find((item) => item.week === fxBuy.week) ?? range?.weeks.find((item) => item.week === fxBuy.week) ?? null, fxBuy.side)}
           saving={saving != null || workSaving}
           error={messageError ? message : ""}
           onClose={() => setFxBuy(null)}
           onSave={() => {
-            const row = range.weeks.find((item) => item.week === fxBuy.week);
+            const row = workPair.find((item) => item.week === fxBuy.week) ?? range?.weeks.find((item) => item.week === fxBuy.week);
             if (!row) return;
             const side = fxBuy.side;
             const quote =
@@ -1073,6 +1115,11 @@ export function CashflowControlScreen({
               setFxBuy(null);
               setFxIls("");
               setFxRate("");
+              if (workWeek && workCountry) {
+                void loadCashWorkspacePairAction(workWeek, workCountry).then((pair) => {
+                  if (pair.ok) setWorkPair(pair.data.weeks);
+                });
+              }
             });
           }}
         />
@@ -1109,63 +1156,35 @@ export function CashflowControlScreen({
           </form>
         </div>
       ) : null}
-      {workWeek && range ? (
-        <WorkDialog
-          week={workWeek}
-          row={range.weeks.find((item) => item.week === workWeek) ?? null}
-          ps={workPs}
-          il={workIl}
-          setPs={setWorkPs}
-          setIl={setWorkIl}
-          psTurkeyEdited={psTurkeyEdited}
-          ilTurkeyEdited={ilTurkeyEdited}
-          psFxEdited={psFxEdited}
-          ilFxEdited={ilFxEdited}
-          setPsTurkeyEdited={setPsTurkeyEdited}
-          setIlTurkeyEdited={setIlTurkeyEdited}
-          setPsFxEdited={setPsFxEdited}
-          setIlFxEdited={setIlFxEdited}
-          turkeySyncHold={workSyncHold.current}
+      {workWeek && (workPair.find((item) => item.week === workWeek) || range?.weeks.find((item) => item.week === workWeek)) ? (
+        <CashflowWorkspaceDialog
+          current={(workPair.find((item) => item.week === workWeek) ?? range?.weeks.find((item) => item.week === workWeek))!}
+          previous={workPair.find((item) => item.week !== workWeek) ?? null}
+          form={workspaceForm}
+          previousForm={previousWorkspaceForm}
           saving={saving != null || workSaving}
-          confirm={workConfirm}
-          cancelConfirm={workCancel}
           saveError={workSaveError}
           saveOk={workSaveOk}
+          confirm={workConfirm}
+          cancelConfirm={workCancel}
+          onChange={setWorkspaceForm}
+          onPreviousChange={setPreviousWorkspaceForm}
           onClose={closeWork}
           onSave={() => void saveWork()}
           onCancel={() => void cancelWork()}
-          onOpen={(side, field) => {
-            const row = range.weeks.find((item) => item.week === workWeek);
-            if (row) openMovement(side, field, row);
-          }}
-          onFx={(side) => {
+          onFx={(week, side) => {
             if (!workCountry) {
               setMessage("יש לבחור מדינה תקינה לפני פעולה פיננסית");
               setMessageError(true);
               return;
             }
             fxCountryRef.current = workCountry;
-            setFxBuy({ week: workWeek, side, country: workCountry });
+            setFxBuy({ week, side, country: workCountry });
             setFxIls("");
             setFxRate("");
+            setFxDate(new Date().toISOString().slice(0, 10));
             setMessage("");
           }}
-          ilFxPreview={
-            fxBuy?.side === "IL" && fxBuy.week === workWeek
-              ? {
-                  ils: positive(fxIls) ?? 0,
-                  usd: usdFromIls(positive(fxIls) ?? 0, parseWorkRate(fxRate)) ?? 0,
-                }
-              : null
-          }
-          psFxPreview={
-            fxBuy?.side === "PS" && fxBuy.week === workWeek
-              ? {
-                  ils: positive(fxIls) ?? 0,
-                  usd: usdFromIls(positive(fxIls) ?? 0, parseWorkRate(fxRate)) ?? 0,
-                }
-              : null
-          }
         />
       ) : null}
     </div>
@@ -1178,8 +1197,10 @@ function FxPurchaseDialog({
   country,
   ils,
   rate,
+  date,
   setIls,
   setRate,
+  setDate,
   availableFxUsd,
   saving,
   error,
@@ -1191,8 +1212,10 @@ function FxPurchaseDialog({
   country: WorkCountryCode;
   ils: string;
   rate: string;
+  date: string;
   setIls: (value: string) => void;
   setRate: (value: string) => void;
+  setDate: (value: string) => void;
   availableFxUsd: number;
   saving: boolean;
   error: string;
@@ -1241,25 +1264,20 @@ function FxPurchaseDialog({
       >
         <h2>רכישת מט״ח {side}</h2>
         <p>מדינה: {workEnvironmentLabelHe(country)}</p>
-        <p>שבוע: {row.week}</p>
-        <p className={availableIls < 0 ? "is-debt" : ""}>יתרת שקלים זמינה לרכישה: {money(availableIls, "ILS")}</p>
         <label>
-          סכום השקלים לרכישה
+          סכום שקלים לרכישה
           <input autoFocus inputMode="decimal" value={ils} onChange={(event) => setIls(event.target.value)} disabled={saving} />
         </label>
         <label>
-          שער רכישת מט״ח
+          שער דולר לרכישה
           <input inputMode="decimal" value={rate} onChange={(event) => setRate(event.target.value)} disabled={saving} />
         </label>
-        <p>סכום הדולרים שנרכש: {purchasedUsd > 0 ? money(purchasedUsd, "USD") : "—"}</p>
-        <p className={ilsAfter < 0 ? "is-debt" : ""}>יתרת שקלים לאחר הרכישה: {money(ilsAfter, "ILS")}</p>
+        <p>דולר שנרכש: {purchasedUsd > 0 ? money(purchasedUsd, "USD") : "—"}</p>
+        <label>
+          תאריך
+          <input type="date" value={date} onChange={(event) => setDate(event.target.value)} disabled={saving} />
+        </label>
         {ilsAfter < 0 ? <p className="scf-fx__note">הרכישה תגדיל את יתרת החובה בקופה</p> : null}
-        {side === "PS" ? <p>רכישות מט״ח זמינות בדולר: {money(nextAvailableFxUsd, "USD")}</p> : null}
-        {side === "PS" ? (
-          <p>העברה מוצעת לבנק: {money(psQuote?.proposedBankIls ?? 0, "ILS")}</p>
-        ) : (
-          <p>יתרת דולר בקופה לאחר הרכישה: {money(ilQuote?.usdAfter ?? availableUsd, "USD")}</p>
-        )}
         {error ? <p className="is-debt">{error}</p> : null}
         <div className="scf-fx__actions">
           <button type="submit" className="scf-btn scf-btn--save" disabled={saving}>
@@ -1994,6 +2012,8 @@ function classicDrill(row: SimpleCashFlowSnapshot, key: string): DrillStackItem 
   if (key === "ilTrIls") return { mode: "detail", kind: "turkey", weeks, track: "IL", currency: "ILS", expected: row.activity.turkeyOutIls.IL };
   if (key === "bPsUsd") return { mode: "detail", kind: "book", weeks, bookId: "PS_USD", opening: row.books.PS_USD.opening, expected: row.books.PS_USD.closing };
   if (key === "bPsIls") return { mode: "detail", kind: "book", weeks, bookId: "PS_ILS", opening: row.books.PS_ILS.opening, expected: row.books.PS_ILS.closing };
+  if (key === "bIlCashUsd") return { mode: "detail", kind: "book", weeks, bookId: "IL_CASH_USD", opening: row.books.IL_CASH_USD.opening, expected: row.books.IL_CASH_USD.closing };
+  if (key === "bIlCashIls") return { mode: "detail", kind: "book", weeks, bookId: "IL_CASH_ILS", opening: row.books.IL_CASH_ILS.opening, expected: row.books.IL_CASH_ILS.closing };
   if (key === "bIlUsd") return { mode: "detail", kind: "book", weeks, bookId: "IL_USD", opening: row.books.IL_USD.opening, expected: row.books.IL_USD.closing };
   if (key === "bIlIls") return { mode: "detail", kind: "book", weeks, bookId: "IL_ILS", opening: row.books.IL_ILS.opening, expected: row.books.IL_ILS.closing };
   if (key === "turkeyDue") {

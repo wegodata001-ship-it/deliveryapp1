@@ -8,6 +8,7 @@ import { invalidateFlowWeekLoadCache } from "@/lib/flow-control/flow-week-load-c
 import { loadSimpleWeekFacts } from "@/lib/flow-control/simple-cash-flow-load";
 import { loadFinanceSettingsSerialized } from "@/lib/financial-settings.server";
 import { buildWeekWorkState } from "@/lib/flow-control/work-screen-plan";
+import { buildCashWorkspaceWeek, type CashWorkspaceWeek } from "@/lib/flow-control/cash-workspace-engine";
 import { loadPaymentFxDifferenceMovements } from "@/lib/payment-fx-difference-load";
 import { fxDifferenceMovementsForWeeks, sumFxDifferenceIls } from "@/lib/payment-fx-difference";
 import {
@@ -71,6 +72,8 @@ export type SimpleCashFlowSnapshot = {
   turkeySettlement: TurkeySettlement;
   fxDifferenceIls: number;
   work: import("@/lib/flow-control/work-screen-plan").WeekWorkState;
+  workspace: CashWorkspaceWeek;
+  facts: WeekFacts;
 };
 
 export type SimpleCashFlowRange = {
@@ -225,6 +228,8 @@ export async function loadSimpleCashFlowRangeAction(
         turkeySettlement: settlementByWeek.get(code) ?? emptyTurkeySettlement(),
         fxDifferenceIls: sumFxDifferenceIls(fxDifferenceMovementsForWeeks(fxDifferenceMovements, [code])),
         work: buildWeekWorkState(fact, weekRate),
+        workspace: buildCashWorkspaceWeek(fact, current),
+        facts: fact,
       });
     }
     return { ok: true, data: { from, to, weeks, summary: summarizeCashFlowWeeks(weeks) } };

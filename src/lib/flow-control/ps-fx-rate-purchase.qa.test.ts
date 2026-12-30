@@ -183,6 +183,7 @@ describe("QA: PS FX purchase by rate", () => {
     const facts = week({
       week: "AH-1",
       intake: { CASH_ILS: 3650 },
+      expenses: [{ id: "sent", amount: 3650, currency: "ILS", paymentMethod: "CASH", notes: "SCF|TRANSFER|IL_TO_PS|ILS" }],
       fx: [psFx(3000, 3, "ps-1")],
     });
     const first = projectWeek(facts, emptyBooks());

@@ -325,7 +325,8 @@ describe("IL cash balances and history", () => {
     );
     assert.equal(result.books.IL_USD.closing, 0);
     assert.equal(result.books.IL_ILS.closing, 3600);
-    assert.equal(result.books.PS_ILS.closing, 300);
+    assert.equal(result.books.IL_CASH_ILS.closing, 300);
+    assert.equal(result.books.PS_ILS.closing, 0);
   });
 
   it("credits every IL purchase to cash, including a tracked purchase that was not allocated", () => {
