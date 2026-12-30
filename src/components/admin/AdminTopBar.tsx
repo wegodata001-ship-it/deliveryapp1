@@ -30,6 +30,7 @@ function titleForPath(pathname: string): string {
   if (pathname === "/admin/reports") return "דוחות";
   if (pathname === "/admin/settings") return "הגדרות";
   if (pathname === "/admin/activity") return "יומן פעילות";
+  if (pathname === "/admin/system/backups") return "גיבויים ושחזור נתונים";
   return "מערכת ניהול";
 }
 

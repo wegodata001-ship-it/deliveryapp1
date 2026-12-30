@@ -106,6 +106,10 @@ export function activityActionLabelHe(actionType: string): string {
       return "איזון שבוע בבקרת קופה";
     case "WEEK_BALANCE_INVALIDATED":
       return "ביטול איזון שבוע";
+    case "BACKUP_DOWNLOAD":
+      return "הורדת גיבוי";
+    case "BACKUP_EMAIL":
+      return "שליחת גיבוי למייל";
     default:
       return "פעולה";
   }

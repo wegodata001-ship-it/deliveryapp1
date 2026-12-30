@@ -1,0 +1,101 @@
+.bkp {
+  display: grid;
+  gap: 16px;
+}
+
+.bkp h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.bkp-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.bkp-kpi,
+.bkp-panel {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.bkp-kpi span {
+  display: block;
+  color: #64748b;
+  font-size: 0.82rem;
+}
+
+.bkp-kpi strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 1.05rem;
+}
+
+.bkp-note {
+  margin: 0;
+  color: #475569;
+  font-size: 0.9rem;
+}
+
+.bkp-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.bkp-table th,
+.bkp-table td {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 8px 6px;
+  text-align: right;
+  font-size: 0.88rem;
+}
+
+.bkp-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bkp-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.35);
+  display: grid;
+  place-items: center;
+  z-index: 40;
+}
+
+.bkp-dialog {
+  width: min(420px, calc(100vw - 24px));
+  background: #fff;
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.bkp-dialog label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.88rem;
+}
+
+.bkp-dialog input {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.bkp-error {
+  color: #b91c1c;
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .bkp-kpis {
+    grid-template-columns: 1fr 1fr;
+  }
+}

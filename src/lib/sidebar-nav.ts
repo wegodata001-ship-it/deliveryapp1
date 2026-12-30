@@ -222,6 +222,12 @@ export const SIDEBAR_GROUPS: NavGroupDef[] = [
       { href: "/admin/source-tables", label: "טבלאות מקור", icon: "sourceTables", anyOf: ["manage_settings"] },
       { href: "/admin/activity", label: "יומן פעולות", icon: "activity", anyOf: ["manage_users"] },
       {
+        href: "/admin/system/backups",
+        label: "גיבויים ושחזור נתונים",
+        icon: "settings",
+        adminOnly: true,
+      },
+      {
         href: "/admin",
         label: "הגדרות כספים",
         icon: "finance",
@@ -262,7 +268,7 @@ const CONTROLS_PATH_PREFIXES = [
 
 const REPORTS_PATH_PREFIXES = ["/admin/reports", "/admin/documents"];
 
-const SYSTEM_PATH_PREFIXES = ["/admin/users", "/admin/source-tables", "/admin/activity"];
+const SYSTEM_PATH_PREFIXES = ["/admin/users", "/admin/source-tables", "/admin/activity", "/admin/system"];
 
 function pathMatchesPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
