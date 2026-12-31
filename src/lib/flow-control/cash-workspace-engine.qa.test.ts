@@ -327,6 +327,7 @@ describe("cash workspace financial engine", () => {
     assert.equal(preview.workspace.ps.cashIlUsd, 15);
     assert.equal(preview.workspace.ps.availableUsd, 4);
     assert.equal(preview.workspace.ps.cashUsd, 2);
-    assert.equal(roundMoney(preview.projection.books.PS_USD.closing), preview.workspace.ps.cashUsd);
+    assert.equal(preview.calc.closing.PS_USD, preview.workspace.ps.cashUsd);
+    assert.equal(preview.workspace.ps.availableUsd, preview.calc.availableUsd.PS);
   });
 });

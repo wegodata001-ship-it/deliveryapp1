@@ -1,12 +1,13 @@
 import "server-only";
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { backupZipFileName, todayBackupDate } from "@/lib/backup/filename";
 import { createZip } from "@/lib/backup/zip";
 import { decryptBackupBytes, encryptBackupBytes, generateBackupPassword } from "@/lib/backup/crypto";
 import {
+  backupStoreWritable,
   findLogicalBackup,
   logicalBackupDir,
   readStoredFile,
@@ -31,17 +32,37 @@ export function dumpConnectionString(): string {
   }
 }
 
+function canRunPgDump(command: string): boolean {
+  try {
+    const result = spawnSync(command, ["--version"], {
+      timeout: 3000,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    return result.status === 0;
+  } catch {
+    return false;
+  }
+}
+
 export function pgDumpPath(): string | null {
   const candidates = [
     process.env.PG_DUMP_PATH,
     "C:\\Program Files\\PostgreSQL\\17\\bin\\pg_dump.exe",
     "C:\\Program Files\\PostgreSQL\\16\\bin\\pg_dump.exe",
+    "/usr/bin/pg_dump",
+    "/usr/local/bin/pg_dump",
     "pg_dump",
   ].filter((item): item is string => Boolean(item));
   for (const candidate of candidates) {
-    if (candidate === "pg_dump" || existsSync(candidate)) return candidate;
+    if (candidate !== "pg_dump" && !existsSync(candidate)) continue;
+    if (canRunPgDump(candidate)) return candidate;
   }
   return null;
+}
+
+export function logicalBackupAvailable(): boolean {
+  return Boolean(pgDumpPath()) && backupStoreWritable() && Boolean(dumpConnectionString());
 }
 
 function runPgDump(outFile: string): Promise<void> {

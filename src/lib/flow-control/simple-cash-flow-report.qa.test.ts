@@ -11,6 +11,7 @@ import {
 import { simpleCashFlowPdfHtml, simpleCashFlowSheet } from "@/lib/flow-control/simple-cash-flow-report";
 import { emptyWeekWorkState } from "@/lib/flow-control/work-screen-plan";
 import { buildCashWorkspaceWeek } from "@/lib/flow-control/cash-workspace-engine";
+import { computeCashFlowRange, computeCashFlowWeek } from "@/lib/flow-control/cash-flow-formulas";
 
 function snapshot(): SimpleCashFlowSnapshot {
   const facts = {
@@ -54,12 +55,13 @@ function snapshot(): SimpleCashFlowSnapshot {
     work: emptyWeekWorkState(),
     workspace: buildCashWorkspaceWeek(facts, projected),
     facts,
+    calc: computeCashFlowWeek(facts, emptyBooks()),
   };
 }
 
 function range(): SimpleCashFlowRange {
   const weeks = [snapshot()];
-  return { from: "AH-154", to: "AH-154", weeks, summary: summarizeCashFlowWeeks(weeks) };
+  return { from: "AH-154", to: "AH-154", weeks, summary: summarizeCashFlowWeeks(weeks), rangeCalc: computeCashFlowRange(weeks.map((row) => row.calc)) };
 }
 
 describe("simple cash flow export columns", () => {

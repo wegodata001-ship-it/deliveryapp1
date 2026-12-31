@@ -1,6 +1,7 @@
 import "server-only";
 
-import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export type StoredLogicalBackup = {
@@ -16,19 +17,47 @@ export type StoredLogicalBackup = {
   error?: string;
 };
 
-const ROOT = join(process.cwd(), "backups", "managed");
+function localRoot(): string {
+  return join(process.cwd(), "backups", "managed");
+}
+
+function tempRoot(): string {
+  return join(tmpdir(), "wego-managed-backups");
+}
+
+function preferredRoot(): string {
+  const override = process.env.BACKUP_STORE_DIR?.trim();
+  if (override) return override;
+  if (process.env.VERCEL) return tempRoot();
+  return localRoot();
+}
+
+function tryMkdir(dir: string): boolean {
+  try {
+    mkdirSync(dir, { recursive: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function backupStoreWritable(): boolean {
+  return tryMkdir(preferredRoot()) || tryMkdir(tempRoot());
+}
 
 export function backupStoreRoot(): string {
-  mkdirSync(ROOT, { recursive: true });
-  return ROOT;
+  const preferred = preferredRoot();
+  if (tryMkdir(preferred)) return preferred;
+  const fallback = tempRoot();
+  if (tryMkdir(fallback)) return fallback;
+  throw new Error("אין תיקייה זמינה לשמירת גיבוי לוגי בשרת זה");
 }
 
-function catalogPath(): string {
-  return join(backupStoreRoot(), "catalog.json");
+function catalogCandidates(): string[] {
+  return [...new Set([join(preferredRoot(), "catalog.json"), join(tempRoot(), "catalog.json"), join(localRoot(), "catalog.json")])];
 }
 
-export function readLogicalCatalog(): StoredLogicalBackup[] {
-  const path = catalogPath();
+function readCatalogFile(path: string): StoredLogicalBackup[] {
   if (!existsSync(path)) return [];
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as StoredLogicalBackup[];
@@ -38,8 +67,20 @@ export function readLogicalCatalog(): StoredLogicalBackup[] {
   }
 }
 
+export function readLogicalCatalog(): StoredLogicalBackup[] {
+  try {
+    for (const path of catalogCandidates()) {
+      const rows = readCatalogFile(path);
+      if (rows.length > 0) return rows;
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
 export function writeLogicalCatalog(rows: StoredLogicalBackup[]): void {
-  writeFileSync(catalogPath(), JSON.stringify(rows, null, 2), "utf8");
+  writeFileSync(join(backupStoreRoot(), "catalog.json"), JSON.stringify(rows, null, 2), "utf8");
 }
 
 export function upsertLogicalBackup(row: StoredLogicalBackup): void {
@@ -67,8 +108,12 @@ export function writeStoredFile(path: string, data: Buffer | string): void {
 }
 
 export function listStoredBackupIds(): string[] {
-  const root = backupStoreRoot();
-  return readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
+  try {
+    const root = backupStoreRoot();
+    return readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
 }

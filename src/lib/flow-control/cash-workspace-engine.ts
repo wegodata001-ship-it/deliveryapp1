@@ -4,6 +4,12 @@
  */
 
 import {
+  booksFromClosing,
+  booksFromOpening,
+  computeCashFlowWeek,
+  type CashFlowResult,
+} from "@/lib/flow-control/cash-flow-formulas";
+import {
   describeWeekActivity,
   emptyBooks,
   IL_TO_PS_NOTE,
@@ -221,56 +227,60 @@ export function factsWithWorkspaceDraft(facts: WeekFacts, draft: CashWorkspaceDr
   };
 }
 
+export function cashWorkspaceFromCalc(calc: CashFlowResult): CashWorkspaceWeek {
+  return {
+    week: calc.week,
+    ps: {
+      cashUsd: calc.closing.PS_USD,
+      cashIls: calc.closing.PS_ILS,
+      openingPsUsd: calc.opening.psUsd,
+      openingPsIls: calc.opening.psIls,
+      cashIlUsd: calc.closing.IL_CASH_USD,
+      cashIlIls: calc.closing.IL_CASH_ILS,
+      openingIlUsd: calc.opening.ilCashUsd,
+      openingIlIls: calc.opening.ilCashIls,
+      receivedUsd: calc.movements.receivedUsd,
+      receivedIls: calc.movements.receivedIls,
+      sentUsd: calc.movements.sentUsd,
+      sentIls: calc.movements.sentIls,
+      purchaseIls: calc.movements.psPurchaseIls,
+      toBankIls: calc.movements.toBankIls,
+      purchasedUsd: calc.movements.psPurchasedUsd,
+      commissionUsd: calc.movements.psCommissionUsd,
+      availableUsd: calc.availableUsd.PS,
+      turkeyUsd: calc.movements.psTurkeyUsd,
+    },
+    il: {
+      bankUsd: calc.closing.IL_USD,
+      bankIls: calc.closing.IL_ILS,
+      openingUsd: calc.opening.ilBankUsd,
+      openingIls: calc.opening.ilBankIls,
+      transferIls: calc.movements.transferIls,
+      creditIls: calc.movements.creditIls,
+      checksIls: calc.movements.checksIls,
+      transferUsd: calc.movements.transferUsd,
+      purchaseIls: calc.movements.ilPurchaseIls,
+      purchasedUsd: calc.movements.ilPurchasedUsd,
+      availableUsd: calc.availableUsd.IL,
+      commissionIls: calc.movements.ilCommissionIls,
+      turkeyUsd: calc.movements.ilTurkeyUsd,
+    },
+    turkeyTotalUsd: roundMoney(calc.movements.psTurkeyUsd + calc.movements.ilTurkeyUsd),
+  };
+}
+
 export function buildCashWorkspaceWeek(
   facts: WeekFacts,
   projection: WeekProjection,
 ): CashWorkspaceWeek {
-  const activity = describeWeekActivity(facts);
-  const books = projection.books;
-  const receipts = projection.receipts;
-  const psAvailable = roundMoney(
-    books.PS_USD.opening + activity.ilToPsUsd + activity.fxPs.usd - activity.psCommissionUsd,
-  );
-  const ilAvailable = roundMoney(books.IL_USD.opening + receipts.transfer.usd + activity.fxIl.usd);
-  return {
-    week: facts.week,
-    ps: {
-      cashUsd: books.PS_USD.closing,
-      cashIls: books.PS_ILS.closing,
-      openingPsUsd: books.PS_USD.opening,
-      openingPsIls: books.PS_ILS.opening,
-      cashIlUsd: books.IL_CASH_USD.closing,
-      cashIlIls: books.IL_CASH_ILS.closing,
-      openingIlUsd: books.IL_CASH_USD.opening,
-      openingIlIls: books.IL_CASH_ILS.opening,
-      receivedUsd: receipts.receivedUsd,
-      receivedIls: receipts.receivedCashIls,
-      sentUsd: activity.ilToPsUsd,
-      sentIls: activity.ilToPsIls,
-      purchaseIls: activity.fxPs.ils,
-      toBankIls: expenseSum(facts, (row) => (row.notes ?? "").trim() === WORKSPACE_TO_BANK_ILS_NOTE),
-      purchasedUsd: activity.fxPs.usd,
-      commissionUsd: activity.psCommissionUsd,
-      availableUsd: psAvailable,
-      turkeyUsd: activity.turkeyOutUsd.PS,
-    },
-    il: {
-      bankUsd: books.IL_USD.closing,
-      bankIls: books.IL_ILS.closing,
-      openingUsd: books.IL_USD.opening,
-      openingIls: books.IL_ILS.opening,
-      transferIls: receipts.transfer.ils,
-      creditIls: receipts.credit.ils,
-      checksIls: receipts.checks.ils,
-      transferUsd: receipts.transfer.usd,
-      purchaseIls: activity.fxIl.ils,
-      purchasedUsd: activity.fxIl.usd,
-      availableUsd: ilAvailable,
-      commissionIls: activity.ilCommissionIls,
-      turkeyUsd: activity.turkeyOutUsd.IL,
-    },
-    turkeyTotalUsd: roundMoney(activity.turkeyOutUsd.PS + activity.turkeyOutUsd.IL),
-  };
+  return cashWorkspaceFromCalc(computeCashFlowWeek(facts, {
+    PS_USD: projection.books.PS_USD.opening,
+    PS_ILS: projection.books.PS_ILS.opening,
+    IL_CASH_USD: projection.books.IL_CASH_USD.opening,
+    IL_CASH_ILS: projection.books.IL_CASH_ILS.opening,
+    IL_USD: projection.books.IL_USD.opening,
+    IL_ILS: projection.books.IL_ILS.opening,
+  }));
 }
 
 export function previewCashWorkspaceWeek(
@@ -278,26 +288,50 @@ export function previewCashWorkspaceWeek(
   opening: BookBalances,
   draft: CashWorkspaceDraft,
   ordersUsd = 0,
-): { facts: WeekFacts; projection: WeekProjection; workspace: CashWorkspaceWeek } {
+): { facts: WeekFacts; projection: WeekProjection; workspace: CashWorkspaceWeek; calc: CashFlowResult } {
   const previewFacts = factsWithWorkspaceDraft(facts, draft);
   const projection = projectWeek(previewFacts, opening, ordersUsd);
+  const calc = computeCashFlowWeek(previewFacts, opening);
   return {
     facts: previewFacts,
     projection,
-    workspace: buildCashWorkspaceWeek(previewFacts, projection),
+    calc,
+    workspace: cashWorkspaceFromCalc(calc),
+  };
+}
+
+export function previewCashWorkspacePair(input: {
+  previous: { facts: WeekFacts; opening: BookBalances; draft: CashWorkspaceDraft; ordersUsd?: number } | null;
+  current: { facts: WeekFacts; opening: BookBalances; draft: CashWorkspaceDraft; ordersUsd?: number };
+}): {
+  previous: ReturnType<typeof previewCashWorkspaceWeek> | null;
+  current: ReturnType<typeof previewCashWorkspaceWeek>;
+} {
+  const previous = input.previous
+    ? previewCashWorkspaceWeek(input.previous.facts, input.previous.opening, input.previous.draft, input.previous.ordersUsd ?? 0)
+    : null;
+  const currentOpening = previous ? booksFromClosing(previous.calc.closing) : input.current.opening;
+  return {
+    previous,
+    current: previewCashWorkspaceWeek(
+      input.current.facts,
+      currentOpening,
+      input.current.draft,
+      input.current.ordersUsd ?? 0,
+    ),
   };
 }
 
 export function openingFromProjection(projection: WeekProjection | undefined): BookBalances {
   if (!projection) return emptyBooks();
-  return {
-    PS_USD: projection.books.PS_USD.closing,
-    PS_ILS: projection.books.PS_ILS.closing,
-    IL_CASH_USD: projection.books.IL_CASH_USD.closing,
-    IL_CASH_ILS: projection.books.IL_CASH_ILS.closing,
-    IL_USD: projection.books.IL_USD.closing,
-    IL_ILS: projection.books.IL_ILS.closing,
-  };
+  return booksFromOpening({
+    psUsd: projection.books.PS_USD.closing,
+    psIls: projection.books.PS_ILS.closing,
+    ilCashUsd: projection.books.IL_CASH_USD.closing,
+    ilCashIls: projection.books.IL_CASH_ILS.closing,
+    ilBankUsd: projection.books.IL_USD.closing,
+    ilBankIls: projection.books.IL_ILS.closing,
+  });
 }
 
 export function isInternalCashTransfer(notes: string | null | undefined): boolean {

@@ -7,7 +7,7 @@ import {
   prepareBackupDownloadAction,
   sendBackupEmailAction,
 } from "@/app/admin/system/backups/actions";
-import { formatBytes } from "@/lib/backup/filename";
+import { formatBackupDateTime, formatBytes } from "@/lib/backup/filename";
 import type { BackupCatalog, BackupCatalogItem, BackupHistoryRow } from "@/lib/backup/types";
 import "./backup-management.css";
 
@@ -36,16 +36,23 @@ export function BackupManagementClient({
   const [shownPassword, setShownPassword] = useState<string | null>(null);
   const [logicalPasswordOpen, setLogicalPasswordOpen] = useState(false);
 
-  const lastLabel = useMemo(() => {
-    if (!catalog.lastBackupAt) return "אין גיבוי זמין";
-    return new Date(catalog.lastBackupAt).toLocaleString("he-IL");
-  }, [catalog.lastBackupAt]);
+  const lastLabel = useMemo(() => formatBackupDateTime(catalog.lastBackupAt), [catalog.lastBackupAt]);
 
   async function refresh() {
-    const next = await loadBackupPageAction();
-    if (next.ok) {
+    setBusy(true);
+    try {
+      const next = await loadBackupPageAction();
+      if (!next.ok) {
+        setError(next.error);
+        return;
+      }
       setCatalog(next.catalog);
       setHistory(next.history);
+      setError("");
+    } catch (refreshError) {
+      setError(refreshError instanceof Error ? refreshError.message : "רענון רשימת הגיבויים נכשל");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -124,7 +131,7 @@ export function BackupManagementClient({
     <div className="bkp" dir="rtl">
       <h1>גיבויים ושחזור נתונים</h1>
       <p className="bkp-note">{catalog.backupEngine}. שמירה: {catalog.retentionLabel}.</p>
-      {catalog.notices.map((notice) => (
+      {(catalog.notices ?? []).map((notice) => (
         <p key={notice} className="bkp-note">
           {notice}
         </p>
@@ -155,12 +162,23 @@ export function BackupManagementClient({
           <button
             type="button"
             className="adm-btn adm-btn--primary"
+            disabled={busy}
+            onClick={() => void refresh()}
+          >
+            רענון רשימת הגיבויים
+          </button>
+          <button
+            type="button"
+            className="adm-btn adm-btn--primary"
             disabled={!catalog.logicalBackupAvailable || busy}
             onClick={() => setLogicalPasswordOpen(true)}
           >
             יצירת גיבוי לוגי להיום
           </button>
         </div>
+        {!catalog.logicalBackupAvailable ? (
+          <p className="bkp-note">יצירת גיבוי לוגי אינה זמינה בשרת זה. נדרשים pg_dump, חיבור למסד ותיקייה ניתנת לכתיבה.</p>
+        ) : null}
         <table className="bkp-table">
           <thead>
             <tr>
@@ -174,12 +192,12 @@ export function BackupManagementClient({
             </tr>
           </thead>
           <tbody>
-            {catalog.items.length === 0 ? (
+            {(catalog.items ?? []).length === 0 ? (
               <tr>
                 <td colSpan={7}>אין גיבויים להצגה.</td>
               </tr>
             ) : (
-              catalog.items.map((item) => (
+              (catalog.items ?? []).map((item) => (
                 <tr key={item.id}>
                   <td>{item.backupDate}</td>
                   <td>{item.backupTime}</td>
@@ -230,14 +248,14 @@ export function BackupManagementClient({
             </tr>
           </thead>
           <tbody>
-            {history.length === 0 ? (
+            {(history ?? []).length === 0 ? (
               <tr>
                 <td colSpan={6}>אין פעולות עדיין.</td>
               </tr>
             ) : (
-              history.map((row) => (
+              (history ?? []).map((row) => (
                 <tr key={row.id}>
-                  <td>{new Date(row.at).toLocaleString("he-IL")}</td>
+                  <td>{formatBackupDateTime(row.at)}</td>
                   <td>{row.adminName}</td>
                   <td>{row.backupLabel}</td>
                   <td>{row.action === "EMAIL" ? "שליחה" : "הורדה"}</td>

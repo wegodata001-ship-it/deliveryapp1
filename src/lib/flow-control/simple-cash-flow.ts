@@ -100,6 +100,12 @@ export function closingBooks(books: Record<BookId, BookRollup>): BookBalances {
   return out;
 }
 
+export function openingBooks(books: Record<BookId, BookRollup>): BookBalances {
+  const out = emptyBooks();
+  for (const id of BOOK_IDS) out[id] = roundMoney(books[id]?.opening ?? 0);
+  return out;
+}
+
 /** סכום דולר = סכום שקל / שער. בלי שער חיובי אין המרה. */
 export function usdFromIls(ils: number, rate: number): number | null {
   if (!Number.isFinite(ils) || !Number.isFinite(rate) || rate <= 0) return null;
@@ -396,9 +402,10 @@ function currencyOf(raw: string): "USD" | "ILS" {
 }
 
 export function fxUsdAmount(fx: Pick<SimpleFx, "usdReceived" | "ilsAmount" | "rate">): number {
-  return Number.isFinite(fx.usdReceived) && fx.usdReceived > 0
-    ? roundMoney(fx.usdReceived)
-    : roundMoney(usdFromIls(fx.ilsAmount, fx.rate) ?? 0);
+  if (Number.isFinite(fx.ilsAmount) && fx.ilsAmount > 0 && Number.isFinite(fx.rate) && fx.rate > 0) {
+    return usdFromIls(fx.ilsAmount, fx.rate) ?? 0;
+  }
+  return Number.isFinite(fx.usdReceived) && fx.usdReceived > 0 ? roundMoney(fx.usdReceived) : 0;
 }
 
 /** דולר מרכישת IL שנכנס לקופת הדולר. כל רכישת IL נכנסת במלואה. */
@@ -738,9 +745,7 @@ function emptyFx(): FxCell {
 function fxCell(rows: SimpleFx[]): FxCell {
   if (rows.length === 0) return emptyFx();
   const ils = roundMoney(rows.reduce((sum, row) => sum + row.ilsAmount, 0));
-  const usd = roundMoney(
-    rows.reduce((sum, row) => sum + (row.usdReceived > 0 ? row.usdReceived : (usdFromIls(row.ilsAmount, row.rate) ?? 0)), 0),
-  );
+  const usd = roundMoney(rows.reduce((sum, row) => sum + fxUsdAmount(row), 0));
   const rates = [...new Set(rows.map((row) => row.rate).filter((rate) => rate > 0))];
   return { ils, usd, rate: rates.length === 1 ? rates[0]! : null };
 }

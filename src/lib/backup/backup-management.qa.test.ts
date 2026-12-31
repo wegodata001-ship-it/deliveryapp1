@@ -4,10 +4,12 @@ import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { backupZipFileName, todayBackupDate } from "@/lib/backup/filename";
+import { backupZipFileName, formatBackupDateTime, splitBackupTimestamp, todayBackupDate } from "@/lib/backup/filename";
+import { readLogicalCatalog } from "@/lib/backup/store";
 import { decryptBackupBytes, encryptBackupBytes, generateBackupPassword } from "@/lib/backup/crypto";
 import { assertZipOpens, createZip, readZip } from "@/lib/backup/zip";
 import { canManageBackups, isAuthorizedBackupRecipient } from "@/lib/backup/access";
+import { unavailableBackupCatalog } from "@/lib/backup/service";
 
 describe("backup management", () => {
   it("names the ZIP by the selected backup date", () => {
@@ -15,9 +17,29 @@ describe("backup management", () => {
   });
 
   it("does not treat a logical backup created today as a historical date", () => {
-    const today = todayBackupDate(new Date(2026, 11, 30, 10, 0, 0));
+    const today = todayBackupDate(new Date("2026-12-30T08:00:00.000Z"));
     assert.equal(today, "2026-12-30");
+    assert.equal(todayBackupDate(new Date("2026-12-30T22:30:00.000Z")), "2026-12-31");
     assert.notEqual(backupZipFileName(today), "WEGO-DELIVER-Backup-2026-12-01.zip");
+  });
+
+  it("formats backup timestamps in Asia/Jerusalem with a stable string", () => {
+    const stamp = splitBackupTimestamp("2026-12-30T16:51:47.939Z");
+    assert.equal(stamp.backupDate, "2026-12-30");
+    assert.equal(stamp.backupTime, "18:51:47");
+    assert.equal(formatBackupDateTime("2026-12-30T16:51:47.939Z"), "30.12.2026, 18:51:47");
+    assert.equal(formatBackupDateTime(null), "אין גיבוי זמין");
+  });
+
+  it("reads a missing logical catalog without creating a crash", () => {
+    const previous = process.env.BACKUP_STORE_DIR;
+    process.env.BACKUP_STORE_DIR = join(tmpdir(), `wego-missing-backup-${Date.now()}`);
+    try {
+      const rows = readLogicalCatalog();
+      assert.equal(Array.isArray(rows), true);
+    } finally {
+      process.env.BACKUP_STORE_DIR = previous;
+    }
   });
 
   it("creates a ZIP that opens and contains backup info", () => {
@@ -55,14 +77,25 @@ describe("backup management", () => {
     process.env.BACKUP_EMAIL_ALLOWLIST = previous;
   });
 
+  it("returns a stable empty catalog when backup loading fails", () => {
+    const catalog = unavailableBackupCatalog("Supabase אינו זמין");
+    assert.equal(catalog.items.length, 0);
+    assert.equal(catalog.availableCount, 0);
+    assert.equal(catalog.statusLabel, "שגיאה");
+    assert.equal(catalog.notices[0], "Supabase אינו זמין");
+    assert.equal(catalog.logicalBackupAvailable, false);
+  });
+
   it("keeps backup secrets on the server modules", () => {
     const page = readFileSync("src/app/admin/system/backups/page.tsx", "utf8");
     const client = readFileSync("src/components/admin/BackupManagementClient.tsx", "utf8");
     const catalog = readFileSync("src/lib/backup/supabase-catalog.ts", "utf8");
     assert.equal(page.includes("mock"), false);
     assert.equal(client.includes("SUPABASE_ACCESS_TOKEN"), false);
+    assert.equal(client.includes("toLocaleString"), false);
     assert.equal(catalog.includes("SUPABASE_ACCESS_TOKEN"), true);
     assert.equal(client.includes("גיבויים ושחזור נתונים"), true);
+    assert.equal(client.includes("רענון רשימת הגיבויים"), true);
   });
 
   it("restores a logical dump into an isolated staging database", async (t) => {

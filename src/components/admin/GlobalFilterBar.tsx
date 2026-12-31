@@ -219,11 +219,14 @@ export function GlobalFilterBar({ financial = null, canManageFinancial = false }
 
     try {
       const stored = resolveGlobalFilterWeekFromStorage();
+      const urlWeek = normalizeAhWeekCode(sp.get("week"));
+      const weekCode = urlWeek ?? stored.weekCode;
+      const range = urlWeek ? getAhWeekRange(urlWeek) : null;
       const cUse = resolveGlobalCountry(urlCountry);
       const next = withQuery(pathname, sp, {
-        week: stored.weekCode,
-        from: stored.fromYmd,
-        to: stored.toYmd,
+        week: weekCode,
+        from: range?.from ?? stored.fromYmd,
+        to: range?.to ?? stored.toYmd,
         country: urlCountry && ORDER_COUNTRY_CODES.includes(urlCountry as OrderCountryCode) ? urlCountry : cUse,
         modal: null,
       });

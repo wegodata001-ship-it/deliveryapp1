@@ -9,6 +9,14 @@ import { loadSimpleWeekFacts } from "@/lib/flow-control/simple-cash-flow-load";
 import { loadFinanceSettingsSerialized } from "@/lib/financial-settings.server";
 import { buildWeekWorkState } from "@/lib/flow-control/work-screen-plan";
 import { buildCashWorkspaceWeek, type CashWorkspaceWeek } from "@/lib/flow-control/cash-workspace-engine";
+import {
+  booksFromClosing,
+  chainCashFlowWeeks,
+  computeCashFlowRange,
+  rollupFromCashFlow,
+  type CashFlowRangeResult,
+  type CashFlowResult,
+} from "@/lib/flow-control/cash-flow-formulas";
 import { loadPaymentFxDifferenceMovements } from "@/lib/payment-fx-difference-load";
 import { fxDifferenceMovementsForWeeks, sumFxDifferenceIls } from "@/lib/payment-fx-difference";
 import {
@@ -74,6 +82,7 @@ export type SimpleCashFlowSnapshot = {
   work: import("@/lib/flow-control/work-screen-plan").WeekWorkState;
   workspace: CashWorkspaceWeek;
   facts: WeekFacts;
+  calc: CashFlowResult;
 };
 
 export type SimpleCashFlowRange = {
@@ -81,6 +90,7 @@ export type SimpleCashFlowRange = {
   to: string;
   weeks: SimpleCashFlowSnapshot[];
   summary: PeriodSummary;
+  rangeCalc: CashFlowRangeResult;
 };
 
 export async function loadSimpleCashFlowAction(
@@ -200,25 +210,29 @@ export async function loadSimpleCashFlowRangeAction(
       ordersByWeek[code] = roundMoney((ordersByWeek[code] ?? 0) + orderActiveNetUsd(order));
     }
     const projected = projectWeeks(facts, undefined, ordersByWeek);
+    const formulaWeeks = chainCashFlowWeeks(facts);
+    const formulaByWeek = new Map(formulaWeeks.map((row) => [row.week, row]));
     const settlementByWeek = accumulateTurkeySettlement(listAhWeekCodesUpTo(to), ordersByWeek, loadedFacts.turkeyByWeek);
     const factsByWeek = new Map(facts.map((row) => [row.week, row]));
     const weeks: SimpleCashFlowSnapshot[] = [];
     for (const code of displayCodes) {
       const current = projected[code];
+      const calc = formulaByWeek.get(code);
       const fact = factsByWeek.get(code);
       const range = getAhWeekRange(code);
-      if (!current || !fact || !range) continue;
+      if (!current || !calc || !fact || !range) continue;
       const obligation = loadedFacts.turkeyObligationUsd.get(code) ?? null;
       const ordersUsd = ordersByWeek[code] ?? 0;
+      const books = rollupFromCashFlow(calc);
       weeks.push({
         week: code,
         weekLabel: formatAhWeekLabel(code),
         weekStartYmd: range.from,
         ordersUsd,
         receipts: current.receipts,
-        books: current.books,
-        fxPurchasedUsd: current.fxPurchasedUsd,
-        fxCashUsd: { PS: current.fxPurchasedUsd.PS, IL: ilFxUsdEnteredCash(fact) },
+        books,
+        fxPurchasedUsd: { PS: calc.movements.psPurchasedUsd, IL: calc.movements.ilPurchasedUsd },
+        fxCashUsd: { PS: calc.movements.psPurchasedUsd, IL: calc.movements.ilPurchasedUsd },
         ilTurkeyCashUsd: ilTurkeyCashOutUsd(fact),
         turkeyUnsourced: current.turkeyUnsourced,
         empty: !weekHasActivity(fact, ordersUsd),
@@ -228,11 +242,16 @@ export async function loadSimpleCashFlowRangeAction(
         turkeySettlement: settlementByWeek.get(code) ?? emptyTurkeySettlement(),
         fxDifferenceIls: sumFxDifferenceIls(fxDifferenceMovementsForWeeks(fxDifferenceMovements, [code])),
         work: buildWeekWorkState(fact, weekRate),
-        workspace: buildCashWorkspaceWeek(fact, current),
+        workspace: buildCashWorkspaceWeek(fact, { ...current, books }),
         facts: fact,
+        calc,
       });
     }
-    return { ok: true, data: { from, to, weeks, summary: summarizeCashFlowWeeks(weeks) } };
+    const rangeCalc = computeCashFlowRange(weeks.map((row) => row.calc));
+    const summary = summarizeCashFlowWeeks(weeks);
+    summary.closing = booksFromClosing(rangeCalc.closing);
+    summary.fxPurchasedUsd = { PS: rangeCalc.movements.psPurchasedUsd, IL: rangeCalc.movements.ilPurchasedUsd };
+    return { ok: true, data: { from, to, weeks, summary, rangeCalc } };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "טעינת התזרים נכשלה" };
   }

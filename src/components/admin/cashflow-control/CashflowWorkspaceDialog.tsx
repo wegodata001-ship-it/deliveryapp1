@@ -3,11 +3,11 @@
 import type { SimpleCashFlowSnapshot } from "@/app/admin/cash-flow/simple-cash-flow-action";
 import {
   draftFromFacts,
-  previewCashWorkspaceWeek,
+  previewCashWorkspacePair,
   type CashWorkspaceDraft,
   type CashWorkspaceWeek,
 } from "@/lib/flow-control/cash-workspace-engine";
-import { roundMoney } from "@/lib/flow-control/simple-cash-flow";
+import { openingBooks, roundMoney } from "@/lib/flow-control/simple-cash-flow";
 
 export type WorkspaceForm = {
   sentUsd: string;
@@ -30,15 +30,7 @@ export const EMPTY_WORKSPACE_FORM: WorkspaceForm = {
 };
 
 export function formFromWorkspace(row: SimpleCashFlowSnapshot): WorkspaceForm {
-  const draft = {
-    sentUsd: row.workspace.ps.sentUsd,
-    sentIls: row.workspace.ps.sentIls,
-    toBankIls: row.workspace.ps.toBankIls,
-    psCommissionUsd: row.workspace.ps.commissionUsd,
-    ilCommissionIls: row.workspace.il.commissionIls,
-    psTurkeyUsd: row.workspace.ps.turkeyUsd,
-    ilTurkeyUsd: row.workspace.il.turkeyUsd,
-  };
+  const draft = draftFromFacts(row.facts);
   return {
     sentUsd: amountText(draft.sentUsd),
     sentIls: amountText(draft.sentIls),
@@ -83,165 +75,8 @@ function money(n: number, currency: "USD" | "ILS"): string {
   return currency === "USD" ? `$${formatted}` : `₪${formatted}`;
 }
 
-function factsFromSnapshot(row: SimpleCashFlowSnapshot) {
-  return {
-    week: row.week,
-    intake: {
-      CASH_USD: row.receipts.receivedUsd,
-      CASH_ILS: row.receipts.receivedCashIls,
-      BANK_TRANSFER_USD: row.receipts.transfer.usd,
-      BANK_TRANSFER_ILS: row.receipts.transfer.ils,
-      CREDIT_CARD_ILS: row.receipts.credit.ils,
-      CHECK_ILS: row.receipts.checks.ils,
-    },
-    expenses: rebuildExpenses(row),
-    fx: rebuildFx(row),
-    turkey: rebuildTurkey(row),
-  };
-}
-
-function rebuildExpenses(row: SimpleCashFlowSnapshot) {
-  const expenses = [];
-  if (row.workspace.ps.sentUsd) {
-    expenses.push({
-      id: `${row.week}-sent-usd`,
-      amount: row.workspace.ps.sentUsd,
-      currency: "USD" as const,
-      paymentMethod: "CASH",
-      notes: "SCF|TRANSFER|IL_TO_PS|USD",
-    });
-  }
-  if (row.workspace.ps.sentIls) {
-    expenses.push({
-      id: `${row.week}-sent-ils`,
-      amount: row.workspace.ps.sentIls,
-      currency: "ILS" as const,
-      paymentMethod: "CASH",
-      notes: "SCF|TRANSFER|IL_TO_PS|ILS",
-    });
-  }
-  if (row.workspace.ps.toBankIls) {
-    expenses.push({
-      id: `${row.week}-to-bank`,
-      amount: row.workspace.ps.toBankIls,
-      currency: "ILS" as const,
-      paymentMethod: "CASH",
-      notes: "SCF|TRANSFER|PS_TO_IL|ILS",
-    });
-  }
-  if (row.activity.psToIlUsd) {
-    expenses.push({
-      id: `${row.week}-ps-to-il-usd`,
-      amount: row.activity.psToIlUsd,
-      currency: "USD" as const,
-      paymentMethod: "CASH",
-      notes: "SCF|TRANSFER|PS_TO_IL|USD",
-    });
-  }
-  if (row.workspace.ps.commissionUsd) {
-    expenses.push({
-      id: `${row.week}-ps-com`,
-      amount: row.workspace.ps.commissionUsd,
-      currency: "USD" as const,
-      paymentMethod: "CASH",
-      notes: "SCF|COMMISSION",
-    });
-  }
-  if (row.workspace.il.commissionIls) {
-    expenses.push({
-      id: `${row.week}-il-com`,
-      amount: row.workspace.il.commissionIls,
-      currency: "ILS" as const,
-      paymentMethod: "BANK_TRANSFER",
-      notes: "SCF|COMMISSION",
-    });
-  }
-  if (row.activity.psUsdOut) {
-    expenses.push({
-      id: `${row.week}-ps-out-usd`,
-      amount: row.activity.psUsdOut,
-      currency: "USD" as const,
-      paymentMethod: "CASH",
-      notes: "SCF|PS_CASH_OUT",
-    });
-  }
-  if (row.activity.psIlsOut) {
-    expenses.push({
-      id: `${row.week}-ps-out-ils`,
-      amount: row.activity.psIlsOut,
-      currency: "ILS" as const,
-      paymentMethod: "CASH",
-      notes: "SCF|PS_CASH_OUT",
-    });
-  }
-  return expenses;
-}
-
-function rebuildFx(row: SimpleCashFlowSnapshot) {
-  const fx = [];
-  if (row.activity.fxPs.ils || row.activity.fxPs.usd) {
-    fx.push({
-      id: `${row.week}-fx-ps`,
-      track: "PS" as const,
-      ilsAmount: row.activity.fxPs.ils,
-      usdReceived: row.activity.fxPs.usd,
-      rate: row.activity.fxPs.rate ?? 0,
-      commissionUsd: 0,
-      commissionIls: 0,
-      remainderBankIls: roundMoney(Math.max(0, row.activity.bankIls - row.workspace.ps.toBankIls)),
-    });
-  }
-  if (row.activity.fxIl.ils || row.activity.fxIl.usd) {
-    fx.push({
-      id: `${row.week}-fx-il`,
-      track: "IL" as const,
-      ilsAmount: row.activity.fxIl.ils,
-      usdReceived: row.activity.fxIl.usd,
-      rate: row.activity.fxIl.rate ?? 0,
-      commissionUsd: 0,
-      commissionIls: 0,
-      remainderBankIls: 0,
-    });
-  }
-  return fx;
-}
-
-function rebuildTurkey(row: SimpleCashFlowSnapshot) {
-  const turkey = [];
-  if (row.workspace.ps.turkeyUsd) {
-    turkey.push({
-      id: `${row.week}-tr-ps`,
-      type: "TRANSFER_TO_TURKEY",
-      currency: "USD" as const,
-      amount: row.workspace.ps.turkeyUsd,
-      reference: "PS",
-    });
-  }
-  if (row.workspace.il.turkeyUsd) {
-    turkey.push({
-      id: `${row.week}-tr-il`,
-      type: "TRANSFER_TO_TURKEY",
-      currency: "USD" as const,
-      amount: row.workspace.il.turkeyUsd,
-      reference: "IL",
-    });
-  }
-  return turkey;
-}
-
-function openingOf(row: SimpleCashFlowSnapshot) {
-  return {
-    PS_USD: row.books.PS_USD.opening,
-    PS_ILS: row.books.PS_ILS.opening,
-    IL_CASH_USD: row.books.IL_CASH_USD.opening,
-    IL_CASH_ILS: row.books.IL_CASH_ILS.opening,
-    IL_USD: row.books.IL_USD.opening,
-    IL_ILS: row.books.IL_ILS.opening,
-  };
-}
-
-export function previewWorkspace(row: SimpleCashFlowSnapshot, form: WorkspaceForm): CashWorkspaceWeek {
-  return previewCashWorkspaceWeek(row.facts, openingOf(row), draftFromWorkspaceForm(form), row.ordersUsd).workspace;
+function previewInput(row: SimpleCashFlowSnapshot, form: WorkspaceForm) {
+  return { facts: row.facts, opening: openingBooks(row.books), draft: draftFromWorkspaceForm(form), ordersUsd: row.ordersUsd };
 }
 
 function Card({ label, value, amount, currency }: { label: string; value: string; amount: number; currency: "USD" | "ILS" }) {
@@ -292,6 +127,7 @@ function ManualRow({
 function WeekColumn({
   row,
   form,
+  view,
   editable,
   saving,
   onChange,
@@ -299,12 +135,12 @@ function WeekColumn({
 }: {
   row: SimpleCashFlowSnapshot;
   form: WorkspaceForm;
+  view: CashWorkspaceWeek;
   editable: boolean;
   saving: boolean;
   onChange: (form: WorkspaceForm) => void;
   onFx: (side: "PS" | "IL") => void;
 }) {
-  const view = editable ? previewWorkspace(row, form) : row.workspace;
   return (
     <section className="scf-ws-week" data-workspace-week={row.week}>
       <h3>{row.week}</h3>
@@ -446,7 +282,11 @@ export function CashflowWorkspaceDialog({
   onCancel: () => void;
   onFx: (week: string, side: "PS" | "IL") => void;
 }) {
-  const preview = previewWorkspace(current, form);
+  const pair = previewCashWorkspacePair({
+    previous: previous ? previewInput(previous, previousForm) : null,
+    current: previewInput(current, form),
+  });
+  const preview = pair.current.workspace;
   return (
     <div className="scf-dialog" role="dialog" aria-label={`מסך עבודה ${current.week}`} data-work-week={current.week}>
       <div className="scf-work scf-work--excel">
@@ -463,6 +303,7 @@ export function CashflowWorkspaceDialog({
               <WeekColumn
                 row={previous}
                 form={previousForm}
+                view={pair.previous?.workspace ?? previous.workspace}
                 editable
                 saving={saving}
                 onChange={onPreviousChange}
@@ -476,6 +317,7 @@ export function CashflowWorkspaceDialog({
             <WeekColumn
               row={current}
               form={form}
+              view={preview}
               editable
               saving={saving}
               onChange={onChange}

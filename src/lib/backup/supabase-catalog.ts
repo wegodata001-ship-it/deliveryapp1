@@ -65,6 +65,7 @@ async function managementGet(path: string): Promise<unknown> {
   const res = await fetch(`https://api.supabase.com${path}`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
+    signal: AbortSignal.timeout(12_000),
   });
   if (!res.ok) {
     throw new Error(`Supabase Management API החזיר ${res.status}`);

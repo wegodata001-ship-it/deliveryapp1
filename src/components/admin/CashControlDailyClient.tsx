@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Banknote,
   Building2,
@@ -14,8 +15,11 @@ import {
   TrendingDown,
   Wallet,
 } from "lucide-react";
-import { ACTIVE_WORK_WEEK_CODE } from "@/lib/active-work-week";
-import { goToNextWeek, goToPrevWeek, parseAhWeekNumber, toAhWeekCode } from "@/lib/weeks/ah-week-nav";
+import { goToNextWeek, goToPrevWeek } from "@/lib/weeks/ah-week-nav";
+import { buildCashWeekNavOptions, resolveCashControlWeek } from "@/lib/cash-week-nav-options";
+import { currentSearchHref, withQuery } from "@/lib/admin-url-query";
+import { persistGlobalFilterWeek } from "@/lib/global-filter-persist";
+import { getAhWeekRange, normalizeAhWeekCode } from "@/lib/work-week";
 import { getCashControlWeekPageDataAction, getCashControlWeekSummaryAction } from "@/app/admin/cash-control/week-summary-action";
 import { getCashControlDayDetailAction } from "@/app/admin/cash-control/day-detail-action";
 import { listCashControlDayIntakesAction } from "@/app/admin/cash-control/day-intakes-action";
@@ -89,13 +93,6 @@ function fmtKpiMoney(currency: "USD" | "ILS", amount: number): string {
   return n < 0 ? `-${withSymbol}` : withSymbol;
 }
 
-function buildWeekOptions(): string[] {
-  const active = parseAhWeekNumber(ACTIVE_WORK_WEEK_CODE) ?? 127;
-  const out: string[] = [];
-  for (let n = active; n > active - 52 && n >= 1; n -= 1) out.push(toAhWeekCode(n));
-  return out;
-}
-
 function weekBalanceDismissKey(weekCode: string): string {
   return `wego-cc-week-balance-dismiss:${weekCode.trim()}`;
 }
@@ -122,8 +119,31 @@ export function CashControlClient({
     : workCountryFromOrderSourceCountry(globalCountry);
   const shippingCountry = shipmentWorkCountry ?? DEFAULT_WORK_COUNTRY;
   const { openWindow } = useAdminWindows();
-  const weekOptions = useMemo(buildWeekOptions, []);
-  const [week, setWeek] = useState(initialWeek || weekOptions[0]);
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [week, setWeek] = useState(() =>
+    resolveCashControlWeek(searchParams.get("week"), initialWeek),
+  );
+  const weekOptions = useMemo(() => buildCashWeekNavOptions(week), [week]);
+
+  const applyWeek = useCallback(
+    (nextRaw: string) => {
+      const next = resolveCashControlWeek(nextRaw, week);
+      setWeek(next);
+      const range = getAhWeekRange(next);
+      if (!pathname || !range) return;
+      persistGlobalFilterWeek(next, range.from, range.to, globalCountry);
+      const href = withQuery(pathname, searchParams, {
+        week: next,
+        from: range.from,
+        to: range.to,
+      });
+      if (href === currentSearchHref(pathname, searchParams)) return;
+      router.replace(href, { scroll: false });
+    },
+    [globalCountry, pathname, router, searchParams, week],
+  );
   const [summary, setSummary] = useState<CashDailyWeekSummaryPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -165,6 +185,12 @@ export function CashControlClient({
   const [weekExpenseSummary, setWeekExpenseSummary] = useState<WeekExpensesSummary | null>(null);
 
   const refresh = useCallback(() => setRefreshTick((t) => t + 1), []);
+
+  useEffect(() => {
+    const fromUrl = normalizeAhWeekCode(searchParams.get("week"));
+    if (!fromUrl) return;
+    setWeek((current) => (current === fromUrl ? current : fromUrl));
+  }, [searchParams]);
 
   useEffect(() => {
     setExpenseCurrencyFilter(null);
@@ -598,12 +624,12 @@ export function CashControlClient({
               aria-label="שבוע קודם"
               onClick={() => {
                 const prev = goToPrevWeek(week);
-                if (prev) setWeek(prev);
+                if (prev) applyWeek(prev);
               }}
             >
               <ChevronRight size={18} />
             </button>
-            <select className="cc-week-select" value={week} onChange={(e) => setWeek(e.target.value)}>
+            <select className="cc-week-select" value={week} onChange={(e) => applyWeek(e.target.value)}>
               {weekOptions.map((w) => (
                 <option key={w} value={w}>
                   {w}
@@ -616,7 +642,7 @@ export function CashControlClient({
               aria-label="שבוע הבא"
               onClick={() => {
                 const next = goToNextWeek(week);
-                if (next) setWeek(next);
+                if (next) applyWeek(next);
               }}
             >
               <ChevronLeft size={18} />

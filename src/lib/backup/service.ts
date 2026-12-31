@@ -5,7 +5,7 @@ import { storageConfigured } from "@/lib/documents/storage";
 import { backupZipFileName, splitBackupTimestamp, todayBackupDate } from "@/lib/backup/filename";
 import { createZip, assertZipOpens } from "@/lib/backup/zip";
 import { loadSupabaseBackupSnapshot, downloadSupabaseBackupFile } from "@/lib/backup/supabase-catalog";
-import { createLogicalBackupNow, pgDumpPath, readLogicalZip } from "@/lib/backup/logical";
+import { createLogicalBackupNow, logicalBackupAvailable, readLogicalZip } from "@/lib/backup/logical";
 import { findLogicalBackup, readLogicalCatalog } from "@/lib/backup/store";
 import { backupEmailConfigured, backupEmailMaxBytes, sendBackupEmail } from "@/lib/backup/email";
 import { encryptBackupBytes } from "@/lib/backup/crypto";
@@ -14,8 +14,33 @@ import type { BackupCatalog, BackupCatalogItem, BackupHistoryRow } from "@/lib/b
 
 const recentEmails = new Map<string, number>();
 
+export function unavailableBackupCatalog(error: string): BackupCatalog {
+  return {
+    source: "local-only",
+    projectRef: null,
+    postgresVersion: null,
+    backupEngine: "לא ניתן לטעון את מנגנון הגיבוי",
+    retentionLabel: "לא זמין",
+    pitrEnabled: null,
+    lastBackupAt: null,
+    availableCount: 0,
+    statusLabel: "שגיאה",
+    originalDownloadAvailable: false,
+    managementApiConfigured: false,
+    storageBackup: {
+      configured: false,
+      includedInDatabaseBackup: false,
+      note: "לא ניתן לבדוק את אחסון המסמכים כרגע.",
+    },
+    logicalBackupAvailable: false,
+    items: [],
+    notices: [error, "אין שחזור אוטומטי לפרודקשן ממסך זה."],
+  };
+}
+
 function logicalItems(): BackupCatalogItem[] {
-  return readLogicalCatalog().map((row) => {
+  try {
+    return readLogicalCatalog().map((row) => {
     const stamp = splitBackupTimestamp(row.createdAt);
     return {
       id: row.id,
@@ -30,10 +55,21 @@ function logicalItems(): BackupCatalogItem[] {
       downloadBlockedReason: row.status === "COMPLETED" ? null : row.error ?? "הגיבוי הלוגי עדיין לא הושלם",
       includesStorageFiles: false,
     };
-  });
+    });
+  } catch {
+    return [];
+  }
 }
 
 export async function loadBackupCatalog(): Promise<BackupCatalog> {
+  try {
+    return await loadBackupCatalogUnsafe();
+  } catch (error) {
+    return unavailableBackupCatalog(error instanceof Error ? error.message : "טעינת רשימת הגיבויים נכשלה");
+  }
+}
+
+async function loadBackupCatalogUnsafe(): Promise<BackupCatalog> {
   const supabase = await loadSupabaseBackupSnapshot();
   const logical = logicalItems();
   const items = [...supabase.backups, ...logical].sort((a, b) => b.insertedAt.localeCompare(a.insertedAt));
@@ -42,7 +78,11 @@ export async function loadBackupCatalog(): Promise<BackupCatalog> {
   const notices: string[] = [];
   if (supabase.error) notices.push(supabase.error);
   if (!supabase.backups.some((item) => item.downloadable)) {
-    notices.push("הגיבוי המקורי של Supabase אינו זמין להורדה כרגע. ניתן ליצור גיבוי לוגי יומי נוסף באמצעות pg_dump.");
+    notices.push(
+      logicalBackupAvailable()
+        ? "הגיבוי המקורי של Supabase אינו זמין להורדה כרגע. ניתן ליצור גיבוי לוגי יומי נוסף באמצעות pg_dump."
+        : "הגיבוי המקורי של Supabase אינו זמין להורדה כרגע, וגיבוי לוגי אינו זמין בשרת זה.",
+    );
   }
   notices.push("גיבוי מסד הנתונים אינו כולל בהכרח את קובצי האחסון.");
   notices.push("אין שחזור אוטומטי לפרודקשן ממסך זה.");
@@ -75,7 +115,7 @@ export async function loadBackupCatalog(): Promise<BackupCatalog> {
         ? "קיים אחסון מסמכים. יש לגבות את קובצי Storage בנפרד. גיבוי המסד כולל מטא-דאטה בלבד."
         : "אחסון המסמכים אינו מוגדר בשרת זה. גיבוי המסד אינו כולל קובצי Storage.",
     },
-    logicalBackupAvailable: Boolean(pgDumpPath()),
+    logicalBackupAvailable: logicalBackupAvailable(),
     items,
     notices,
   };
@@ -164,25 +204,29 @@ export async function recordBackupHistory(input: {
 }
 
 export async function loadBackupHistory(): Promise<BackupHistoryRow[]> {
-  const rows = await prisma.auditLog.findMany({
-    where: { actionType: { in: ["BACKUP_DOWNLOAD", "BACKUP_EMAIL"] } },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    include: { user: { select: { fullName: true, username: true } } },
-  });
-  return rows.map((row) => {
-    const meta = (row.metadata ?? {}) as { backupLabel?: string; email?: string | null; status?: string };
-    return {
-      id: row.id,
-      at: row.createdAt.toISOString(),
-      adminName: row.user?.fullName || row.user?.username || "מנהל",
-      backupId: row.entityId ?? "",
-      backupLabel: meta.backupLabel || row.entityId || "",
-      action: row.actionType === "BACKUP_EMAIL" ? "EMAIL" : "DOWNLOAD",
-      email: meta.email ?? null,
-      status: meta.status || "UNKNOWN",
-    };
-  });
+  try {
+    const rows = await prisma.auditLog.findMany({
+      where: { actionType: { in: ["BACKUP_DOWNLOAD", "BACKUP_EMAIL"] } },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      include: { user: { select: { fullName: true, username: true } } },
+    });
+    return rows.map((row) => {
+      const meta = (row.metadata ?? {}) as { backupLabel?: string; email?: string | null; status?: string };
+      return {
+        id: row.id,
+        at: row.createdAt.toISOString(),
+        adminName: row.user?.fullName || row.user?.username || "מנהל",
+        backupId: row.entityId ?? "",
+        backupLabel: meta.backupLabel || row.entityId || "",
+        action: row.actionType === "BACKUP_EMAIL" ? "EMAIL" : "DOWNLOAD",
+        email: meta.email ?? null,
+        status: meta.status || "UNKNOWN",
+      };
+    });
+  } catch {
+    return [];
+  }
 }
 
 export async function emailBackupZip(input: {
