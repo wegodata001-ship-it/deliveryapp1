@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { isAdminUser, requireAuth, userHasAnyPermission } from "@/lib/admin-auth";
 import { ensureApprovalRequestTablesOnce } from "@/lib/approval-request-bootstrap";
 import { canApproveInvoiceCancel, canCancelInvoiceImmediately } from "@/lib/invoice-cancel-approve";
+import { isInvoiceCancelReason } from "@/lib/invoice-cancel-reasons";
 import { executePaymentCancellation } from "@/lib/payment-cancellation";
 import { paymentUsdValue } from "@/lib/customer-balance";
 import { prisma } from "@/lib/prisma";
@@ -122,7 +123,7 @@ export async function createInvoiceCancelRequestAction(input: {
   const notes = (input.notes ?? "").trim() || null;
 
   if (!pid) return { ok: false, error: "חסר מזהה חשבונית" };
-  if (reason.length < 3) return { ok: false, error: "יש להזין סיבת ביטול (לפחות 3 תווים)" };
+  if (!isInvoiceCancelReason(reason)) return { ok: false, error: "יש לבחור סיבת ביטול" };
 
   const payment = await prisma.payment.findFirst({
     where: { id: pid, customerId: { not: null } },
@@ -146,6 +147,7 @@ export async function createInvoiceCancelRequestAction(input: {
       paymentId: pid,
       actorUserId: me.id,
       reason: combinedReason,
+      notes,
       directByAdmin: true,
     });
 
@@ -346,6 +348,7 @@ export async function approveInvoiceCancelRequestAction(
     paymentId: req.paymentId,
     actorUserId: me.id,
     reason: combinedReason,
+    notes: req.notes,
     approvalRequestId: req.id,
   });
 
@@ -402,6 +405,7 @@ export async function rejectInvoiceCancelRequestAction(
       paymentId: true,
       requestedByUserId: true,
       cancelReason: true,
+      notes: true,
       payment: { select: { paymentCode: true } },
     },
   });
@@ -427,6 +431,7 @@ export async function rejectInvoiceCancelRequestAction(
         paymentId: req.paymentId,
         paymentCode: req.payment?.paymentCode,
         cancelReason: req.cancelReason,
+        notes: req.notes,
         rejectedAt: now.toISOString(),
         rejectedBy: me.fullName,
       } as Prisma.InputJsonValue,

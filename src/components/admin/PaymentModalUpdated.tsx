@@ -215,6 +215,7 @@ import {
   getPaymentCancelRequestHintAction,
   type PaymentCancelRequestHint,
 } from "@/app/admin/invoice-cancel-requests/actions";
+import { INVOICE_CANCEL_REASONS, isInvoiceCancelReason } from "@/lib/invoice-cancel-reasons";
 import { CustomerPaymentOverageModal, type SurplusDisposition } from "@/components/admin/CustomerPaymentOverageModal";
 import { OrderCommissionDetailModal } from "@/components/admin/OrderCommissionDetailModal";
 import {
@@ -4559,8 +4560,8 @@ export function PaymentModalUpdated({
   async function submitCancelRequest() {
     if (!savedCapturePaymentId || cancelPaymentBusy) return;
     const reason = cancelReasonDraft.trim();
-    if (reason.length < 3) {
-      setSaveErr("יש להזין סיבת ביטול (לפחות 3 תווים)");
+    if (!isInvoiceCancelReason(reason)) {
+      setSaveErr("יש לבחור סיבת ביטול");
       return;
     }
     setCancelPaymentBusy(true);
@@ -5752,7 +5753,11 @@ export function PaymentModalUpdated({
                     type="button"
                     className="payment-cancel-payment-btn"
                     disabled={saveBusy || cancelPaymentBusy || paymentNavLoading}
-                    onClick={() => setCancelPaymentOpen(true)}
+                    onClick={() => {
+                      setCancelReasonDraft("");
+                      setCancelNotesDraft("");
+                      setCancelPaymentOpen(true);
+                    }}
                   >
                     ביטול חשבונית
                   </button>
@@ -5910,13 +5915,20 @@ export function PaymentModalUpdated({
             </p>
             <label className="payment-cancel-reason-lbl">
               סיבת ביטול
-              <textarea
+              <select
                 className="payment-cancel-reason-input"
-                rows={2}
                 value={cancelReasonDraft}
                 onChange={(e) => setCancelReasonDraft(e.target.value)}
                 disabled={cancelPaymentBusy}
-              />
+                required
+              >
+                <option value="">בחרו סיבת ביטול</option>
+                {INVOICE_CANCEL_REASONS.map((reason) => (
+                  <option key={reason} value={reason}>
+                    {reason}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="payment-cancel-reason-lbl">
               הערות
@@ -5940,7 +5952,7 @@ export function PaymentModalUpdated({
               <button
                 type="button"
                 className="adm-btn payment-cancel-confirm-btn adm-btn--dense"
-                disabled={cancelPaymentBusy}
+                disabled={cancelPaymentBusy || !isInvoiceCancelReason(cancelReasonDraft)}
                 onClick={() => void submitCancelRequest()}
               >
                 {cancelPaymentBusy

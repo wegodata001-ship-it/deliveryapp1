@@ -46,6 +46,7 @@ export type ExecutePaymentCancellationParams = {
   paymentId: string;
   actorUserId: string;
   reason: string | null;
+  notes?: string | null;
   approvalRequestId?: string;
   directByAdmin?: boolean;
   tx?: CancellationTx;
@@ -269,12 +270,14 @@ export async function executePaymentCancellation(
           status: PAYMENT_RECORD_STATUS_CANCELLED,
           cancelledAt: now.toISOString(),
           cancelReason: reason,
+          notes: params.notes?.trim() || null,
         } as Prisma.InputJsonValue,
         metadata: {
           paymentId: row.id,
           paymentNumber: row.paymentNumber,
           customerId: row.customerId,
           reason,
+          notes: params.notes?.trim() || null,
           approvalRequestId: params.approvalRequestId ?? null,
           approvedByManager: Boolean(params.approvalRequestId),
           directByAdmin: params.directByAdmin === true,

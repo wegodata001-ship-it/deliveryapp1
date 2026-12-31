@@ -177,7 +177,11 @@ export function UnifiedEditRequestsClient({ orderEditRows, invoiceCancelRows }: 
       documentNumber: r.paymentCode,
       requestedByName: r.requestedByName,
       prevValue: `חשבונית פעילה · $${r.amountUsd}`,
-      newValue: r.cancelReason ? `ביטול — ${r.cancelReason}` : "ביטול חשבונית",
+      newValue: r.cancelReason
+        ? r.notes
+          ? `ביטול — ${r.cancelReason} · ${r.notes}`
+          : `ביטול — ${r.cancelReason}`
+        : "ביטול חשבונית",
       status: r.status,
       isPending: r.status === "PENDING",
     }));

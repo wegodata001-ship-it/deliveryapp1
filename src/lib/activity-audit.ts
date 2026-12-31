@@ -20,6 +20,15 @@ export const ACTIVITY_PRESENCE_ACTION_TYPES = [
 
 export type ActivityPresenceActionType = (typeof ACTIVITY_PRESENCE_ACTION_TYPES)[number];
 
+/** Invoice-cancel rows shown in יומן פעילות. Presence stays on the list above. */
+export const ACTIVITY_LOG_ACTION_TYPES = [
+  ...ACTIVITY_PRESENCE_ACTION_TYPES,
+  "INVOICE_CANCEL_REQUEST_CREATED",
+  "INVOICE_CANCEL_REQUEST_APPROVED",
+  "INVOICE_CANCEL_REQUEST_REJECTED",
+  "INVOICE_CANCELLED_IMMEDIATE",
+] as const;
+
 export function isActivityPresenceActionType(actionType: string): boolean {
   return (ACTIVITY_PRESENCE_ACTION_TYPES as readonly string[]).includes(actionType);
 }

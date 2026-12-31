@@ -2,9 +2,11 @@
 
 import { requireAuth, userHasAnyPermission } from "@/lib/admin-auth";
 import {
+  ACTIVITY_LOG_ACTION_TYPES,
   ACTIVITY_PRESENCE_ACTION_TYPES,
   activityActionLabelHe,
 } from "@/lib/activity-audit";
+import { invoiceCancelActivityDetail } from "@/lib/invoice-cancel-reasons";
 import {
   activityDashboardUserWhere,
   activityPresenceStatus,
@@ -77,7 +79,7 @@ export async function getActivityDashboardAction(): Promise<ActivityPayload> {
     prisma.auditLog.findMany({
       where: {
         userId: { not: null },
-        actionType: { in: presenceActions },
+        actionType: { in: [...ACTIVITY_LOG_ACTION_TYPES] },
         user: userWhere,
       },
       orderBy: { createdAt: "desc" },
@@ -86,6 +88,7 @@ export async function getActivityDashboardAction(): Promise<ActivityPayload> {
         id: true,
         createdAt: true,
         actionType: true,
+        metadata: true,
         user: { select: { fullName: true } },
       },
     }),
@@ -111,13 +114,17 @@ export async function getActivityDashboardAction(): Promise<ActivityPayload> {
 
   const activeNow = rows.filter((u) => u.status === "ACTIVE").length;
 
-  const logs: ActivityLogRow[] = recentLogs.map((log) => ({
-    id: log.id,
-    timeLabel: formatActivityClockHe(log.createdAt),
-    userName: log.user?.fullName ?? "—",
-    actionLabel: activityActionLabelHe(log.actionType),
-    createdAt: log.createdAt.toISOString(),
-  }));
+  const logs: ActivityLogRow[] = recentLogs.map((log) => {
+    const detail = invoiceCancelActivityDetail(log.metadata);
+    const actionLabel = activityActionLabelHe(log.actionType);
+    return {
+      id: log.id,
+      timeLabel: formatActivityClockHe(log.createdAt),
+      userName: log.user?.fullName ?? "—",
+      actionLabel: detail ? `${actionLabel} · ${detail}` : actionLabel,
+      createdAt: log.createdAt.toISOString(),
+    };
+  });
 
   return {
     users: rows,
