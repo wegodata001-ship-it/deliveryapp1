@@ -8,7 +8,6 @@ import { invalidateFlowWeekLoadCache } from "@/lib/flow-control/flow-week-load-c
 import { countryScopeErrorMessage, requireExplicitCountryScope } from "@/lib/country-data-scope";
 import type { WorkCountryCode } from "@/lib/work-country";
 import { getAhWeekRange } from "@/lib/weeks/ah-week";
-import { parseAhWeekNumber, toAhWeekCode, goToPrevWeekNumber } from "@/lib/weeks/ah-week-nav";
 import type { CashWorkspaceDraft } from "@/lib/flow-control/cash-workspace-engine";
 import { loadSimpleWeekFacts } from "@/lib/flow-control/simple-cash-flow-load";
 import { prisma } from "@/lib/prisma";
@@ -42,14 +41,20 @@ async function loadWeekFactsForSave(week: string, workCountry: string) {
   return loaded.facts[0] ?? { week, intake: {}, expenses, fx: [], turkey: [] };
 }
 
+export async function loadCashWorkspaceRangeAction(
+  fromWeek: string,
+  toWeek: string,
+  workCountry?: WorkCountryCode | string | null,
+) {
+  return loadSimpleCashFlowRangeAction(fromWeek.trim(), toWeek.trim(), workCountry);
+}
+
 export async function loadCashWorkspacePairAction(
   week: string,
   workCountry?: WorkCountryCode | string | null,
 ) {
   const current = week.trim();
-  const number = parseAhWeekNumber(current);
-  const previous = number != null && number > 1 ? toAhWeekCode(goToPrevWeekNumber(number)) : current;
-  return loadSimpleCashFlowRangeAction(previous, current, workCountry);
+  return loadCashWorkspaceRangeAction(current, current, workCountry);
 }
 
 export async function saveCashWorkspaceAction(input: {

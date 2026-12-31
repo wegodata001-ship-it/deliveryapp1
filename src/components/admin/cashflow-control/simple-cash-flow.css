@@ -1431,13 +1431,14 @@
 }
 
 .scf-work--excel {
-  width: min(1180px, 100%);
+  width: min(1120px, 100%);
 }
 
 .scf-ws-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
+  align-items: start;
 }
 
 .scf-ws-week h3,
@@ -1449,20 +1450,20 @@
   border: 1px solid #e1e6ec;
   border-radius: 8px;
   padding: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 0;
 }
 
 .scf-ws-cards {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 4px;
+  margin-bottom: 6px;
 }
 
 .scf-ws-card {
   border: 1px solid #e1e6ec;
   border-radius: 6px;
-  padding: 6px 8px;
+  padding: 4px 6px;
   background: #f8fafc;
 }
 
@@ -1485,22 +1486,25 @@
 
 .scf-ws-row {
   display: grid;
-  grid-template-columns: 1fr 120px auto;
+  grid-template-columns: minmax(0, 1fr) 7.25rem;
   gap: 6px;
   align-items: center;
-  margin: 0 0 4px;
-  font-size: 13px;
+  margin: 0 0 3px;
+  font-size: 12px;
 }
 
-.scf-ws-row--auto strong {
+.scf-ws-row--auto strong,
+.scf-ws-fx strong {
   text-align: left;
+  font-variant-numeric: tabular-nums;
 }
 
 .scf-ws-row--manual input {
   width: 100%;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
-  padding: 4px 6px;
+  padding: 3px 6px;
+  text-align: left;
 }
 
 .scf-ws-fx {
@@ -1508,7 +1512,7 @@
   background: #fff;
   border: 1px solid #e1e6ec;
   border-radius: 6px;
-  padding: 4px 6px;
+  padding: 3px 6px;
   cursor: pointer;
 }
 

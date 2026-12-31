@@ -36,7 +36,7 @@ import {
 import { cancelSimpleWorkAction, saveSimpleWorkAction } from "@/app/admin/cash-flow/work-screen-action";
 import {
   cancelCashWorkspaceAction,
-  loadCashWorkspacePairAction,
+  loadCashWorkspaceRangeAction,
   saveCashWorkspaceAction,
 } from "@/app/admin/cash-flow/cash-workspace-action";
 import {
@@ -141,8 +141,8 @@ export function CashflowControlScreen({
   const [fxRate, setFxRate] = useState("");
   const [fxDate, setFxDate] = useState("");
   const [workPair, setWorkPair] = useState<SimpleCashFlowSnapshot[]>([]);
+  const [workRange, setWorkRange] = useState<SimpleCashFlowRange | null>(null);
   const [workspaceForm, setWorkspaceForm] = useState<WorkspaceForm>(EMPTY_WORKSPACE_FORM);
-  const [previousWorkspaceForm, setPreviousWorkspaceForm] = useState<WorkspaceForm>(EMPTY_WORKSPACE_FORM);
   const [workspaceBaseline, setWorkspaceBaseline] = useState("");
   const saveGate = useRef(false);
   const preserveFromUsd = useRef<{ ps?: string; il?: string } | null>(null);
@@ -158,6 +158,8 @@ export function CashflowControlScreen({
   useEffect(() => {
     setRange(null);
     setWorkWeek(null);
+    setWorkRange(null);
+    setWorkPair([]);
     setWorkPs(EMPTY_FORM);
     setWorkIl(EMPTY_FORM);
     setWorkBaseline("");
@@ -330,9 +332,10 @@ export function CashflowControlScreen({
     window.setTimeout(apply, 60);
   }
 
-  function openWork(week: string) {
+  function openWorkRange(from: string, to: string) {
     rememberPlace();
     setPickOpen(false);
+    const week = from === to ? from : to;
     const row = range?.weeks.find((item) => item.week === week);
     const ps = row ? proposePsBankTransfer(formFromDraft(row.work.ps, "PS"), row) : EMPTY_FORM;
     const il = row ? formFromDraft(row.work.il, "IL") : EMPTY_FORM;
@@ -350,53 +353,59 @@ export function CashflowControlScreen({
     setPsFxEdited(false);
     setIlFxEdited(false);
     setMessage("");
+    if (range && range.from === from && range.to === to) {
+      setWorkRange(range);
+      setWorkPair(range.weeks);
+      const current = range.weeks.find((item) => item.week === from) ?? range.weeks[0] ?? null;
+      if (from === to && current) {
+        const next = formFromWorkspace(current);
+        setWorkspaceForm(next);
+        setWorkspaceBaseline(workspaceFormKey(next));
+      } else {
+        setWorkspaceForm(EMPTY_WORKSPACE_FORM);
+        setWorkspaceBaseline(workspaceFormKey(EMPTY_WORKSPACE_FORM));
+      }
+    }
     if (!workCountry) return;
-    void loadCashWorkspacePairAction(week, workCountry).then((loaded) => {
+    void loadCashWorkspaceRangeAction(from, to, workCountry).then((loaded) => {
       if (!loaded.ok) {
         setWorkSaveError(loaded.error);
         return;
       }
-      const current = loaded.data.weeks.find((item) => item.week === week) ?? row ?? null;
-      const previous = loaded.data.weeks.find((item) => item.week !== week) ?? null;
+      setWorkRange(loaded.data);
       setWorkPair(loaded.data.weeks);
-      if (current) {
+      const current = loaded.data.weeks.find((item) => item.week === from) ?? loaded.data.weeks[0] ?? null;
+      if (from === to && current) {
         const next = formFromWorkspace(current);
         setWorkspaceForm(next);
-        setWorkspaceBaseline(`${workspaceFormKey(next)}|${previous ? workspaceFormKey(formFromWorkspace(previous)) : ""}`);
+        setWorkspaceBaseline(workspaceFormKey(next));
+      } else {
+        setWorkspaceForm(EMPTY_WORKSPACE_FORM);
+        setWorkspaceBaseline(workspaceFormKey(EMPTY_WORKSPACE_FORM));
       }
-      if (previous) setPreviousWorkspaceForm(formFromWorkspace(previous));
-      else setPreviousWorkspaceForm(EMPTY_WORKSPACE_FORM);
     });
   }
 
+  function openWork(week: string) {
+    openWorkRange(week, week);
+  }
+
   function openWorkFromBar() {
-    if (singleWeek) {
-      openWork(fromWeek);
-      return;
-    }
-    const active = parseAhWeekNumber(ACTIVE_WORK_WEEK_CODE);
-    const from = parseAhWeekNumber(fromWeek);
-    const to = parseAhWeekNumber(toWeek);
-    if (active != null && from != null && to != null && active >= from && active <= to) {
-      openWork(ACTIVE_WORK_WEEK_CODE);
-      return;
-    }
-    setPickedWeek(toWeek);
-    setPickOpen(true);
+    openWorkRange(fromWeek, toWeek);
   }
 
   function closeWork() {
     if (workSaving || saving) return;
     if (
       (formKey(workPs, workIl) !== workBaseline ||
-        `${workspaceFormKey(workspaceForm)}|${workspaceFormKey(previousWorkspaceForm)}` !== workspaceBaseline) &&
+        workspaceFormKey(workspaceForm) !== workspaceBaseline) &&
       !window.confirm("יש שינויים שלא נשמרו. לסגור בלי שמירה?")
     )
       return;
     setWorkWeek(null);
     setWorkPair([]);
+    setWorkRange(null);
     setWorkspaceForm(EMPTY_WORKSPACE_FORM);
-    setPreviousWorkspaceForm(EMPTY_WORKSPACE_FORM);
     setWorkPs(EMPTY_FORM);
     setWorkIl(EMPTY_FORM);
     setWorkConfirm(false);
@@ -413,6 +422,11 @@ export function CashflowControlScreen({
 
   async function saveWork() {
     if (!workWeek || workSaving || saving || saveGate.current) return;
+    if (workRange && workRange.from !== workRange.to) {
+      setWorkSaveError("עריכת תנועה ידנית נשמרת בשבוע שאליו היא שייכת. בחרו שבוע אחד כדי לשמור.");
+      setWorkSaveOk("");
+      return;
+    }
     const row = workPair.find((item) => item.week === workWeek) ?? range?.weeks.find((item) => item.week === workWeek);
     if (!row) {
       setWorkSaveError("לא ניתן לטעון את נתוני השבוע. רעננו את המסך ונסו שוב.");
@@ -438,22 +452,6 @@ export function CashflowControlScreen({
     setWorkSaveError("");
     setWorkSaveOk("");
     try {
-      const previous = workPair.find((item) => item.week !== workWeek) ?? null;
-      if (previous && workspaceFormKey(previousWorkspaceForm) !== workspaceFormKey(formFromWorkspace(previous))) {
-        const previousSaved = await saveCashWorkspaceAction({
-          week: previous.week,
-          expectedRevision: previous.revision,
-          draft: draftFromWorkspaceForm(previousWorkspaceForm),
-          workCountry,
-        });
-        if (!previousSaved.ok) {
-          const error = previousSaved.error || "שמירת השבוע הקודם נכשלה";
-          setWorkSaveError(error);
-          setMessage(error);
-          setMessageError(true);
-          return;
-        }
-      }
       const saved = await saveCashWorkspaceAction({
         week: row.week,
         expectedRevision: row.revision,
@@ -474,10 +472,13 @@ export function CashflowControlScreen({
       setWorkSaveError("");
       setWorkConfirm(false);
       workSaveRequestId.current = "";
-      setWorkspaceBaseline(`${workspaceFormKey(workspaceForm)}|${workspaceFormKey(previousWorkspaceForm)}`);
+      setWorkspaceBaseline(workspaceFormKey(workspaceForm));
       setReloadToken((n) => n + 1);
-      const pair = await loadCashWorkspacePairAction(row.week, workCountry);
-      if (pair.ok) setWorkPair(pair.data.weeks);
+      const pair = await loadCashWorkspaceRangeAction(row.week, row.week, workCountry);
+      if (pair.ok) {
+        setWorkRange(pair.data);
+        setWorkPair(pair.data.weeks);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "השמירה נכשלה";
       setWorkSaveError(message);
@@ -522,8 +523,7 @@ export function CashflowControlScreen({
       setWorkIl(EMPTY_FORM);
       setWorkBaseline(formKey(EMPTY_FORM, EMPTY_FORM));
       setWorkspaceForm(EMPTY_WORKSPACE_FORM);
-      setPreviousWorkspaceForm(EMPTY_WORKSPACE_FORM);
-      setWorkspaceBaseline(`${workspaceFormKey(EMPTY_WORKSPACE_FORM)}|${workspaceFormKey(EMPTY_WORKSPACE_FORM)}`);
+      setWorkspaceBaseline(workspaceFormKey(EMPTY_WORKSPACE_FORM));
       setWorkCancel(false);
       setMessage("פעולות השבוע בוטלו");
       setMessageError(false);
@@ -1115,9 +1115,11 @@ export function CashflowControlScreen({
               setFxBuy(null);
               setFxIls("");
               setFxRate("");
-              if (workWeek && workCountry) {
-                void loadCashWorkspacePairAction(workWeek, workCountry).then((pair) => {
-                  if (pair.ok) setWorkPair(pair.data.weeks);
+              if (workRange && workCountry) {
+                void loadCashWorkspaceRangeAction(workRange.from, workRange.to, workCountry).then((pair) => {
+                  if (!pair.ok) return;
+                  setWorkRange(pair.data);
+                  setWorkPair(pair.data.weeks);
                 });
               }
             });
@@ -1156,19 +1158,16 @@ export function CashflowControlScreen({
           </form>
         </div>
       ) : null}
-      {workWeek && (workPair.find((item) => item.week === workWeek) || range?.weeks.find((item) => item.week === workWeek)) ? (
+      {workRange ? (
         <CashflowWorkspaceDialog
-          current={(workPair.find((item) => item.week === workWeek) ?? range?.weeks.find((item) => item.week === workWeek))!}
-          previous={workPair.find((item) => item.week !== workWeek) ?? null}
+          range={workRange}
           form={workspaceForm}
-          previousForm={previousWorkspaceForm}
           saving={saving != null || workSaving}
           saveError={workSaveError}
           saveOk={workSaveOk}
           confirm={workConfirm}
           cancelConfirm={workCancel}
           onChange={setWorkspaceForm}
-          onPreviousChange={setPreviousWorkspaceForm}
           onClose={closeWork}
           onSave={() => void saveWork()}
           onCancel={() => void cancelWork()}

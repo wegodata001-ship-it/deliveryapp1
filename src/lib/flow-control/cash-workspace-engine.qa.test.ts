@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildCashWorkspaceWeek,
+  cashWorkspaceFromWeeks,
   previewCashWorkspaceWeek,
   purchasedUsdFromRate,
 } from "@/lib/flow-control/cash-workspace-engine";
+import { chainCashFlowWeeks } from "@/lib/flow-control/cash-flow-formulas";
 import {
   emptyBooks,
   projectWeek,
@@ -329,5 +331,24 @@ describe("cash workspace financial engine", () => {
     assert.equal(preview.workspace.ps.cashUsd, 2);
     assert.equal(preview.calc.closing.PS_USD, preview.workspace.ps.cashUsd);
     assert.equal(preview.workspace.ps.availableUsd, preview.calc.availableUsd.PS);
+  });
+
+  it("shows one range view from the first opening, summed movements, and last closing", () => {
+    const weeks = chainCashFlowWeeks([
+      week({ week: "AH-150", intake: { CASH_USD: 40, CASH_ILS: 10 } }),
+      week({
+        week: "AH-151",
+        intake: { CASH_USD: 15, BANK_TRANSFER_USD: 8 },
+        expenses: [sent("151-usd", "USD", 5)],
+      }),
+    ]);
+    const view = cashWorkspaceFromWeeks(weeks);
+    assert.equal(view.ps.openingIlUsd, weeks[0]?.opening.ilCashUsd);
+    assert.equal(view.ps.cashIlUsd, weeks[1]?.closing.IL_CASH_USD);
+    assert.equal(view.ps.receivedUsd, 55);
+    assert.equal(view.ps.sentUsd, 5);
+    assert.equal(view.il.transferUsd, 8);
+    assert.notEqual(view.ps.cashIlUsd, (weeks[0]?.closing.IL_CASH_USD ?? 0) + (weeks[1]?.closing.IL_CASH_USD ?? 0));
+    assert.equal(view.il.availableUsd, weeks[0]!.opening.ilBankUsd + 8);
   });
 });

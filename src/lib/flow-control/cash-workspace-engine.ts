@@ -6,7 +6,9 @@
 import {
   booksFromClosing,
   booksFromOpening,
+  computeCashFlowRange,
   computeCashFlowWeek,
+  type CashFlowRangeResult,
   type CashFlowResult,
 } from "@/lib/flow-control/cash-flow-formulas";
 import {
@@ -225,6 +227,20 @@ export function factsWithWorkspaceDraft(facts: WeekFacts, draft: CashWorkspaceDr
     expenses: replaceWorkspaceExpenses(facts, draft),
     turkey: replaceWorkspaceTurkey(facts, draft),
   };
+}
+
+export function cashWorkspaceFromRange(range: CashFlowRangeResult): CashWorkspaceWeek {
+  return cashWorkspaceFromCalc({
+    week: range.from === range.to ? range.from : `${range.from}–${range.to}`,
+    opening: range.opening,
+    movements: range.movements,
+    closing: range.closing,
+    availableUsd: range.availableUsd,
+  });
+}
+
+export function cashWorkspaceFromWeeks(weeks: CashFlowResult[]): CashWorkspaceWeek {
+  return cashWorkspaceFromRange(computeCashFlowRange(weeks));
 }
 
 export function cashWorkspaceFromCalc(calc: CashFlowResult): CashWorkspaceWeek {
