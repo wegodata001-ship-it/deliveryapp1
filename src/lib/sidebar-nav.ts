@@ -1,4 +1,5 @@
 import type { AdminWindowPayload } from "@/lib/admin-windows";
+import { BACKUP_MANAGEMENT_ENABLED } from "@/lib/backup/feature";
 
 export type NavIconId =
   | "home"
@@ -284,6 +285,7 @@ export function navGroupIdForPathname(pathname: string): string | null {
 }
 
 export function navItemVisible(item: NavItemDef, isAdmin: boolean, permissionKeys: string[]): boolean {
+  if (item.href === "/admin/system/backups" && !BACKUP_MANAGEMENT_ENABLED) return false;
   if (item.adminOnly && !isAdmin) return false;
   if (isAdmin) return true;
   if (!item.anyOf?.length) return true;

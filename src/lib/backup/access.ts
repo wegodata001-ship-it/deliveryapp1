@@ -2,9 +2,11 @@ import "server-only";
 
 import bcrypt from "bcryptjs";
 import { isAdminUser, type AppUser } from "@/lib/admin-auth";
+import { BACKUP_MANAGEMENT_ENABLED } from "@/lib/backup/feature";
 import { prisma } from "@/lib/prisma";
 
 export function canManageBackups(user: Pick<AppUser, "role" | "email">): boolean {
+  if (!BACKUP_MANAGEMENT_ENABLED) return false;
   if (!isAdminUser(user)) return false;
   const superEmail = process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase();
   if (!superEmail) return true;

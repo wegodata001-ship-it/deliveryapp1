@@ -1,12 +1,16 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/admin-auth";
 import { canManageBackups } from "@/lib/backup/access";
+import { BACKUP_MANAGEMENT_ENABLED } from "@/lib/backup/feature";
 import { consumeBackupDownloadToken } from "@/lib/backup/download-token";
 import { buildBackupZip, recordBackupHistory } from "@/lib/backup/service";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
+  if (!BACKUP_MANAGEMENT_ENABLED) {
+    return NextResponse.json({ error: "מסך הגיבויים כבוי" }, { status: 404 });
+  }
   const me = await getCurrentUser();
   if (!me || !canManageBackups(me)) {
     return NextResponse.json({ error: "אין הרשאה" }, { status: 403 });

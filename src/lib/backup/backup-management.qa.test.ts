@@ -9,7 +9,9 @@ import { readLogicalCatalog } from "@/lib/backup/store";
 import { decryptBackupBytes, encryptBackupBytes, generateBackupPassword } from "@/lib/backup/crypto";
 import { assertZipOpens, createZip, readZip } from "@/lib/backup/zip";
 import { canManageBackups, isAuthorizedBackupRecipient } from "@/lib/backup/access";
+import { BACKUP_MANAGEMENT_ENABLED } from "@/lib/backup/feature";
 import { unavailableBackupCatalog } from "@/lib/backup/service";
+import { navItemVisible } from "@/lib/sidebar-nav";
 
 describe("backup management", () => {
   it("names the ZIP by the selected backup date", () => {
@@ -60,10 +62,23 @@ describe("backup management", () => {
     assert.equal(readZip(plain)[0]?.name, "backup-info.json");
   });
 
+  it("keeps backup management hidden from the system for now", () => {
+    assert.equal(BACKUP_MANAGEMENT_ENABLED, false);
+    assert.equal(canManageBackups({ role: "ADMIN", email: "owner@wego.test" }), false);
+    assert.equal(
+      navItemVisible(
+        { href: "/admin/system/backups", label: "גיבויים ושחזור נתונים", icon: "settings", adminOnly: true },
+        true,
+        [],
+      ),
+      false,
+    );
+  });
+
   it("allows only Super Admin backup access", () => {
     const previous = process.env.SUPER_ADMIN_EMAIL;
     process.env.SUPER_ADMIN_EMAIL = "owner@wego.test";
-    assert.equal(canManageBackups({ role: "ADMIN", email: "owner@wego.test" }), true);
+    assert.equal(canManageBackups({ role: "ADMIN", email: "owner@wego.test" }), false);
     assert.equal(canManageBackups({ role: "ADMIN", email: "other@wego.test" }), false);
     assert.equal(canManageBackups({ role: "EMPLOYEE", email: "owner@wego.test" }), false);
     process.env.SUPER_ADMIN_EMAIL = previous;

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { requireAuth } from "@/lib/admin-auth";
 import { canManageBackups } from "@/lib/backup/access";
+import { BACKUP_MANAGEMENT_ENABLED } from "@/lib/backup/feature";
 import { loadBackupCatalog, loadBackupHistory, unavailableBackupCatalog } from "@/lib/backup/service";
 import { BackupManagementClient } from "@/components/admin/BackupManagementClient";
 
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 export default async function BackupManagementPage() {
   const me = await requireAuth();
-  if (!canManageBackups(me)) redirect("/admin");
+  if (!BACKUP_MANAGEMENT_ENABLED || !canManageBackups(me)) redirect("/admin");
 
   try {
     const [catalog, history] = await Promise.all([loadBackupCatalog(), loadBackupHistory()]);
