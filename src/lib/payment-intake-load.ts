@@ -28,6 +28,10 @@ import { computeOrderCommissionBreakdown } from "@/lib/order-commission-ssot";
 import { isLegacyCommissionOrderMutationFee } from "@/lib/customer-commission-balance-shared";
 import { recordWeekOnOrBeforeSelected } from "@/lib/ah-week-slice";
 import { paymentIntakeWeekFinancialScope, toCustomerBalanceCalcScope } from "@/lib/customer-financial-scope";
+import {
+  convertIlsBreakdownNativeToUsd,
+  ilsBreakdownNativeIncludesVat,
+} from "@/lib/payment-intent-vat";
 
 export type PaymentIntakeCustomerPayload = {
   id: string;
@@ -350,13 +354,22 @@ function mapOrderToIntakeRow(
       }
     }
 
+    const ilsNativeIncludesVat = ilsBreakdownNativeIncludesVat({
+      rows: plannedEntries.map((e) => ({ method: e.method, currency: e.currency, native: e.planned })),
+      rate: rateN,
+      orderUsd: totalN,
+    });
     breakdown = plannedEntries.map((e) => {
-      const asUsd =
-        e.currency === "ILS" && rateN > 0 ? round2(e.planned / rateN) : e.planned;
-      const paidAsUsd =
-        e.currency === "ILS" && rateN > 0 ? round2(e.paid / rateN) : e.paid;
-      const remAsUsd =
-        e.currency === "ILS" && rateN > 0 ? round2(e.remaining / rateN) : e.remaining;
+      const ilsToUsd = (native: number) =>
+        convertIlsBreakdownNativeToUsd({
+          native,
+          rate: rateN,
+          method: e.method,
+          nativeIncludesVat: ilsNativeIncludesVat,
+        });
+      const asUsd = e.currency === "ILS" && rateN > 0 ? round2(ilsToUsd(e.planned)) : e.planned;
+      const paidAsUsd = e.currency === "ILS" && rateN > 0 ? round2(ilsToUsd(e.paid)) : e.paid;
+      const remAsUsd = e.currency === "ILS" && rateN > 0 ? round2(ilsToUsd(e.remaining)) : e.remaining;
       return {
         method: e.method,
         label: PAYMENT_METHOD_LABELS[e.method] ?? e.method,
@@ -373,7 +386,15 @@ function mapOrderToIntakeRow(
     hasMethodDeviation = computeOrderMethodDeviation(
       plannedEntries.map((e) => ({
         method: e.method,
-        usd: e.currency === "ILS" && rateN > 0 ? e.planned / rateN : e.planned,
+        usd:
+          e.currency === "ILS" && rateN > 0
+            ? convertIlsBreakdownNativeToUsd({
+                native: e.planned,
+                rate: rateN,
+                method: e.method,
+                nativeIncludesVat: ilsNativeIncludesVat,
+              })
+            : e.planned,
       })),
       actualMethods.map((a) => ({ method: a.method, usd: a.usd })),
     ).hasDeviation;

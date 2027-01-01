@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   calculatePaymentIntentDeduction,
   extractIncludedVatIls,
+  ilsBreakdownNativeIncludesVat,
 } from "@/lib/payment-intent-vat";
 
 describe("extractIncludedVatIls", () => {
@@ -94,5 +95,29 @@ describe("calculatePaymentIntentDeduction", () => {
     assert.equal(row.vatIls, 180);
     assert.equal(row.netNative, 1000);
     assert.equal(row.amountUsd, 277.78);
+  });
+});
+
+describe("ilsBreakdownNativeIncludesVat", () => {
+  it("treats credit 3500 at 3.5 as net against a $1000 order", () => {
+    assert.equal(
+      ilsBreakdownNativeIncludesVat({
+        rows: [{ method: "CREDIT", currency: "ILS", native: 3500 }],
+        rate: 3.5,
+        orderUsd: 1000,
+      }),
+      false,
+    );
+  });
+
+  it("treats credit 4130 at 3.5 as including VAT against a $1000 order", () => {
+    assert.equal(
+      ilsBreakdownNativeIncludesVat({
+        rows: [{ method: "CREDIT", currency: "ILS", native: 4130 }],
+        rate: 3.5,
+        orderUsd: 1000,
+      }),
+      true,
+    );
   });
 });

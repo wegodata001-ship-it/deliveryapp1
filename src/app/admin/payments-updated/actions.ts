@@ -11,7 +11,6 @@ import {
 import {
   completeFullyPaidOrdersForCustomer,
   completeFullyPaidOrdersInTx,
-  reopenCompletedOrdersIfDebtRemains,
 } from "@/lib/order-auto-completion";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
@@ -122,6 +121,7 @@ import {
   methodBalanceFromBreakdownRow,
   type DualCurrencyMatchingResult,
   type EnteredBucketAmount,
+  type VatModeByBucket,
 } from "@/lib/payment-method-matching-engine";
 import {
   canTreatMethodViolationsAsPureSurplus,
@@ -721,6 +721,13 @@ export async function savePaymentUpdatedAction(
     { bucket: "CHECK", label: PAYMENT_BUCKET_LABELS.CHECK, currency: "ILS", entered: methodKpis.checks.enteredIls },
     { bucket: "OTHER", label: PAYMENT_BUCKET_LABELS.OTHER, currency: "ILS", entered: methodKpis.other.enteredIls },
   ];
+  const vatModeByBucket: VatModeByBucket = {};
+  for (const raw of form.payments ?? []) {
+    const line = normalizePaymentLine(raw);
+    if (!(typeof line.ilsAmount === "number" && line.ilsAmount > 0)) continue;
+    const bucket = paymentMethodBucketKey(line.ilsPaymentMethod ?? line.paymentMethod);
+    vatModeByBucket[bucket] = effectiveVatModeForLine(line);
+  }
   /** לגשרים ישנים (validatePaymentMethods) — USD בלבד + המרת ILS לצורך אכיפה זמנית */
   const enteredMethodsUsdCompat: EnteredBucketUsd[] = [
     { bucket: "CASH", label: PAYMENT_BUCKET_LABELS.CASH, enteredUsd: methodKpis.cash.totalUsd },
@@ -1063,6 +1070,9 @@ export async function savePaymentUpdatedAction(
             return [o.id, r > 0 ? r : rateN] as const;
           }),
         );
+        const orderUsdByOrderId = new Map(
+          candidateOrders.map((o) => [o.id, Number(o.totalAmountUsd) || 0] as const),
+        );
         let balances = dbLines.map((line) =>
           methodBalanceFromBreakdownRow({
             breakdownId: line.id,
@@ -1196,6 +1206,8 @@ export async function savePaymentUpdatedAction(
           enteredByBucket: enteredMethods,
           orderIdsOldestFirst,
           rateByOrderId: orderRate,
+          vatModeByBucket,
+          orderUsdByOrderId,
           // אין העברת חוב בין אמצעים בזמן קליטה
           debtTransfers: null,
         });
@@ -1641,11 +1653,6 @@ export async function savePaymentUpdatedAction(
             amount: new Prisma.Decimal(line.amount).toDecimalPlaces(4, 4),
             currency: line.currency,
           }));
-          const lockedOrder = await tx.order.findFirst({
-            where: { id: affected.orderId, isCompleted: true },
-            select: { id: true },
-          });
-          if (lockedOrder) throw new Error(ORDER_OPERATION_COMPLETED_READONLY_ERROR);
           await tx.order.update({
             where: { id: affected.orderId },
             data: { paymentMethod: paymentMethodForBreakdown(affected.afterBreakdown) || null },

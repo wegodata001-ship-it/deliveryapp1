@@ -279,7 +279,7 @@ describe("automatic order completion isolated DB", () => {
     );
   });
 
-  it("payment cancellation reopens a completed order when debt returns", async (t) => {
+  it("payment cancellation keeps a completed order completed when debt returns", async (t) => {
     if (!isolatedDb()) {
       t.skip("isolated DATABASE_URL required");
       return;
@@ -311,10 +311,15 @@ describe("automatic order completion isolated DB", () => {
     }
     const after = await prisma.order.findUnique({
       where: { id: order.id },
-      select: { isCompleted: true },
+      select: { isCompleted: true, status: true },
     });
-    assert.equal(after?.isCompleted, false);
+    assert.equal(after?.isCompleted, true);
+    assert.equal(after?.status, OS.COMPLETED);
     const reopened = await reopenCompletedOrdersIfDebtRemains([order.id]);
     assert.equal(reopened, 0);
+    assert.equal(
+      orderEditDeniedReason({ id: "admin", role: "ADMIN" }, after!),
+      ORDER_OPERATION_COMPLETED_READONLY_ERROR,
+    );
   });
 });

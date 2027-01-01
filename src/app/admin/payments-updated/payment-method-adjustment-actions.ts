@@ -4,7 +4,6 @@ import { randomUUID } from "crypto";
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { requireAuth, userHasAnyPermission } from "@/lib/admin-auth";
-import { assertOrdersNotOperationCompleted } from "@/lib/order-completion";
 import { writeOrderBreakdownInTx } from "@/lib/order-breakdown-write";
 import {
   buildPaymentMethodAdjustmentBootstrap,
@@ -331,7 +330,6 @@ export async function applyPaymentIntentPlanAction(params: {
   if (plan.orderChanges.length === 0) {
     return { ok: true, adjustmentId: "", affectedOrders: 0 };
   }
-  await assertOrdersNotOperationCompleted(plan.orderChanges.map((row) => row.orderId));
 
   const adjustmentId = randomUUID();
   const createdAtIso = new Date().toISOString();
@@ -470,7 +468,6 @@ export async function applyPaymentMethodAutoAdjustmentAction(params: {
   if (!loaded.ok) return { ok: false, error: loaded.error };
   const weekCode = resolvePaymentAutoAdjustWeek(params.weekCode);
   if (!weekCode) return { ok: false, error: "יש לבחור שבוע קליטה לפני ההתאמה האוטומטית" };
-  await assertOrdersNotOperationCompleted(loaded.preview.affectedOrders.map((row) => row.orderId));
   const adjustmentId = randomUUID();
   const createdAtIso = new Date().toISOString();
 

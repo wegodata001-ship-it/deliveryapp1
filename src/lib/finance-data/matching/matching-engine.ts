@@ -14,6 +14,11 @@ import {
   type PaymentBucketKey,
 } from "./payment-buckets";
 import { FINANCE_EPS, roundMoney2 } from "@/lib/finance-data/types/money";
+import {
+  convertIlsBreakdownNativeToUsd,
+  ilsBreakdownNativeIncludesVat,
+} from "@/lib/payment-intent-vat";
+import type { PaymentLineVatMode } from "@/lib/payment-updated";
 
 export const MATCHING_EPS = FINANCE_EPS;
 
@@ -54,6 +59,8 @@ export type MatchingEngineInput = {
   debtTransfers?: DebtTransferInput[] | null;
   currency?: MatchingCurrency;
   rateByOrderId?: Map<string, number>;
+  vatModeByBucket?: VatModeByBucket;
+  orderUsdByOrderId?: Map<string, number>;
   eps?: number;
 };
 
@@ -63,7 +70,10 @@ export type MethodApplyLine = {
   method: string;
   currency: MatchingCurrency;
   amount: number;
+  debtCurrency?: MatchingCurrency;
 };
+
+export type VatModeByBucket = Partial<Record<PaymentBucketKey, PaymentLineVatMode>>;
 
 export type MatchingEngineResult = {
   balances: MethodBalanceRow[];
@@ -238,6 +248,7 @@ function applyIlsPaymentMatching(input: MatchingEngineInput): MatchingEngineResu
               method: row.method,
               currency: "ILS",
               amount: takeIls,
+              debtCurrency: "USD",
             });
             amountByOrderId.set(orderId, roundMoney2((amountByOrderId.get(orderId) ?? 0) + takeIls));
             leftIls = roundMoney2(leftIls - takeIls);
@@ -264,6 +275,7 @@ function applyIlsPaymentMatching(input: MatchingEngineInput): MatchingEngineResu
         method: row.method,
         currency: "ILS",
         amount: takeIls,
+        debtCurrency: "ILS",
       });
       amountByOrderId.set(orderId, roundMoney2((amountByOrderId.get(orderId) ?? 0) + takeIls));
       leftIls = roundMoney2(leftIls - takeIls);
@@ -380,6 +392,8 @@ export function applyDualCurrencyMatching(params: {
   orderIdsOldestFirst: string[];
   debtTransfers?: DebtTransferInput[] | null;
   rateByOrderId?: Map<string, number>;
+  vatModeByBucket?: VatModeByBucket;
+  orderUsdByOrderId?: Map<string, number>;
   eps?: number;
 }): DualCurrencyMatchingResult {
   const usd = applyPaymentMethodMatching({
@@ -400,11 +414,29 @@ export function applyDualCurrencyMatching(params: {
   for (const [orderId, amt] of usd.amountByOrderId) {
     amountUsdByOrderId.set(orderId, roundMoney2(amt));
   }
-  for (const [orderId, amtIls] of ils.amountByOrderId) {
-    const rate = params.rateByOrderId?.get(orderId) ?? 0;
-    const asUsd = rate > 0 ? roundMoney2(amtIls / rate) : 0;
+  for (const line of ils.appliedLines) {
+    const rate = params.rateByOrderId?.get(line.orderId) ?? 0;
+    const orderUsd = params.orderUsdByOrderId?.get(line.orderId) ?? 0;
+    const nativeIncludesVat = ilsBreakdownNativeIncludesVat({
+      rows: params.balances
+        .filter((row) => row.orderId === line.orderId)
+        .map((row) => ({ method: row.method, currency: row.currency, native: row.planned })),
+      rate,
+      orderUsd,
+    });
+    const asUsd =
+      !(rate > 0) || !(line.amount > 0)
+        ? 0
+        : (line.debtCurrency ?? "USD") !== "ILS"
+          ? roundMoney2(line.amount / rate)
+          : convertIlsBreakdownNativeToUsd({
+              native: line.amount,
+              rate,
+              method: line.bucket,
+              nativeIncludesVat,
+            });
     if (asUsd <= MATCHING_EPS) continue;
-    amountUsdByOrderId.set(orderId, roundMoney2((amountUsdByOrderId.get(orderId) ?? 0) + asUsd));
+    amountUsdByOrderId.set(line.orderId, roundMoney2((amountUsdByOrderId.get(line.orderId) ?? 0) + asUsd));
   }
 
   return {

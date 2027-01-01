@@ -109,10 +109,10 @@ describe("automatic order completion after full payment", () => {
     );
   });
 
-  it("reopens completion when cancellation restores debt", () => {
+  it("keeps a completed order completed when cancellation restores debt", () => {
     assert.equal(
       shouldReopenCompletedOrderAfterDebtReturn({ isCompleted: true, remainingUsd: 40 }),
-      true,
+      false,
     );
     assert.equal(
       shouldReopenCompletedOrderAfterDebtReturn({ isCompleted: true, remainingUsd: 0 }),
@@ -127,6 +127,8 @@ describe("automatic order completion after full payment", () => {
     assert.equal(save.includes("completeFullyPaidOrdersInTx"), true);
     assert.equal(save.includes("completeFullyPaidOrdersForCustomer"), true);
     assert.equal(preview.includes("completeFullyPaidOrdersInTx"), false);
-    assert.equal(cancel.includes("reopenCompletedOrdersIfDebtRemains"), true);
+    assert.equal(cancel.includes("reopenCompletedOrdersIfDebtRemains"), false);
+    assert.equal(save.includes("where: { id: affected.orderId, isCompleted: true }"), false);
+    assert.equal(preview.includes("assertOrdersNotOperationCompleted"), false);
   });
 });

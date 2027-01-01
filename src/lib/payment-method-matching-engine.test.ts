@@ -412,4 +412,87 @@ describe("Matching Engine — קליטת ILS מול חוב USD", () => {
       50,
     );
   });
+
+  it("שורת אשראי ILS כולל מע״מ ממירה לדולר נטו לפי השער", () => {
+    const dual = applyDualCurrencyMatching({
+      balances: [
+        bal({
+          breakdownId: "cr",
+          orderId: "o1",
+          method: "CREDIT",
+          bucket: "CREDIT",
+          currency: "ILS",
+          planned: 4130,
+          paid: 0,
+          remaining: 4130,
+        }),
+      ],
+      enteredByBucket: [{ bucket: "CREDIT", label: "אשראי", currency: "ILS", entered: 4130 }],
+      orderIdsOldestFirst: ["o1"],
+      rateByOrderId: new Map([["o1", 3.5]]),
+      vatModeByBucket: { CREDIT: "INCLUDING_VAT" },
+      orderUsdByOrderId: new Map([["o1", 1000]]),
+    });
+    assert.equal(dual.amountUsdByOrderId.get("o1"), 1000);
+    assert.equal(dual.balances.find((b) => b.bucket === "CREDIT")!.remaining, 0);
+  });
+
+  it("שורת אשראי ILS נטו ממירה לדולר בלי ניכוי מע״מ כפול", () => {
+    const dual = applyDualCurrencyMatching({
+      balances: [
+        bal({
+          breakdownId: "cr",
+          orderId: "o1",
+          method: "CREDIT",
+          bucket: "CREDIT",
+          currency: "ILS",
+          planned: 3500,
+          paid: 0,
+          remaining: 3500,
+        }),
+      ],
+      enteredByBucket: [{ bucket: "CREDIT", label: "אשראי", currency: "ILS", entered: 3500 }],
+      orderIdsOldestFirst: ["o1"],
+      rateByOrderId: new Map([["o1", 3.5]]),
+      orderUsdByOrderId: new Map([["o1", 1000]]),
+    });
+    assert.equal(dual.amountUsdByOrderId.get("o1"), 1000);
+    assert.equal(dual.balances.find((b) => b.bucket === "CREDIT")!.remaining, 0);
+  });
+
+  it("פיצול מזומן דולר ואשראי שקל סוגר חוב 1000 בלי עודף", () => {
+    const dual = applyDualCurrencyMatching({
+      balances: [
+        bal({
+          breakdownId: "c",
+          orderId: "o1",
+          method: "CASH",
+          bucket: "CASH",
+          currency: "USD",
+          planned: 400,
+          paid: 0,
+          remaining: 400,
+        }),
+        bal({
+          breakdownId: "cr",
+          orderId: "o1",
+          method: "CREDIT",
+          bucket: "CREDIT",
+          currency: "ILS",
+          planned: 2478,
+          paid: 0,
+          remaining: 2478,
+        }),
+      ],
+      enteredByBucket: [
+        { bucket: "CASH", label: "מזומן", currency: "USD", entered: 400 },
+        { bucket: "CREDIT", label: "אשראי", currency: "ILS", entered: 2478 },
+      ],
+      orderIdsOldestFirst: ["o1"],
+      rateByOrderId: new Map([["o1", 3.5]]),
+      vatModeByBucket: { CREDIT: "INCLUDING_VAT" },
+      orderUsdByOrderId: new Map([["o1", 1000]]),
+    });
+    assert.equal(dual.amountUsdByOrderId.get("o1"), 1000);
+  });
 });

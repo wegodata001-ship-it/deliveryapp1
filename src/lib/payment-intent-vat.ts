@@ -105,3 +105,69 @@ export function calculatePaymentIntentDeduction(params: {
     amountUsd: Number.isFinite(rate) && rate > 0 ? roundMoney2(netIls / rate) : null,
   };
 }
+
+export type IlsBreakdownNativeRow = {
+  method: string;
+  currency: string;
+  native: number;
+};
+
+function ilsBreakdownRowUsd(params: {
+  row: IlsBreakdownNativeRow;
+  rate: number;
+  nativeIncludesVat: boolean;
+}): number {
+  const native = roundMoney2(Math.max(0, Number(params.row.native) || 0));
+  if (!(params.rate > 0) || native <= 0) return 0;
+  if (String(params.row.currency).toUpperCase() !== "ILS") return native;
+  return (
+    calculatePaymentIntentDeduction({
+      amountNative: native,
+      currency: "ILS",
+      exchangeRate: params.rate,
+      method: params.row.method,
+      vatMode: params.nativeIncludesVat ? "INCLUDING_VAT" : "EXEMPT",
+    }).amountUsd ?? 0
+  );
+}
+
+/** שורת ILS של העברה/אשראי/צ׳ק יכולה להישמר כנטו או כברוטו כולל מע״מ. בוחרים לפי סכום ההזמנה. */
+export function ilsBreakdownNativeIncludesVat(params: {
+  rows: IlsBreakdownNativeRow[];
+  rate: number;
+  orderUsd: number;
+}): boolean {
+  const rate = Number(params.rate);
+  const orderUsd = roundMoney2(Math.max(0, Number(params.orderUsd) || 0));
+  if (!(rate > 0) || !(orderUsd > 0) || params.rows.length === 0) return false;
+  const hasVatCapableIls = params.rows.some(
+    (row) =>
+      String(row.currency).toUpperCase() === "ILS" &&
+      paymentMethodAllowsVatMode(paymentMethodBucketKey(row.method)) &&
+      Number(row.native) > 0,
+  );
+  if (!hasVatCapableIls) return false;
+  const sum = (nativeIncludesVat: boolean) =>
+    roundMoney2(
+      params.rows.reduce(
+        (total, row) => total + ilsBreakdownRowUsd({ row, rate, nativeIncludesVat }),
+        0,
+      ),
+    );
+  const asNet = sum(false);
+  const asGross = sum(true);
+  return Math.abs(asGross - orderUsd) + 0.001 < Math.abs(asNet - orderUsd);
+}
+
+export function convertIlsBreakdownNativeToUsd(params: {
+  native: number;
+  rate: number;
+  method: string;
+  nativeIncludesVat: boolean;
+}): number {
+  return ilsBreakdownRowUsd({
+    row: { method: params.method, currency: "ILS", native: params.native },
+    rate: params.rate,
+    nativeIncludesVat: params.nativeIncludesVat,
+  });
+}

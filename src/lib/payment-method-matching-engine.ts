@@ -15,6 +15,11 @@ import {
   type PaymentBucketKey,
 } from "@/lib/payment-breakdown-shared";
 import { CASH_CONTROL_EPS } from "@/lib/cash-control-calculation";
+import {
+  convertIlsBreakdownNativeToUsd,
+  ilsBreakdownNativeIncludesVat,
+} from "@/lib/payment-intent-vat";
+import type { PaymentLineVatMode } from "@/lib/payment-updated";
 
 export const MATCHING_EPS = CASH_CONTROL_EPS;
 
@@ -63,6 +68,9 @@ export type MatchingEngineInput = {
   currency?: BreakdownCurrency;
   /** שער לפי הזמנה — נדרש לקליטת ILS מול חוב USD */
   rateByOrderId?: Map<string, number>;
+  vatModeByBucket?: VatModeByBucket;
+  /** סכום הזמנה ב-USD — מזהה אם יתרת ILS נשמרה כנטו או כולל מע״מ */
+  orderUsdByOrderId?: Map<string, number>;
   eps?: number;
 };
 
@@ -72,7 +80,11 @@ export type MethodApplyLine = {
   method: string;
   currency: BreakdownCurrency;
   amount: number;
+  /** חוב שנסגר: שורת USD יורדת בדולר; שורת ILS יורדת בשקלים מקוריים */
+  debtCurrency?: BreakdownCurrency;
 };
+
+export type VatModeByBucket = Partial<Record<PaymentBucketKey, PaymentLineVatMode>>;
 
 export type MatchingEngineResult = {
   balances: MethodBalanceRow[];
@@ -102,6 +114,40 @@ export type DualCurrencyMatchingResult = {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+function ilsAppliedUsd(params: {
+  amountIls: number;
+  rate: number;
+  bucket: PaymentBucketKey;
+  debtCurrency: BreakdownCurrency;
+  nativeIncludesVat?: boolean;
+}): number {
+  if (!(params.rate > 0) || !(params.amountIls > 0)) return 0;
+  if (params.debtCurrency !== "ILS") {
+    return round2(params.amountIls / params.rate);
+  }
+  return convertIlsBreakdownNativeToUsd({
+    native: params.amountIls,
+    rate: params.rate,
+    method: params.bucket,
+    nativeIncludesVat: params.nativeIncludesVat === true,
+  });
+}
+
+function orderIlsNativeIncludesVat(params: {
+  balances: MethodBalanceRow[];
+  orderId: string;
+  rate: number;
+  orderUsd: number;
+}): boolean {
+  return ilsBreakdownNativeIncludesVat({
+    rows: params.balances
+      .filter((row) => row.orderId === params.orderId)
+      .map((row) => ({ method: row.method, currency: row.currency, native: row.planned })),
+    rate: params.rate,
+    orderUsd: params.orderUsd,
+  });
 }
 
 export function deriveMethodStatus(paid: number, remaining: number): MethodBalanceStatus {
@@ -258,6 +304,7 @@ function applyIlsPaymentMatching(input: MatchingEngineInput): MatchingEngineResu
               method: row.method,
               currency: "ILS",
               amount: takeIls,
+              debtCurrency: "USD",
             });
             amountByOrderId.set(orderId, round2((amountByOrderId.get(orderId) ?? 0) + takeIls));
             leftIls = round2(leftIls - takeIls);
@@ -284,6 +331,7 @@ function applyIlsPaymentMatching(input: MatchingEngineInput): MatchingEngineResu
         method: row.method,
         currency: "ILS",
         amount: takeIls,
+        debtCurrency: "ILS",
       });
       amountByOrderId.set(orderId, round2((amountByOrderId.get(orderId) ?? 0) + takeIls));
       leftIls = round2(leftIls - takeIls);
@@ -402,6 +450,8 @@ export function applyDualCurrencyMatching(params: {
   orderIdsOldestFirst: string[];
   debtTransfers?: DebtTransferInput[] | null;
   rateByOrderId?: Map<string, number>;
+  vatModeByBucket?: VatModeByBucket;
+  orderUsdByOrderId?: Map<string, number>;
   eps?: number;
 }): DualCurrencyMatchingResult {
   const usd = applyPaymentMethodMatching({
@@ -422,11 +472,31 @@ export function applyDualCurrencyMatching(params: {
   for (const [orderId, amt] of usd.amountByOrderId) {
     amountUsdByOrderId.set(orderId, round2(amt));
   }
-  for (const [orderId, amtIls] of ils.amountByOrderId) {
+  const includesVatByOrderId = new Map<string, boolean>();
+  for (const orderId of params.orderIdsOldestFirst) {
     const rate = params.rateByOrderId?.get(orderId) ?? 0;
-    const asUsd = rate > 0 ? round2(amtIls / rate) : 0;
+    const orderUsd = params.orderUsdByOrderId?.get(orderId) ?? 0;
+    includesVatByOrderId.set(
+      orderId,
+      orderIlsNativeIncludesVat({
+        balances: params.balances,
+        orderId,
+        rate,
+        orderUsd,
+      }),
+    );
+  }
+  for (const line of ils.appliedLines) {
+    const rate = params.rateByOrderId?.get(line.orderId) ?? 0;
+    const asUsd = ilsAppliedUsd({
+      amountIls: line.amount,
+      rate,
+      bucket: line.bucket,
+      debtCurrency: line.debtCurrency ?? "USD",
+      nativeIncludesVat: includesVatByOrderId.get(line.orderId),
+    });
     if (asUsd <= MATCHING_EPS) continue;
-    amountUsdByOrderId.set(orderId, round2((amountUsdByOrderId.get(orderId) ?? 0) + asUsd));
+    amountUsdByOrderId.set(line.orderId, round2((amountUsdByOrderId.get(line.orderId) ?? 0) + asUsd));
   }
 
   return {

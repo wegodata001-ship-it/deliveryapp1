@@ -29,9 +29,11 @@ export function shouldAutoCompleteFullyPaidOrder(input: {
   return Number(input.paidUsd) > ORDER_DEBT_EPS;
 }
 
+/** «הושלם» נשאר «הושלם» גם כשביטול תשלום מחזיר חוב. החוב נקבע מהנתונים הכספיים. */
 export function shouldReopenCompletedOrderAfterDebtReturn(input: {
   isCompleted?: boolean | null;
   remainingUsd: number;
 }): boolean {
-  return input.isCompleted === true && !isFullyPaidRemainingUsd(input.remainingUsd);
+  void input;
+  return false;
 }
